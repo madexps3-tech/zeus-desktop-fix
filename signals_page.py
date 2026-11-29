@@ -1275,7 +1275,13 @@ function ticketGuide(p){
   const under=isFinite(profit)&&profit<0;
   const place=under?"The price is under the entry.":"The price is not at the target yet.";
   const named=tp>0?("The target is "+tp+"."):"No target is on the ticket.";
-  if(!(stop>0)||!(entry>0)||(p.side==="BUY"?!(stop<entry):!(stop>entry))) return "No stop is on the ticket. "+named+" "+place;
+  const q=(data&&data.quote)||{};
+  const here=!p.symbol||p.symbol===symbol;
+  const bid=here?Number(q.bid):0, ask=here?Number(q.ask):0;
+  let holds=stop>0&&entry>0;
+  if(holds&&p.side==="BUY"&&bid>0) holds=stop<bid;
+  if(holds&&p.side==="SELL"&&ask>0) holds=stop>ask;
+  if(!holds) return "No stop is on the ticket. "+named+" "+place;
   const risk=Math.abs(entry-stop);
   const multiple=tp>0&&risk>0?(Math.abs(tp-entry)/risk).toFixed(2)+"R":"";
   return place+" "+named+(multiple?" "+multiple+".":"")+" The stop is still the exit.";

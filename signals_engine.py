@@ -1397,6 +1397,22 @@ def _reached_target(side: str, price: float, bid: float | None, ask: float | Non
     return _two_closes(closed, price, side)
 
 
+def _stop_holds(side: str, stop: Any, entry: float, bid: float | None, ask: float | None) -> bool:
+    """A stop counts while the price has not gone through it. It does not have to sit beyond the entry."""
+    if isinstance(stop, bool) or not isinstance(stop, (int, float)) or float(stop) <= 0:
+        return False
+    price = float(stop)
+    if side == "BUY":
+        if isinstance(bid, (int, float)) and not isinstance(bid, bool) and float(bid) > 0:
+            return price < float(bid)
+        return entry > 0 and price < entry
+    if side == "SELL":
+        if isinstance(ask, (int, float)) and not isinstance(ask, bool) and float(ask) > 0:
+            return price > float(ask)
+        return entry > 0 and price > entry
+    return False
+
+
 def _r_multiple(entry: float, stop: float, price: float) -> float | None:
     risk = abs(float(entry) - float(stop))
     if risk <= 0:
@@ -1423,9 +1439,7 @@ def _guide(
         return ""
     side = str(row["side"])
     entry = float(row["entry"])
-    protective = isinstance(row.get("stop"), (int, float)) and not isinstance(row.get("stop"), bool) and (
-        (side == "BUY" and float(row["stop"]) < entry) or (side == "SELL" and float(row["stop"]) > entry)
-    )
+    protective = _stop_holds(side, row.get("stop"), entry, bid, ask)
     stop = float(row["stop"]) if protective else entry
     book = book or {}
 
@@ -1488,7 +1502,7 @@ def _guide(
         line = _open_guide(
             side=side,
             entry=entry,
-            stop=stop,
+            stop=float(row["stop"]) if protective else None,
             bid=bid,
             ask=ask,
             targets=targets,
@@ -3743,9 +3757,7 @@ def _open_guide(
         prices = sorted(price for price in prices if price > 0)
     else:
         prices = sorted((price for price in prices if price > 0), reverse=True)
-    protective = isinstance(stop, (int, float)) and not isinstance(stop, bool) and (
-        (side == "BUY" and float(stop) < entry) or (side == "SELL" and float(stop) > entry)
-    )
+    protective = _stop_holds(side, stop, entry, bid, ask)
     risk = abs(entry - float(stop)) if protective else 0.0
     mark = None
     if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
@@ -3858,8 +3870,7 @@ def manage_decision(
     if risk is None or risk <= 0:
         if isinstance(stop, (int, float)) and not isinstance(stop, bool):
             gap = abs(entry - float(stop))
-            protective = (side == "BUY" and float(stop) < entry) or (side == "SELL" and float(stop) > entry)
-            if protective and gap > 0:
+            if _stop_holds(side, stop, entry, bid, ask) and gap > 0:
                 risk = gap
     decision = _open_guide(
         side=side,
@@ -5615,9 +5626,7 @@ def _write_open(
                 [float(price) for price in (snap.get("signal_targets") or []) if price is not None],
                 book,
             )
-    protective = ticket_stop > 0 and (
-        (side == "BUY" and ticket_stop < fill) or (side == "SELL" and ticket_stop > fill)
-    )
+    protective = _stop_holds(side, ticket_stop, fill, bid, ask)
     work_stop = ticket_stop if protective else None
     work = {
         "chart": chart,

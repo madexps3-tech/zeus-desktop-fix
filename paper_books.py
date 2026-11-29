@@ -282,25 +282,26 @@ def update_paper(
             seen = state.setdefault("stops", [])
             key = day + "|" + found["side"] + "|" + str(stop_id)
             if key not in seen:
-                opened = False
-                for name in BOOKS:
-                    if isinstance(state.get("open", {}).get(name), dict):
-                        continue
-                    state["open"][name] = _open_trade(name, found, when, 1.0)
-                    opened = True
-                    account = ftmo.setdefault(name, _empty()["ftmo"][name])
-                    _roll_day(account, day)
-                    start = float(account.get("day_start") or 50000.0)
-                    if account.get("stopped") or isinstance(account.get("open"), dict):
-                        continue
-                    lot = _lot(float(account.get("balance") or 50000.0), float(found["risk"]))
-                    risk_dollars = lot * float(found["risk"]) * GOLD
-                    if float(account.get("day_pnl") or 0.0) - risk_dollars <= -0.025 * start:
-                        account["stopped"] = True
-                        continue
-                    account["open"] = _open_trade(name, found, when, round(lot, 4))
-                if opened:
-                    seen.append(key)
+                if any(isinstance((state.get("open") or {}).get(name), dict) for name in BOOKS):
+                    found = None
+                else:
+                    opened = False
+                    for name in BOOKS:
+                        state["open"][name] = _open_trade(name, found, when, 1.0)
+                        opened = True
+                        account = ftmo.setdefault(name, _empty()["ftmo"][name])
+                        _roll_day(account, day)
+                        start = float(account.get("day_start") or 50000.0)
+                        if account.get("stopped") or isinstance(account.get("open"), dict):
+                            continue
+                        lot = _lot(float(account.get("balance") or 50000.0), float(found["risk"]))
+                        risk_dollars = lot * float(found["risk"]) * GOLD
+                        if float(account.get("day_pnl") or 0.0) - risk_dollars <= -0.025 * start:
+                            account["stopped"] = True
+                            continue
+                        account["open"] = _open_trade(name, found, when, round(lot, 4))
+                    if opened:
+                        seen.append(key)
         old = None
         for row in rows or []:
             item = row.get("old_range") if isinstance(row, dict) else None
