@@ -1053,12 +1053,22 @@ async function fastSend(side, mode){
   const body={owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:"M1",order_type:side==="BUY"?"MARKET_BUY":"MARKET_SELL",entry:null,horizon_lane:"INTRADAY"};
   if(mode==="lot"){
     if(!(lot>0)){setStatus("NOT SENT · type the lot.", 8000);return}
-    body.requested_volume=lot;
-    body.volume=lot;
-    body.stop=null;
-    body.targets=[];
-    body.owner_note="FAST LOT";
-  }else{
+    const body={owner_approved:true,symbol:(data&&data.broker)||symbol,side:side,volume:lot};
+    setStatus("SENDING...", 20000);
+    const started=performance.now();
+    try{
+      await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
+      const r=await fetch("/api/v19/signals/fast-lot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+      const j=await r.json();
+      const ms=Math.round((performance.now()-started));
+      if(r.status===404){setStatus("NOT SENT · Close Zeus, then run the desktop file. Nothing was placed. · "+ms+" ms", 20000);return}
+      if(!r.ok||j.ok===false||j.submitted===false){setStatus("NOT SENT · "+(j.message||"the broker did not accept")+" · "+ms+" ms", 20000);return}
+      setStatus("SENT · volume "+(j.volume??lot)+" · "+(j.message||"check the MT5 Trade tab")+" · "+ms+" ms", 20000);
+      load();
+    }catch(e){setStatus("NOT SENT · "+e.message, 20000)}
+    finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
+    return;
+  }
     if(!(stop>0)){setStatus("NOT SENT · type the stop first. A dollar risk cannot be sized without it.", 8000);return}
     if(side==="BUY" && !(stop<bid)){setStatus("NOT SENT · a buy stop must be below the bid.", 8000);return}
     if(side==="SELL" && !(stop>ask)){setStatus("NOT SENT · a sell stop must be above the ask.", 8000);return}
@@ -1074,7 +1084,6 @@ async function fastSend(side, mode){
     body.targets=[];
     body.requested_risk_pct=pct;
     body.owner_note="FAST RISK";
-  }
   setStatus("SENDING...", 20000);
   const started=performance.now();
   try{
@@ -4199,6 +4208,104 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
         "management": {"ok": ok, "reason": comment, "broker_result": inner or result},
         "broker_writes": 1 if ok else 0,
     }
+
+
+def _execution_mt5(host: Any) -> Any:
+    bridge = None
+    try:
+        bridge = host.runtime._ensure_owner_manual_clean_bridge()
+    except Exception:
+        bridge = None
+    worker = getattr(bridge, "worker", None) if bridge is not None else None
+    runtime = getattr(host, "runtime", None)
+    for obj in (worker, getattr(worker, "adapter", None), runtime):
+        found = getattr(obj, "mt5", None)
+        if found is not None:
+            return found
+    return None
+
+
+def _fast_lot_send(mt5: Any, symbol: str, side: str, volume: float) -> dict[str, Any]:
+    """One market lot. No stop is sent. A bad request returns before the broker is called."""
+    if side not in {"BUY", "SELL"}:
+        return {"ok": False, "submitted": False, "message": "The side is not a buy or a sell. Nothing was sent."}
+    if isinstance(volume, bool) or not isinstance(volume, (int, float)) or float(volume) <= 0:
+        return {"ok": False, "submitted": False, "message": "Type the lot. Nothing was sent."}
+    if mt5 is None:
+        return {"ok": False, "submitted": False, "message": "MetaTrader is not connected. Nothing was sent."}
+    info = mt5.symbol_info(symbol)
+    if info is None:
+        return {"ok": False, "submitted": False, "message": "That symbol is not on this account. Nothing was sent."}
+    try:
+        mt5.symbol_select(symbol, True)
+    except Exception:
+        pass
+    step = float(getattr(info, "volume_step", 0) or 0)
+    minimum = float(getattr(info, "volume_min", 0) or 0)
+    sized = _floor_volume(float(volume), step) if step > 0 else float(volume)
+    if sized <= 0 or (minimum > 0 and sized + 1e-12 < minimum):
+        return {"ok": False, "submitted": False, "message": "That lot is below the broker minimum. Nothing was sent."}
+    tick = mt5.symbol_info_tick(symbol)
+    bid = float(getattr(tick, "bid", 0) or 0) if tick is not None else 0.0
+    ask = float(getattr(tick, "ask", 0) or 0) if tick is not None else 0.0
+    if bid <= 0 or ask <= 0:
+        return {"ok": False, "submitted": False, "message": "No live price. Nothing was sent."}
+    point = float(getattr(info, "point", 0) or 0)
+    spread_points = int(round((ask - bid) / point)) if point > 0 else 0
+    buy = side == "BUY"
+    request = {
+        "action": int(mt5.TRADE_ACTION_DEAL),
+        "symbol": symbol,
+        "volume": sized,
+        "type": int(mt5.ORDER_TYPE_BUY if buy else mt5.ORDER_TYPE_SELL),
+        "price": ask if buy else bid,
+        "deviation": max(spread_points * 3, 100),
+        "magic": 0,
+        "comment": "ZEUS FAST LOT",
+        "type_time": int(getattr(mt5, "ORDER_TIME_GTC", 0)),
+    }
+    result = _mt5_send(mt5, request, symbol, True)
+    if result is None:
+        detail = ""
+        try:
+            detail = str(mt5.last_error())
+        except Exception:
+            detail = ""
+        return {"ok": False, "submitted": False, "message": "The broker did not answer. " + detail, "volume": sized}
+    ret = int(getattr(result, "retcode", -1))
+    done = {int(getattr(mt5, "TRADE_RETCODE_DONE", 10009)), int(getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010))}
+    comment = str(getattr(result, "comment", "") or "")
+    if ret not in done:
+        return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
+    return {"ok": True, "submitted": True, "message": comment or "Request executed", "volume": sized}
+
+
+async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
+    """A lot with no stop. It sends once, or it refuses before the broker is called."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict) or body.get("owner_approved") is not True:
+        return web.json_response({"ok": False, "submitted": False, "message": "explicit owner approval is required"}, status=400)
+    side = str(body.get("side") or "").upper()
+    symbol = str(body.get("symbol") or "").strip()
+    try:
+        volume = float(body.get("volume"))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "submitted": False, "message": "Type the lot. Nothing was sent."}, status=400)
+    if not symbol:
+        return web.json_response({"ok": False, "submitted": False, "message": "No symbol. Nothing was sent."}, status=400)
+
+    def run() -> dict[str, Any]:
+        return _fast_lot_send(_execution_mt5(host), symbol, side, volume)
+
+    try:
+        payload = await asyncio.to_thread(run)
+    except Exception as exc:
+        return web.json_response({"ok": False, "submitted": False, "message": str(exc) + " Nothing was confirmed."}, status=400)
+    status = 200 if payload.get("submitted") else 400
+    return web.json_response(payload, status=status)
 
 
 async def signals_ticket(host: Any, request: web.Request) -> web.Response:

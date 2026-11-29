@@ -3829,22 +3829,7 @@ def _guide_targets(
         else:
             chosen = sorted((price for price in pool if price <= anchor + 1e-9), reverse=True)
         return chosen or [ticket_target]
-    for name in ("val", "poc", "vah"):
-        value = (book or {}).get(name)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) > 0:
-            pool.append(float(value))
-    if side == "BUY":
-        ahead = sorted(price for price in pool if price > fill)
-    else:
-        ahead = sorted((price for price in pool if price < fill), reverse=True)
-    if not ahead:
-        return []
-    nearest = ahead[0]
-    if side == "BUY":
-        further = sorted(price for price in signal_targets if float(price) > nearest)
-    else:
-        further = sorted((float(price) for price in signal_targets if float(price) < nearest), reverse=True)
-    return [nearest] + further
+    return []
 
 
 def manage_decision(

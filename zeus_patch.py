@@ -256,6 +256,32 @@ if "/api/v19/signals/ticket" not in text:
     )
     print("Ticket route added.", flush=True)
 
+if "def signals_fast_lot" not in text:
+    fast_method = (
+        "    async def signals_fast_lot(self, request: web.Request) -> web.Response:" + newline
+        + "        from zeus3.v19.signals_page import signals_fast_lot" + newline
+        + "        return await signals_fast_lot(self, request)" + newline
+        + newline
+    )
+    marker = "    def application(self) -> web.Application:"
+    if marker not in text:
+        print("Could not add the lot button.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(marker, fast_method + marker, 1)
+    print("Lot button handler added.", flush=True)
+
+if "/api/v19/signals/fast-lot" not in text:
+    old_ticket_route = 'app.router.add_post("/api/v19/signals/ticket", self.signals_ticket)'
+    if old_ticket_route not in text:
+        print("Could not find the ticket route.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(
+        old_ticket_route,
+        old_ticket_route + newline + '        app.router.add_post("/api/v19/signals/fast-lot", self.signals_fast_lot)',
+        1,
+    )
+    print("Lot button route added.", flush=True)
+
 if "def auto_page" not in text:
     auto_method = (
         "    async def auto_page(self, request: web.Request) -> web.Response:" + newline
