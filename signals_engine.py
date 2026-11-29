@@ -154,6 +154,33 @@ def _time(bar: dict[str, Any]) -> str:
     return str(bar.get("time") or "")
 
 
+def _flow_word(side: str, book: dict[str, Any] | None) -> tuple[str, float | None, float | None]:
+    """The 60-second book at the signal. Pushing is with the side. Turned is against it."""
+    book = book if isinstance(book, dict) else {}
+
+    def read(name: str) -> float | None:
+        value = book.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+
+    short = read("delta_5s")
+    longer = read("delta_60s")
+    if longer is None:
+        return "missing", short, None
+    if longer == 0:
+        return "quiet", short, longer
+    with_side = (side == "BUY" and longer > 0) or (side == "SELL" and longer < 0)
+    return ("pushing" if with_side else "turned"), short, longer
+
+
+def _bar_clock(bar: dict[str, Any]) -> str:
+    parsed = _when(_time(bar))
+    if parsed is None:
+        return _time(bar)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _when(stamp: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
@@ -4045,8 +4072,8 @@ def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, li
             continue
         fresh = dict(row) if row.get("side") and row.get("entry") is not None and row.get("tradeable") else None
         if held and held.get("reason") in MANUAL and held.get("entry") is not None:
-            result, _be, mfe = _score_path(held, _bars_for(held, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
-            if result not in ("WIN", "LOSS"):
+            result, _be, mfe, _when_hit = _score_path(held, _bars_for(held, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
+            if result not in ("WIN", "LOSS", "BOTH"):
                 if fresh and fresh.get("side") != held.get("side"):
                     clean = {k: v for k, v in fresh.items() if k != "opposite"}
                     previous = held.get("opposite") if isinstance(held.get("opposite"), dict) else None
@@ -4061,10 +4088,10 @@ def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, li
                         changed = True
                 stored = held.get("opposite") if isinstance(held.get("opposite"), dict) else None
                 if stored and stored.get("side") != held.get("side") and stored.get("entry") is not None:
-                    opp_result, _, opp_mfe = _score_path(
+                    opp_result, _, opp_mfe, _opp_when = _score_path(
                         stored, _bars_for(stored, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol
                     )
-                    if opp_result in ("WIN", "LOSS"):
+                    if opp_result in ("WIN", "LOSS", "BOTH"):
                         held.pop("opposite", None)
                         changed = True
                     else:
@@ -4263,8 +4290,8 @@ def _empty_bucket() -> dict[str, int]:
     return {"wins": 0, "losses": 0, "expired": 0, "open": 0, "be_wins": 0, "be_scratches": 0, "be_losses": 0}
 
 
-def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float]:
-    """The first target is the winner. Within five pips of it is banked, even on the bar that also hits the stop."""
+def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
+    """The first target is the winner. A bar that also hits the stop is both, not a win."""
     later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
     entry = float(row["entry"])
     stop = float(row["stop"])
@@ -4280,19 +4307,27 @@ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float,
     armed = False
     result = ""
     be_result = ""
+    hit = ""
     for bar in later:
         favorable = (_num(bar, "high") - entry) if buy else (entry - _num(bar, "low"))
         mfe = max(mfe, favorable)
         hit_stop = _num(bar, "low") <= stop if buy else _num(bar, "high") >= stop
         hit_target = _num(bar, "high") >= near if buy else _num(bar, "low") <= near
+        if hit_target and hit_stop:
+            result = "BOTH"
+            be_result = "BOTH"
+            hit = _bar_clock(bar)
+            break
         if hit_target:
             result = "WIN"
             be_result = be_result or "WIN"
+            hit = _bar_clock(bar)
             break
         if hit_stop:
             result = "LOSS"
             if not armed:
                 be_result = "LOSS"
+            hit = _bar_clock(bar)
             break
         if not armed and favorable >= be_move:
             armed = True
@@ -4300,7 +4335,7 @@ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float,
             back = _num(bar, "low") <= entry if buy else _num(bar, "high") >= entry
             if back and favorable < abs(target - entry):
                 be_result = "SCRATCH"
-    return result, be_result, round(mfe, 5)
+    return result, be_result, round(mfe, 5), hit
 
 
 def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
@@ -4326,7 +4361,7 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
     for key, row in open_rows.items():
         if str(row.get("symbol")) != symbol:
             continue
-        result, be_result, mfe = _score_path(row, _bars_for(row, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
+        result, be_result, mfe, hit = _score_path(row, _bars_for(row, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
         for plan in (state.get("bank_open") or {}).values():
             if plan.get("banked"):
                 continue
@@ -4363,12 +4398,13 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
             align["wins"] = int(align.get("wins") or 0) + 1
         elif result == "LOSS":
             align["losses"] = int(align.get("losses") or 0) + 1
+        market = str(row.get("market") or "").strip() or "not read"
         _append({
-            "event": result, "book": summary_name, "symbol": symbol, "at": now,
+            "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
             "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
             "entry": row.get("entry"), "stop": row.get("stop"), "target": row.get("target"),
             "targets": row.get("targets"), "r": row.get("r"), "be": be_result, "mfe": mfe,
-            "next_vote": vote,
+            "market": market, "next_vote": vote,
         })
         done.append(key)
     for key in done:
@@ -4958,61 +4994,25 @@ def record(
             anchor = row.get("stop")
         if anchor is None:
             anchor = row.get("entry")
-        range_gold = (
-            str(row.get("chart")) == "RESPONSIVE"
-            and str(row.get("market") or "").upper() == "RANGE"
-            and symbol == "XAUUSD"
-        )
-        silver = str(row.get("chart")) == "RESPONSIVE" and symbol == "XAGUSD"
-        bitcoin = str(row.get("chart")) == "RESPONSIVE" and symbol == "BTCUSD"
-        if range_gold:
-            try:
-                entry = float(row["entry"])
-            except (TypeError, ValueError):
-                continue
-            level_key = "|".join((now[:10], symbol, "RESPONSIVE", str(row.get("side"))))
-            prior = state.setdefault("range_levels", {}).get(level_key)
-            if isinstance(prior, (int, float)) and not isinstance(prior, bool) and abs(float(prior) - entry) <= 8.0:
-                continue
-            if level_key in if_open:
-                continue
-            state["range_levels"][level_key] = entry
-            key = level_key
-        elif silver:
-            try:
-                entry = float(row["entry"])
-            except (TypeError, ValueError):
-                continue
-            book_key = "|".join((now[:10], symbol, str(row.get("side"))))
-            taken = state.setdefault("silver_levels", {}).setdefault(book_key, [])
-            if any(abs(float(price) - entry) <= float(BE_MOVE["XAGUSD"]) for price in taken if isinstance(price, (int, float)) and not isinstance(price, bool)):
-                continue
-            taken.append(entry)
-            key = "|".join((book_key, str(round(entry, 3))))
-            if key in if_open:
-                continue
-        elif bitcoin:
-            key = "|".join((now[:10], symbol, "RESPONSIVE", str(row.get("side"))))
-            if key in if_open:
-                continue
-        else:
-            try:
-                entry = float(row["entry"])
-            except (TypeError, ValueError):
-                continue
-            floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
-            book_key = "|".join((now[:10], symbol, str(row.get("chart")), str(row.get("side"))))
-            taken = state.setdefault("first_entries", {}).setdefault(book_key, [])
-            if any(
-                isinstance(price, (int, float)) and not isinstance(price, bool) and abs(float(price) - entry) <= floor
-                for price in taken
-            ):
-                continue
-            taken.append(entry)
-            key = "|".join((book_key, str(round(entry, 5))))
-            if key in if_open:
-                continue
-        if_open[key] = {**row, "symbol": symbol, "opened": now}
+        try:
+            entry = float(row["entry"])
+            stop = float(anchor)
+        except (TypeError, ValueError):
+            continue
+        book_key = "|".join((now[:10], symbol, str(row.get("chart")), str(row.get("side"))))
+        logged = state.setdefault("logged_stops", {}).setdefault(book_key, [])
+        stop_id = round(stop, 5)
+        entry_id = round(entry, 5)
+        if any(isinstance(item, dict) and item.get("stop") == stop_id for item in logged):
+            continue
+        logged.append({"entry": entry_id, "stop": stop_id})
+        key = "|".join((book_key, str(stop_id)))
+        if key in if_open:
+            continue
+        market = str(row.get("market") or "").strip() or "not read"
+        flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
+        stored = {**row, "symbol": symbol, "opened": now, "market": market}
+        if_open[key] = stored
         if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
             zone_key = "|".join((symbol, str(row.get("chart")), str(row.get("side")), str(round(float(row["zone"]), 5))))
             state.setdefault("spent_zones", {})[zone_key] = {
@@ -5023,7 +5023,17 @@ def record(
             }
         bucket = if_summary.setdefault(row["chart"], _empty_bucket())
         bucket["open"] = int(bucket.get("open") or 0) + 1
-        _append({"event": "IF_TAKEN", "symbol": symbol, "at": now, **{k: row[k] for k in row if k != "note"}})
+        _append({
+            **{k: row[k] for k in row if k not in ("note", "market")},
+            "event": "IF_TAKEN",
+            "order": "no",
+            "symbol": symbol,
+            "at": now,
+            "market": market,
+            "flow": flow,
+            "delta_5s": delta_5s,
+            "delta_60s": delta_60s,
+        })
         plan = gold_bank(symbol, row, book)
         if plan is not None and key not in state.setdefault("bank_open", {}):
             plan["opened"] = now
@@ -5085,10 +5095,11 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "r": row.get("r"),
         "time": str(row.get("time") or now),
         "opened": now,
+        "market": str(row.get("market") or "").strip() or "not read",
     }
     bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
     bucket["open"] = int(bucket.get("open") or 0) + 1
-    _append({"event": "TAKEN", "symbol": symbol, "at": now, "chart": row.get("chart"), "side": row.get("side"), "reason": row.get("reason")})
+    _append({"event": "TAKEN", "order": "yes", "symbol": symbol, "at": now, "chart": row.get("chart"), "side": row.get("side"), "reason": row.get("reason"), "market": str(row.get("market") or "").strip() or "not read"})
     _save_state(state)
     return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
 
