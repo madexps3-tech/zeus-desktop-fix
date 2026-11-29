@@ -1092,6 +1092,29 @@ def _range_detail(points: list[dict[str, Any]]) -> str:
     return "One side is not confirming."
 
 
+def _range_book(market: str, bid: Any, vah: Any, val: Any, delta: Any) -> str:
+    """One line under a range tag. It does not open or close a trade."""
+    if str(market or "").upper() != "RANGE":
+        return ""
+    if isinstance(bid, bool) or not isinstance(bid, (int, float)) or float(bid) <= 0:
+        return ""
+    if isinstance(vah, bool) or not isinstance(vah, (int, float)):
+        return ""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return ""
+    if float(vah) <= float(val):
+        return ""
+    if isinstance(delta, bool) or not isinstance(delta, (int, float)) or abs(float(delta)) < 10:
+        return ""
+    price = float(bid)
+    buyers = float(delta) > 0
+    if price > float(vah):
+        return "Buyers are still hitting. This is not a sell-off." if buyers else "Sellers are hitting. This can leave the high."
+    if price < float(val):
+        return "Sellers are still hitting. This is not a buy-off." if not buyers else "Buyers are hitting. This can leave the low."
+    return ""
+
+
 def _dedupe(zones: list[dict[str, Any]], spread: float) -> list[dict[str, Any]]:
     gap = max(float(spread or 0.0), 0.0) * 2.0
     kept: list[dict[str, Any]] = []
@@ -1413,6 +1436,38 @@ def _stop_holds(side: str, stop: Any, entry: float, bid: float | None, ask: floa
     return False
 
 
+def break_even_price(
+    symbol: str,
+    side: str,
+    entry: float,
+    bid: float | None,
+    ask: float | None,
+    current: Any,
+) -> tuple[float | None, str]:
+    """The stop past the entry. None means the button does not send."""
+    buffer = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    if side not in {"BUY", "SELL"} or entry <= 0 or buffer <= 0:
+        return None, "No buffer is set for this symbol. Nothing was sent."
+    price = entry + buffer if side == "BUY" else entry - buffer
+    if side == "BUY":
+        if isinstance(bid, bool) or not isinstance(bid, (int, float)) or float(bid) <= 0:
+            return None, "No live bid. Nothing was sent."
+        if price >= float(bid):
+            return None, "The buffered stop is already through the bid. Nothing was sent."
+        held = isinstance(current, (int, float)) and not isinstance(current, bool) and float(current) > 0
+        if held and float(current) >= price and float(current) < float(bid):
+            return None, "The stop on the ticket is already better. Nothing was sent."
+    else:
+        if isinstance(ask, bool) or not isinstance(ask, (int, float)) or float(ask) <= 0:
+            return None, "No live ask. Nothing was sent."
+        if price <= float(ask):
+            return None, "The buffered stop is already through the ask. Nothing was sent."
+        held = isinstance(current, (int, float)) and not isinstance(current, bool) and float(current) > 0
+        if held and float(current) <= price and float(current) > float(ask):
+            return None, "The stop on the ticket is already better. Nothing was sent."
+    return round(price, 5), ""
+
+
 def _r_multiple(entry: float, stop: float, price: float) -> float | None:
     risk = abs(float(entry) - float(stop))
     if risk <= 0:
@@ -1730,8 +1785,33 @@ def _push(
         longer = (book or {}).get("delta_60s")
         quiet = isinstance(longer, (int, float)) and not isinstance(longer, bool) and abs(float(longer)) < 10
         extra = " The book is quiet." if quiet else ""
-        if spread and float(spread) > risk / 3.0:
-            extra += " The spread is a large part of the stop."
+        if spread and float(spread) > risk * 0.1 + 1e-9:
+            return {
+                "chart": "INTRADAY",
+                "side": side,
+                "reason": "PUSH",
+                "r": multiple,
+                "decision": "HIGH RISK",
+                "note": (
+                    f"HIGH RISK. The 1-minute candle closed back out of {round(float(zone['price']), 5)}. "
+                    f"The stop is the wick. The next swing is {multiple}R. "
+                    f"The spread is more than a tenth of the stop. Not an order.{extra} {listed}."
+                ).strip(),
+                "state": "HIGH RISK",
+                "trend": "",
+                "tradeable": False,
+                "button": False,
+                "entry": round(entry, 5),
+                "stop": round(stop, 5),
+                "risk_stop": round(stop, 5),
+                "target": round(nearest, 5),
+                "targets": [round(price, 5) for price in ordered[:4]],
+                "time": _time(last),
+                "zone": round(float(zone["price"]), 5),
+                "harvest": listed,
+                "push": True,
+                "score_on": "M1",
+            }
         return {
             "chart": "INTRADAY",
             "side": side,
@@ -1757,9 +1837,32 @@ def _push(
             "push": True,
             "score_on": "M1",
         }
-    spread_note = ""
-    if spread and float(spread) > risk / 3.0:
-        spread_note = " The spread is a large part of the stop."
+    if spread and float(spread) > risk * 0.1 + 1e-9:
+        return {
+            "chart": "INTRADAY",
+            "side": side,
+            "reason": "PUSH",
+            "r": multiple,
+            "decision": "PUSH",
+            "note": (
+                f"The 1-minute candle closed back out of {round(float(zone['price']), 5)}. "
+                "The stop is the wick. The target is the next swing. "
+                "The spread is more than a tenth of the stop. Not an order."
+            ).strip(),
+            "state": "SHOWN",
+            "trend": "",
+            "tradeable": False,
+            "button": False,
+            "entry": round(entry, 5),
+            "stop": round(stop, 5),
+            "risk_stop": round(stop, 5),
+            "target": round(nearest, 5),
+            "targets": [round(price, 5) for price in ordered[:4]],
+            "time": _time(last),
+            "zone": round(float(zone["price"]), 5),
+            "harvest": f"TP1 {round(nearest, 5)} {multiple}R",
+            "score_on": "M1",
+        }
     return {
         "chart": "INTRADAY",
         "side": side,
@@ -1768,7 +1871,7 @@ def _push(
         "decision": "PUSH",
         "note": (
             f"The 1-minute candle closed back out of {round(float(zone['price']), 5)}. "
-            f"The stop is the wick. The target is the next swing.{spread_note}"
+            f"The stop is the wick. The target is the next swing."
         ).strip(),
         "state": "READY",
         "trend": "",
@@ -3809,7 +3912,8 @@ def _open_guide(
         return result
     if risk > 0 and traveled + 1e-9 >= risk and not against:
         result["line"] = "Move to break even."
-        result["stop"] = entry
+        price, _why = break_even_price(symbol, side, entry, bid, ask, stop if protective else None)
+        result["stop"] = price
         return result
     result["line"] = f"{place} {named} The stop is still the exit."
     return result

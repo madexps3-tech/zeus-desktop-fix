@@ -44,6 +44,8 @@ from zeus3.v19.signals_engine import (
     place_marks,
     _headline,
     _range_detail,
+    _range_book,
+    break_even_price,
     _m15_against,
     _prior_area,
     _cash_start,
@@ -467,7 +469,7 @@ function draw(){
   const cv=$("cv"), width=Math.max(700,(cv.parentElement.clientWidth||1100)-8);
   cv.width=width; cv.height=520;
   const ctx=cv.getContext("2d"), rows=windowRows();
-  const plotL=56, plotR=width-78, plotT=124, plotB=490;
+  const plotL=56, plotR=width-78, plotT=146, plotB=490;
   ctx.clearRect(0,0,cv.width,cv.height);
   ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.font="12px Consolas,monospace";
@@ -670,9 +672,11 @@ function draw(){
   const where=isFinite(val)&&isFinite(mid)&&mid<val?"Price is under the value low.":(isFinite(vah)&&isFinite(mid)&&mid>vah?"Price is over the value high.":"");
   ctx.fillStyle="#e9c66b";
   ctx.fillText(where, 12, 88);
+  const bookLine=headline==="RANGE"?String((data&&data.range_book)||""):"";
+  ctx.fillText(bookLine, 12, 108);
   ctx.font="13px Consolas,monospace";
   ctx.fillStyle="#d5deea";
-  ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 108);
+  ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 128);
   if(isFinite(Number(q.bid))&&Number(q.bid)>=lo&&Number(q.bid)<=hi){
     const yy=y(Number(q.bid));
     ctx.strokeStyle="#e9c66b"; ctx.lineWidth=2;
@@ -3098,6 +3102,13 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
+        "range_book": _range_book(
+            (rows[0].get("market") if rows else "RANGE"),
+            bid,
+            book.get("vah"),
+            book.get("val"),
+            book.get("delta_60s"),
+        ),
         "ladder": align_ladder(symbol, book, bid, ask),
         "flow": {
             "fresh": bool(book.get("fresh")),
@@ -4179,6 +4190,41 @@ def _mt5_send(mt5: Any, request: dict[str, Any], symbol: str, deal: bool) -> Any
     return last
 
 
+def _ticket_symbol(host: Any, ticket: int) -> tuple[str, dict[str, Any]] | None:
+    for symbol in PAIRS:
+        for row in _positions(host, symbol):
+            if int(row.get("ticket") or 0) == int(ticket):
+                return symbol, row
+    return None
+
+
+def _broker_quote(host: Any, symbol: str) -> tuple[float | None, float | None]:
+    mt5 = _execution_mt5(host)
+    if mt5 is not None:
+        try:
+            mt5.symbol_select(symbol, True)
+        except Exception:
+            pass
+        try:
+            tick = mt5.symbol_info_tick(symbol)
+        except Exception:
+            tick = None
+        if tick is not None:
+            bid = float(getattr(tick, "bid", 0) or 0)
+            ask = float(getattr(tick, "ask", 0) or 0)
+            if bid > 0 and ask > 0:
+                return bid, ask
+    try:
+        quote = host.runtime.projection.market_data.quote(symbol)
+        bid = float(quote.bid)
+        ask = float(quote.ask)
+    except Exception:
+        return None, None
+    if bid > 0 and ask > 0:
+        return bid, ask
+    return None, None
+
+
 def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
     """Close, partial, and stop edits go out on the connection that already places the trade."""
     name = str(action or "").upper()
@@ -4191,6 +4237,20 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
     }.get(name)
     if mapped is None:
         raise ValueError("unknown manage action")
+    if mapped == "BE":
+        found = _ticket_symbol(host, ticket)
+        if found is None:
+            return {"management": {"ok": False, "reason": "That ticket is not open. Nothing was sent."}, "broker_writes": 0}
+        symbol, pos = found
+        bid, ask = _broker_quote(host, symbol)
+        try:
+            entry = float(pos.get("price_open"))
+        except (TypeError, ValueError):
+            entry = 0.0
+        price, why = break_even_price(symbol, str(pos.get("side") or ""), entry, bid, ask, pos.get("stop_loss"))
+        if price is None:
+            return {"management": {"ok": False, "reason": why}, "broker_writes": 0}
+        stop = price
     bridge = host.runtime._ensure_owner_manual_clean_bridge()
     worker = bridge.worker
     payload: dict[str, Any] = {
@@ -4226,6 +4286,7 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
     return {
         "management": {"ok": ok, "reason": comment, "broker_result": inner or result},
         "broker_writes": 1 if ok else 0,
+        "stop": float(stop) if mapped == "BE" and stop not in {None, ""} else None,
     }
 
 

@@ -1150,9 +1150,13 @@ def _apply(token: str, chat: str, ticket: int, action: str, **kwargs: Any) -> No
     if management.get("ok") is False:
         _send(token, chat, "Not changed. " + str(management.get("reason") or "the broker did not accept"))
         return
-    done = {"BREAK_EVEN": "Stop moved to the entry.", "PARTIAL": "50% closed.", "CLOSE": "Closed.", "MODIFY_POSITION": "Sent to MT5."}
+    if action == "BREAK_EVEN" and result.get("stop"):
+        text = f"Stop moved to {result.get('stop')}."
+    else:
+        done = {"BREAK_EVEN": "Stop moved past the entry.", "PARTIAL": "50% closed.", "CLOSE": "Closed.", "MODIFY_POSITION": "Sent to MT5."}
+        text = done.get(action, "Sent to MT5.")
     held = _stamp()
-    _send(token, chat, done.get(action, "Sent to MT5.") + (("\n" + held) if held else ""))
+    _send(token, chat, text + (("\n" + held) if held else ""))
 
 
 def announce_manage(symbol: str, text: str, ticket: int, entry: float) -> None:
