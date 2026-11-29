@@ -4627,8 +4627,8 @@ def bitcoin_scalp(
         note("No 60-second book on this minute. Not a trade.")
         return
     try:
-        bid = float(book.get("bid"))
-        ask = float(book.get("ask"))
+        bid = float(book.get("futures_bid") if book.get("futures_bid") is not None else book.get("bid"))
+        ask = float(book.get("futures_ask") if book.get("futures_ask") is not None else book.get("ask"))
     except (TypeError, ValueError):
         note("No bid or ask on the book. Not a trade.")
         return
