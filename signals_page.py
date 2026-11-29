@@ -1293,7 +1293,7 @@ function bookPct(n, equity){
 function paintBook(list){
   const box=$("bookrisk");
   if(!box) return;
-  const rows=list||[];
+  const rows=(list||[]).filter(p=>!p.symbol||p.symbol===symbol);
   if(!rows.length){box.textContent="No open lots on this pair."; return;}
   const q=(data&&data.quote)||{};
   const bid=Number(q.bid), ask=Number(q.ask);

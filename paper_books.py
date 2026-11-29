@@ -172,14 +172,15 @@ def _watch_one(trade: dict[str, Any], bid: float, ask: float, book: dict[str, An
     trade["best"] = best
     trade["flow"] = _flow(side, book)
     if _stopped(side, stop, bid, ask):
-        return _close_trade(trade, "Stop", stop, when)
+        fill = min(stop, bid) if side == "BUY" else max(stop, ask)
+        return _close_trade(trade, "Stop", fill, when)
     if name == "bank4" and profit + 1e-9 >= 4:
         return _close_trade(trade, "Bank $4", entry + 4 if side == "BUY" else entry - 4, when)
     if name == "flow6":
         if trade["flow"] == "turned":
             return _close_trade(trade, "Book turned", bid if side == "BUY" else ask, when)
         if best + 1e-9 >= 6 and profit <= 2 + 1e-9:
-            return _close_trade(trade, "Back to $2", entry + 2 if side == "BUY" else entry - 2, when)
+            return _close_trade(trade, "Back to $2", bid if side == "BUY" else ask, when)
     if name == "flowhalf":
         if profit + 1e-9 >= 2 and trade["flow"] in {"quiet", "turned", "missing"}:
             return _close_trade(trade, "Book closed", bid if side == "BUY" else ask, when)

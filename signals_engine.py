@@ -2364,7 +2364,7 @@ def _book_lines(symbol: str, row: dict[str, Any], book: dict[str, Any] | None, b
         parts.append(line)
     against = (side == "SELL" and str(row.get("market") or "").upper() == "BULLISH") or (
         side == "BUY" and str(row.get("market") or "").upper() == "BEARISH"
-    ) or bool(row.get("range_against"))
+    )
     if str(row.get("chart")) == "RESPONSIVE" and against:
         unfinished = _wall_price(book, "unfinished_high" if side == "SELL" else "unfinished_low")
         if side == "SELL" and ask_wall is not None and isinstance(bid, (int, float)) and not isinstance(bid, bool):
@@ -5397,7 +5397,7 @@ def _offer_missed(
     ask: float | None,
     spread: float,
 ) -> None:
-    """Interday, swing, and responsive stay an order while the first target is still 2R from the live price."""
+    """Interday and swing stay an order while the first target is still 2R. Responsive stays while it is still 1R."""
     if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
         return
     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
