@@ -2728,15 +2728,28 @@ def _present_rows(
                     note = note[:cut].strip()
                     break
             row["note"] = note
+    trade_line = "This is the trade. The stop has not been hit."
+    named: set[str] = set()
+    for row in rows:
+        if str(row.get("state") or "") != "OPEN" or row.get("play") == "flip":
+            continue
+        side = str(row.get("side") or "")
+        if side not in held or side in named:
+            continue
+        named.add(side)
+        row["play"] = "open"
+        note = str(row.get("note") or "")
+        if trade_line not in note:
+            row["note"] = (trade_line + " " + note).strip()
     for row in rows:
         if row.get("play") == "flip" or str(row.get("state") or "") == "OPEN":
             continue
         side = str(row.get("side") or "")
         if side not in {"BUY", "SELL"} or row.get("entry") is None:
             continue
-        if side in held and row.get("chart") == "INTRADAY":
+        if side in held and row.get("chart") == "INTRADAY" and side not in named:
             row["play"] = "open"
-            row["note"] = "This is the trade. The stop has not been hit."
+            row["note"] = trade_line
             continue
         if row.get("chart") != "INTRADAY" or row.get("tradeable") or side in held:
             continue
