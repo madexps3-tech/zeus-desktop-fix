@@ -43,6 +43,7 @@ from zeus3.v19.signals_engine import (
     swings,
     place_marks,
     _headline,
+    _range_detail,
     _m15_against,
     _prior_area,
     _cash_start,
@@ -160,6 +161,8 @@ table{width:100%;border-collapse:collapse;font:12px Consolas,monospace}
 th{color:var(--muted);text-align:left;font-size:11px;padding:6px}
 td{padding:6px;border-top:1px solid #1a2c3c}
 tr.pick{outline:1px solid var(--warn)}
+tr.play{background:#143024}
+tr.flip{background:#2c2612}
 .good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}.late{color:#ff5a5a;font-weight:700}.muted{color:var(--muted)}
 .flow b{display:block;font-size:16px;margin:2px 0 10px}
 .quotes{display:flex;gap:10px;align-items:stretch;margin:0 0 8px}
@@ -492,8 +495,8 @@ function draw(){
   const dailyLows=Array.isArray(flowEarly.daily_lows)?flowEarly.daily_lows:null;
   const candleLo=lo, candleHi=hi, reach=Math.max(span, 0.00001);
   const onScale=price=>isFinite(price)&&price>0&&price<=candleHi+reach&&price>=candleLo-reach;
-  const nextHighs=(isFinite(uHigh)&&uHigh>0)?uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>uHigh&&onScale(price))).sort((a,b)=>a-b).slice(0,2):[];
-  const nextLows=(isFinite(uLow)&&uLow>0)?uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price<uLow&&onScale(price))).sort((a,b)=>b-a).slice(0,2):[];
+  const nextHighs=uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>0&&onScale(price))).sort((a,b)=>a-b).slice(0,2);
+  const nextLows=uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price>0&&onScale(price))).sort((a,b)=>b-a).slice(0,2);
   [flowEarly.ask_wall, flowEarly.bid_wall].forEach(price=>{
     const wall=Number(price);
     if(onScale(wall)){lo=Math.min(lo, wall); hi=Math.max(hi, wall)}
@@ -642,7 +645,8 @@ function draw(){
   ctx.font="700 22px Arial,sans-serif";
   ctx.fillStyle=headline.indexOf("BULL")>=0?"#67d6a3":headline.indexOf("BEAR")>=0?"#ef7f88":"#e9c66b";
   ctx.fillText(headline, 12, 46);
-  const reason=headline.indexOf("BULL")>=0?"The last two 15-minute highs and lows are both rising.":headline.indexOf("BEAR")>=0?"The last two 15-minute highs and lows are both falling.":"One side is not confirming.";
+  const detail=String((data&&data.range_line)||"");
+  const reason=headline.indexOf("BULL")>=0?"The last two 15-minute highs and lows are both rising.":headline.indexOf("BEAR")>=0?"The last two 15-minute highs and lows are both falling.":(detail||"One side is not confirming.");
   ctx.font="700 15px Arial,sans-serif";
   ctx.fillStyle="#d5deea";
   ctx.fillText(reason, 12, 68);
@@ -707,7 +711,8 @@ function orderRisk(){
   if(!isFinite(risk)||risk<=0) return {error:"NOT SENT · set the risk percent, or a dollar amount."};
   return {pct:risk, label:risk+"%"};
 }
-function moneyLine(row, account){
+function moneyLine(row, account, quote){
+  if(row&&row.target_passed&&row.play!=="open") return "The first target has been reached.";
   if(row&&row.push) return row.harvest||"—";
   if(!row||row.entry==null||row.stop==null) return row&&row.harvest||"—";
   const entry=Number(row.entry), stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
@@ -718,14 +723,20 @@ function moneyLine(row, account){
   const balance=Number(acct.equity||acct.balance);
   const targets=(row.targets&&row.targets.length)?row.targets:(row.target!=null?[row.target]:[]);
   if(!(riskDist>0)||!targets.length) return row.harvest||"—";
+  const q=quote||(data&&data.quote)||{};
+  const deal=row.side==="BUY"?Number(q.ask):row.side==="SELL"?Number(q.bid):NaN;
+  const dealRisk=isFinite(deal)?Math.abs(deal-stop):NaN;
   return targets.map((price,i)=>{
-    const reward=Math.abs(Number(price)-entry);
-    const mult=round2(reward/riskDist);
-    const pct=(isFinite(risk)&&risk>0)?round2(risk*mult):null;
+    const limitR=round2(Math.abs(Number(price)-entry)/riskDist);
+    let ratio=limitR.toFixed(2)+"R limit";
+    if(dealRisk>0){
+      const marketR=round2(Math.abs(Number(price)-deal)/dealRisk);
+      ratio=marketR.toFixed(2)+"R market · "+ratio;
+    }
+    const pct=(isFinite(risk)&&risk>0)?round2(risk*limitR):null;
     const cash=(pct!=null&&isFinite(balance)&&balance>0)?Math.round(balance*pct/100):null;
-    const ratio=mult.toFixed(2)+"R to "+price;
     const cashText=cash==null?"":" $"+cash;
-    return "T"+(i+1)+" "+ratio+cashText;
+    return "T"+(i+1)+" "+ratio+" to "+price+cashText;
   }).join(" · ");
 }
 function seenBag(){
@@ -886,11 +897,12 @@ function consider(payload){
     }
     let announced=false;
     if(row.tradeable&&row.entry!=null&&!row.missed){
-      const key="R|"+payload.symbol+"|"+row.chart+"|"+row.side+"|"+row.entry+"|"+row.time;
+      const key="R|"+payload.symbol+"|"+row.chart+"|"+row.side+"|"+row.stop;
       if(!bag[key]){
         remember(key);
         announced=true;
-        speak(name+" "+row.chart+" "+row.side+" confirmed. Entry "+row.entry+" stop "+row.stop+" next "+((row.targets&&row.targets[0])||row.target)+". "+moneyLine(row, payload.account));
+        const bank=(String(row.note||"").indexOf("Bank the profit")>=0)?(" "+String(row.note).slice(String(row.note).indexOf("Higher risk."))):"";
+        speak(name+" "+row.chart+" "+row.side+" confirmed. Entry "+row.entry+" stop "+row.stop+" next "+((row.targets&&row.targets[0])||row.target)+". "+moneyLine(row, payload.account, payload.quote)+bank);
       }
     }
     if(row.guide&&!announced&&!(row.chart==="INTERDAY"&&!row.tradeable)){
@@ -915,9 +927,10 @@ function paint(){
       const targets=(r.targets&&r.targets.length)?r.targets.join(" · "):(r.target??"—");
       const harvest=moneyLine(r);
       const armed=!!r.button;
-      const button=armed?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button><button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`:"";
+      const button=r.pyramid?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`:(armed?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button><button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`:"");
+      const play=r.play==="open"||r.play==="live"?" play":r.play==="flip"?" flip":"";
       const noteCell=late?`<span class="late">${r.note||"Entry is late. Not an order."}</span>`:(r.note||r.reason||"—");
-      return `<tr class="${r.chart===pickedRow?"pick":""}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td>${side}</td><td>${r.entry??"—"}</td><td>${r.stop??"—"}</td><td>${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
+      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td>${side}</td><td>${r.entry??"—"}</td><td>${r.stop??"—"}</td><td>${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
     }).join("");
   const f=data.flow||{}, ladder=data.ladder||{};
   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
@@ -975,9 +988,10 @@ async function closeTicket(ticket){
   if(!r.ok||!((j.management||{}).ok)) throw Error(((j.management||{}).reason)||j.message||"the close was rejected");
 }
 async function trade(chartName, mode){
-  const row=(data.rows||[]).find(r=>r.chart===chartName&&r.button);
+  const row=(data.rows||[]).find(r=>r.chart===chartName&&(r.button||r.pyramid));
   if(!row){setStatus("NOT SENT · this row has no order.", 8000);return}
-  const limit=mode==="LIMIT";
+  const pyramid=mode==="PYRAMID";
+  const limit=!pyramid&&mode==="LIMIT";
   const quote=(data&&data.quote)||{};
   const bid=Number(quote.bid), ask=Number(quote.ask);
   const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
@@ -993,8 +1007,8 @@ async function trade(chartName, mode){
     const r=await fetch("/api/v19/owner-order/submit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
       owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:row.chart==="SWING"?"H4":"M1",
       order_type:limit?(row.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(row.side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
-      entry:limit?row.entry:null,stop:stop,targets:[target],requested_risk_pct:plan.pct,horizon_lane:"INTRADAY",
-      owner_note:"SIGNALS PAGE "+row.reason+" "+row.decision
+      entry:limit?row.entry:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
+      owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
     })});
     const j=await r.json();
     const ms=Math.round((j.timings_ms&&j.timings_ms.total)||(performance.now()-started));
@@ -2371,14 +2385,15 @@ def _plan_read(host: Any, symbol: str) -> dict[str, Any] | None:
         "val": book.get("val"),
         "unfinished_high": book.get("unfinished_high"),
         "unfinished_low": book.get("unfinished_low"),
-        "daily_highs": _near_bands(charts, book.get("unfinished_high"), True),
-        "daily_lows": _near_bands(charts, book.get("unfinished_low"), False),
+        "daily_highs": _near_bands(charts, _band_anchor(book, bid, ask, True), True),
+        "daily_lows": _near_bands(charts, _band_anchor(book, bid, ask, False), False),
     }
     sessions = session_levels(m15)
     return _plan_text(symbol, {
         "flow": flow,
         "quote": {"bid": bid, "ask": ask},
         "market": _headline(swings(m15)),
+        "range_line": _range_detail(swings(m15)),
         "sessions": sessions,
         "yesterday": _yesterday_line(symbol, charts.get("M1") or []),
         "m15": m15,
@@ -2521,8 +2536,255 @@ def _broker_protection(rows: list[dict[str, Any]], positions: list[dict[str, Any
         if protected
         else f"Get ready to close the open {held_side}. The stop is not at the entry, so closing it can still lose."
     )
-    detail = str(inter.get("signal_note") or "")
-    inter["note"] = f"{close} {detail}".strip()
+    inter["note"] = close
+
+
+def _band_anchor(book: dict[str, Any] | None, bid: float | None, ask: float | None, above: bool) -> float | None:
+    """The unfinished price when it is already on this chart. Otherwise the value high or value low. A futures ladder is not shifted onto the other symbols."""
+    book = book if isinstance(book, dict) else {}
+    name = "unfinished_high" if above else "unfinished_low"
+    try:
+        level = float(book.get(name))
+    except (TypeError, ValueError):
+        level = 0.0
+    if level > 0:
+        return level
+    try:
+        level = float(book.get("vah" if above else "val"))
+    except (TypeError, ValueError):
+        level = 0.0
+    if level > 0:
+        return level
+    live = ask if above else bid
+    try:
+        level = float(live)
+    except (TypeError, ValueError):
+        return None
+    return level if level > 0 else None
+
+
+def _still_beyond(symbol: str, row: dict[str, Any], book: dict[str, Any] | None, bars: dict[str, list[dict[str, Any]]]) -> bool:
+    """A saved high is still above a sell, or a saved low is still below a buy. The spread is not a zone."""
+    side = str(row.get("side") or "")
+    try:
+        entry = float(row.get("entry"))
+    except (TypeError, ValueError):
+        return False
+    if entry <= 0 or side not in {"BUY", "SELL"}:
+        return False
+    gap = _band(symbol)
+    above = side == "SELL"
+    anchor = entry + gap if above else entry - gap
+    found = _near_bands(bars, anchor, above)
+    if found:
+        return True
+    book = book if isinstance(book, dict) else {}
+    try:
+        level = float(book.get("unfinished_high" if above else "unfinished_low"))
+    except (TypeError, ValueError):
+        return False
+    if above:
+        return level > entry + gap
+    return 0 < level < entry - gap
+
+
+def _price_through_target(row: dict[str, Any], bid: float | None, ask: float | None) -> bool:
+    side = str(row.get("side") or "")
+    prices = [price for price in (row.get("targets") or []) if price is not None]
+    if not prices and row.get("target") is not None:
+        prices = [row.get("target")]
+    try:
+        first = float(prices[0])
+    except (TypeError, ValueError, IndexError):
+        return False
+    if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
+        return float(bid) >= first
+    if side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
+        return float(ask) <= first
+    return False
+
+
+def _present_rows(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    positions: list[dict[str, Any]],
+    bid: float | None,
+    ask: float | None,
+    book: dict[str, Any] | None,
+    bars: dict[str, list[dict[str, Any]]],
+) -> None:
+    """Name the open trade, the missed one, and the flip. A responsive bank line does not remove the order."""
+    held = {str(row.get("side") or "") for row in positions if str(row.get("side") or "") in {"BUY", "SELL"}}
+    away = _band(symbol)
+    for row in rows:
+        note = str(row.get("note") or "")
+        if row.get("chart") == "INTERDAY" and note.startswith("Get ready to close"):
+            row["play"] = "flip"
+            for marker in (" The 1-minute", " RANGE ", " PULLBACK ", " SCALP "):
+                cut = note.find(marker)
+                if cut > 0:
+                    note = note[:cut].strip()
+                    break
+            row["note"] = note
+    for row in rows:
+        if row.get("play") == "flip" or str(row.get("state") or "") == "OPEN":
+            continue
+        side = str(row.get("side") or "")
+        if side not in {"BUY", "SELL"} or row.get("entry") is None:
+            continue
+        if side in held and row.get("chart") == "INTRADAY":
+            row["play"] = "open"
+            row["note"] = "This is the trade. The stop has not been hit."
+            continue
+        if row.get("chart") != "INTRADAY" or row.get("tradeable") or side in held:
+            continue
+        live = bid if side == "BUY" else ask
+        try:
+            left = abs(float(live) - float(row["entry"])) > away
+        except (TypeError, ValueError):
+            left = False
+        if left:
+            row["play"] = "missed"
+            row["note"] = "Missed. Not a re-entry."
+    for row in rows:
+        if str(row.get("state") or "") == "OPEN" or row.get("play") == "open":
+            continue
+        side = str(row.get("side") or "")
+        if side in held:
+            continue
+        if _price_through_target(row, bid, ask):
+            row["target_passed"] = True
+            row["tradeable"] = False
+            row["button"] = False
+            if row.get("play") != "flip":
+                row["note"] = "The first target has been reached. Not a new order."
+    for row in rows:
+        if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
+            continue
+        if not _still_beyond(symbol, row, book, bars):
+            continue
+        line = (
+            "Higher risk. A high is still above. Bank the profit. The far target waits."
+            if str(row.get("side") or "") == "SELL"
+            else "Higher risk. A low is still below. Bank the profit. The far target waits."
+        )
+        note = str(row.get("note") or "")
+        if "Bank the profit" not in note:
+            row["note"] = (note + " " + line).strip()
+        row["bank"] = True
+    _bitcoin_deal(symbol, rows, bid, ask)
+    _mark_in_play(rows, held)
+    _gold_add(symbol, rows, positions, bid, ask)
+
+
+def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
+    """One row stands out. An open lot uses that row. If nothing is open, the live order is the one."""
+    if any(row.get("play") == "open" for row in rows):
+        return
+    order = ("INTRADAY", "RESPONSIVE", "SCALP", "SWING")
+    chosen = None
+    for name in order:
+        for row in rows:
+            if str(row.get("chart") or "") != name or row.get("play") in {"flip", "missed"} or row.get("target_passed") or row.get("deal_block"):
+                continue
+            if str(row.get("state") or "") in {"LATE", "OPEN"} or not row.get("side") or row.get("entry") is None:
+                continue
+            if held and str(row.get("side") or "") not in held:
+                continue
+            if not held and not (row.get("tradeable") or row.get("button")):
+                continue
+            chosen = row
+            break
+        if chosen is not None:
+            break
+    if chosen is None:
+        return
+    if held:
+        chosen["play"] = "open"
+        chosen["note"] = "This is the trade. The stop has not been hit."
+        return
+    chosen["play"] = "live"
+
+
+def _bitcoin_deal(symbol: str, rows: list[dict[str, Any]], bid: float | None, ask: float | None) -> None:
+    """Bitcoin only. The row stays. There is no button unless the stop clears the spread and the dealable R is at least 1."""
+    if symbol != "BTCUSD":
+        return
+    if not isinstance(bid, (int, float)) or isinstance(bid, bool) or not isinstance(ask, (int, float)) or isinstance(ask, bool):
+        return
+    spread = float(ask) - float(bid)
+    if spread <= 0:
+        return
+    for row in rows:
+        if not row.get("button"):
+            continue
+        side = str(row.get("side") or "")
+        if side not in {"BUY", "SELL"}:
+            continue
+        try:
+            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+            target = row.get("target")
+            if target is None:
+                target = (row.get("targets") or [None])[0]
+            target = float(target)
+        except (TypeError, ValueError, IndexError):
+            continue
+        deal = float(ask) if side == "BUY" else float(bid)
+        risk = (deal - stop) if side == "BUY" else (stop - deal)
+        reward = (target - deal) if side == "BUY" else (deal - target)
+        if risk <= spread or reward <= 0 or reward / risk < 1.0:
+            row["button"] = False
+            row["deal_block"] = True
+            line = "The spread is wider than the stop. Not a button." if risk <= spread else "Under 1R from the price you can deal. Not a button."
+            note = str(row.get("note") or "")
+            if line not in note:
+                row["note"] = (note + " " + line).strip()
+
+
+def _gold_add(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    positions: list[dict[str, Any]],
+    bid: float | None,
+    ask: float | None,
+) -> None:
+    """One gold add. A quarter of the risk. It does not send itself, and it does not touch the first stop."""
+    if symbol != "XAUUSD" or not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)):
+        return
+    held = [row for row in positions if str(row.get("side") or "") in {"BUY", "SELL"}]
+    if len(held) != 1:
+        return
+    position = held[0]
+    side = str(position.get("side") or "")
+    if any(row.get("bank") and str(row.get("side") or "") == side and row.get("play") == "open" for row in rows):
+        return
+    try:
+        opened = float(position.get("price_open"))
+        parked = float(position.get("stop_loss") or 0)
+    except (TypeError, ValueError):
+        return
+    ahead = (float(bid) - opened) if side == "BUY" else (opened - float(ask))
+    if ahead < 2.0:
+        return
+    gap = _band(symbol)
+    for row in rows:
+        if str(row.get("side") or "") != side or row.get("bank") or row.get("play") in {"missed", "flip", "open"} or row.get("target_passed") or row.get("deal_block"):
+            continue
+        if not (row.get("tradeable") or row.get("button")):
+            continue
+        try:
+            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        if parked > 0 and abs(stop - parked) <= gap:
+            continue
+        row["pyramid"] = True
+        row["button"] = True
+        line = "Add. A quarter of the risk. The first stop stays."
+        note = str(row.get("note") or "")
+        if line not in note:
+            row["note"] = (note + " " + line).strip()
+        return
 
 
 def _drop_left(symbol: str, rows: list[dict[str, Any]], bid: float, ask: float, positions: list[dict[str, Any]]) -> None:
@@ -2659,6 +2921,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if isinstance(dom_day, dict) and not dom_day.get("idle") and dom_reason.get("text"):
         dom_day["idle"] = dom_reason["text"]
     _broker_protection(rows, positions)
+    _present_rows(symbol, rows, positions, bid, ask, book, bars_by_chart)
     _run_manage(host, symbol, rows, positions, bars_by_chart, book, bid, ask)
     hot = any(
         isinstance(row, dict) and row.get("tradeable") and row.get("side") and row.get("entry") is not None
@@ -2708,6 +2971,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "rows": rows,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
+        "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
         "ladder": align_ladder(symbol, book, bid, ask),
         "flow": {
             "fresh": bool(book.get("fresh")),
@@ -2728,8 +2992,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "bid_wall_qty": book.get("bid_wall_qty"),
             "ask_wall": book.get("ask_wall"),
             "ask_wall_qty": book.get("ask_wall_qty"),
-            "daily_highs": _near_bands(bars_by_chart, book.get("unfinished_high"), True),
-            "daily_lows": _near_bands(bars_by_chart, book.get("unfinished_low"), False),
+            "daily_highs": _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True),
+            "daily_lows": _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False),
             "stepping": stepping,
             "walk": walk,
             "dom_day": dom_day,
@@ -3139,7 +3403,7 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
         if row is None:
             continue
         target = float((row.get("targets") or [row.get("target")])[0])
-        mark = symbol + "|" + str(row.get("chart")) + "|" + str(row.get("side")) + "|" + format(float(row.get("risk_stop") or row.get("stop") or 0), ".5f") + "|" + format(target, ".5f")
+        mark = symbol + "|" + str(row.get("chart")) + "|" + str(row.get("side")) + "|" + format(float(row.get("risk_stop") or row.get("stop") or 0), ".5f")
         previous = sent.get(symbol) if isinstance(sent.get(symbol), dict) else {}
         if previous.get("mark") == mark:
             continue

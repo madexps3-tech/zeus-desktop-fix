@@ -1044,6 +1044,27 @@ def _headline(points: list[dict[str, Any]]) -> str:
     return "RANGE"
 
 
+def _range_detail(points: list[dict[str, Any]]) -> str:
+    """The three range results. It does not open or close a trade."""
+    highs = [point for point in points if point["kind"] == "HIGH"][-2:]
+    lows = [point for point in points if point["kind"] == "LOW"][-2:]
+    if len(highs) < 2 or len(lows) < 2:
+        return "One side is not confirming."
+    higher_high = highs[1]["price"] > highs[0]["price"]
+    higher_low = lows[1]["price"] > lows[0]["price"]
+    lower_high = highs[1]["price"] < highs[0]["price"]
+    lower_low = lows[1]["price"] < lows[0]["price"]
+    if higher_high and higher_low:
+        return ""
+    if lower_high and lower_low:
+        return ""
+    if lower_high and higher_low:
+        return "Price is consolidating."
+    if higher_high and lower_low:
+        return "The swings are getting wider."
+    return "One side is not confirming."
+
+
 def _dedupe(zones: list[dict[str, Any]], spread: float) -> list[dict[str, Any]]:
     gap = max(float(spread or 0.0), 0.0) * 2.0
     kept: list[dict[str, Any]] = []
@@ -2892,7 +2913,7 @@ def build_rows(
         inter["decision"] = "—"
         inter["higher"] = "—"
         inter["next_vote"] = "NONE"
-        inter["note"] = f"{close} {opposite.get('note') or ''}".strip()
+        inter["note"] = close
         inter["signal_note"] = str(opposite.get("note") or "")
         inter["closes"] = held_side
     elif not intra.get("side"):
