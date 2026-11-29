@@ -4223,19 +4223,63 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
     }
 
 
+def _is_terminal(obj: Any) -> bool:
+    return callable(getattr(obj, "order_send", None)) and callable(getattr(obj, "symbol_info", None))
+
+
 def _execution_mt5(host: Any) -> Any:
+    """The MetaTrader module the close buttons already use. The price feed is not this."""
+    runtime = getattr(host, "runtime", None)
     bridge = None
     try:
-        bridge = host.runtime._ensure_owner_manual_clean_bridge()
+        if runtime is not None:
+            bridge = runtime._ensure_owner_manual_clean_bridge()
     except Exception:
         bridge = None
     worker = getattr(bridge, "worker", None) if bridge is not None else None
-    runtime = getattr(host, "runtime", None)
-    for obj in (worker, getattr(worker, "adapter", None), runtime):
-        found = getattr(obj, "mt5", None)
-        if found is not None:
-            return found
-    return None
+    chart_worker = getattr(runtime, "worker", None)
+    core = getattr(runtime, "core", None)
+    seeds = [
+        worker,
+        getattr(worker, "adapter", None),
+        getattr(worker, "execution", None),
+        getattr(worker, "broker", None),
+        getattr(worker, "terminal", None),
+        bridge,
+        runtime,
+        chart_worker,
+        getattr(runtime, "execution", None),
+        getattr(runtime, "broker", None),
+        getattr(core, "broker", None),
+        getattr(core, "execution", None),
+    ]
+    seen: set[int] = set()
+    queue = [item for item in seeds if item is not None]
+    names = ("mt5", "_mt5", "terminal", "adapter", "execution", "broker", "api")
+    while queue and len(seen) < 40:
+        obj = queue.pop(0)
+        ident = id(obj)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        if _is_terminal(obj):
+            return obj
+        for name in names:
+            child = getattr(obj, name, None)
+            if child is not None and id(child) not in seen:
+                queue.append(child)
+    try:
+        import MetaTrader5 as mt5
+    except Exception:
+        return None
+    if not _is_terminal(mt5):
+        return None
+    try:
+        if mt5.terminal_info() is None:
+            return None
+    except Exception:
+        return None
+    return mt5
 
 
 def _fast_lot_send(mt5: Any, symbol: str, side: str, volume: float) -> dict[str, Any]:
