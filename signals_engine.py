@@ -2280,10 +2280,6 @@ def _failed_test(
         row["range_gold"] = True
     if ranging and _m15_against(m15, side):
         row["range_against"] = True
-        if side == "SELL":
-            row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still rising. The stop is the exit.").strip()
-        elif side == "BUY":
-            row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still falling. The stop is the exit.").strip()
     if ranging and symbol == "XAUUSD" and row.get("tradeable"):
         _mark_range_order(symbol, side, extreme)
     if symbol == "XAGUSD" and row.get("tradeable"):
@@ -2291,7 +2287,7 @@ def _failed_test(
         _mark_range_order(symbol, side, extreme)
     higher = (side == "SELL" and str(market).upper() == "BULLISH") or (
         side == "BUY" and str(market).upper() == "BEARISH"
-    ) or bool(row.get("range_against"))
+    )
     if higher and row.get("tradeable"):
         band = _band(symbol)
         if side == "SELL":
@@ -5473,7 +5469,8 @@ def _offer_missed(
     row["target"] = round(first, 5)
     row["targets"] = [round(price, 5) for price in targets]
     row["r"] = shown
-    if shown is None or shown < 2:
+    floor = 1.0 if str(row.get("chart")) == "RESPONSIVE" else 2.0
+    if shown is None or shown < floor:
         row["late"] = True
         row["state"] = "LATE"
         row["tradeable"] = False
@@ -5481,7 +5478,7 @@ def _offer_missed(
         row["missed"] = False
         row["note"] = (
             f"From {round(live, 5)} the stop stays {round(stop, 5)}. "
-            f"{round(first, 5)} is {shown}R. Under 2R. Not an order."
+            f"{round(first, 5)} is {shown}R. Under {floor:.0f}R. Not an order."
         )
         return
     row["late"] = False

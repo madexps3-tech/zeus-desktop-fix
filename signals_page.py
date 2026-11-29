@@ -193,6 +193,9 @@ tr.flip{background:#2c2612}
   <a href="/v19/bank">BANK</a>
   <a href="/v19/scan">SCAN</a>
   <a href="/v19/plan">PLAN</a>
+  <a href="/v19/compare">COMPARE</a>
+  <a href="/v19/ftmo">FTMO</a>
+  <a href="/v19/run">RUN</a>
   <h1>SIGNALS</h1>
   <span class="muted" id="clock"></span>
 </header>
@@ -219,6 +222,18 @@ tr.flip{background:#2c2612}
       <div class="qbox bid"><div class="k">BID</div><div class="v" id="qbid">—</div></div>
       <div class="qbox ask"><div class="k">ASK</div><div class="v" id="qask">—</div></div>
       <div class="qbox mid"><div class="k">SPREAD</div><div class="v" id="qspread">—</div></div>
+      <div class="qbox mid" style="min-width:280px">
+        <div class="k">FAST</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <input id="fastlot" value="0.01" style="width:64px" title="Lot">
+          <button type="button" onclick="fastSend('BUY','lot')">BUY</button>
+          <button type="button" onclick="fastSend('SELL','lot')">SELL</button>
+          <input id="faststop" placeholder="stop" style="width:78px" title="Stop for the risk button">
+          <input id="fastcash" placeholder="$ or %" style="width:72px" title="100 or 0.5%">
+          <button type="button" onclick="fastSend('BUY','risk')">BUY STOP</button>
+          <button type="button" onclick="fastSend('SELL','risk')">SELL STOP</button>
+        </div>
+      </div>
     </div>
     <canvas id="cv" width="1100" height="520"></canvas>
     <div id="status" class="muted"></div>
@@ -226,6 +241,8 @@ tr.flip{background:#2c2612}
     <div class="muted watchlabel">WATCHER</div>
     <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
     <table id="grid"></table>
+    <div class="muted" style="margin-top:12px">OPEN TRADES · EVERY SYMBOL</div>
+    <div id="positions"></div>
   </section>
   <aside>
     <section class="card">
@@ -234,9 +251,8 @@ tr.flip{background:#2c2612}
     </section>
     <section class="card flow" id="flow" style="margin-top:10px"></section>
     <section class="card" style="margin-top:10px">
-      <div class="muted">THIS PAIR ON THE BROKER</div>
+      <div class="muted">OPEN TRADES ARE UNDER THE ROWS</div>
       <div id="bookrisk" style="margin:6px 0 8px"></div>
-      <div id="positions"></div>
     </section>
   </aside>
 </main>
@@ -952,8 +968,6 @@ function paint(){
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
     <div class="muted">${ladder.shown?"Ladder shifted by "+ladder.shift+". Not an entry.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))}</div>
     <div class="muted">${f.note||""}</div>`;
-  const pos=data.positions||[];
-  $("positions").innerHTML=positionBox(pos);
   const row=(data.rows||[]).find(r=>r.chart===pickedRow);
   const news=data.news||{};
   const feed=data.feed||{};
@@ -1028,6 +1042,54 @@ async function trade(chartName, mode){
   finally{
     fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{});
   }
+}
+async function fastSend(side, mode){
+  const quote=(data&&data.quote)||{};
+  const bid=Number(quote.bid), ask=Number(quote.ask);
+  if(!(bid>0)||!(ask>0)){setStatus("NOT SENT · no live price.", 8000);return}
+  const lot=Number($("fastlot").value);
+  const stop=Number($("faststop").value);
+  const typed=String(($("fastcash")&&$("fastcash").value)||"").trim();
+  const body={owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:"M1",order_type:side==="BUY"?"MARKET_BUY":"MARKET_SELL",entry:null,horizon_lane:"INTRADAY"};
+  if(mode==="lot"){
+    if(!(lot>0)){setStatus("NOT SENT · type the lot.", 8000);return}
+    body.requested_volume=lot;
+    body.volume=lot;
+    body.stop=null;
+    body.targets=[];
+    body.owner_note="FAST LOT";
+  }else{
+    if(!(stop>0)){setStatus("NOT SENT · type the stop first. A dollar risk cannot be sized without it.", 8000);return}
+    if(side==="BUY" && !(stop<bid)){setStatus("NOT SENT · a buy stop must be below the bid.", 8000);return}
+    if(side==="SELL" && !(stop>ask)){setStatus("NOT SENT · a sell stop must be above the ask.", 8000);return}
+    const balance=Number((data.account&&(data.account.equity||data.account.balance))||0);
+    let pct=0;
+    if(typed.endsWith("%")) pct=Number(typed.slice(0,-1));
+    else if(typed){
+      if(!(balance>0)){setStatus("NOT SENT · no account balance for that dollar risk.", 8000);return}
+      pct=Number(typed)/balance*100;
+    }else pct=Number($("risk").value);
+    if(!(pct>0)){setStatus("NOT SENT · type the risk.", 8000);return}
+    body.stop=stop;
+    body.targets=[];
+    body.requested_risk_pct=pct;
+    body.owner_note="FAST RISK";
+  }
+  setStatus("SENDING...", 20000);
+  const started=performance.now();
+  try{
+    await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
+    const r=await fetch("/api/v19/owner-order/submit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+    const j=await r.json();
+    const ms=Math.round((j.timings_ms&&j.timings_ms.total)||(performance.now()-started));
+    const ex=j.execution||j;
+    const broker=ex.broker_result||{};
+    const reason=((ex.blockers||j.blockers||[]).filter(Boolean).join(" · "))||broker.comment||ex.message||j.message||"the broker did not accept";
+    if(!r.ok||j.ok===false||ex.submitted===false||j.submitted===false){setStatus("NOT SENT · "+reason+" · "+ms+" ms", 20000);return}
+    setStatus("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")+" · "+ms+" ms", 20000);
+    load();
+  }catch(e){setStatus("NOT SENT · "+e.message, 20000)}
+  finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
 }
 function brokerLine(j){
   const m=j.management||{};
@@ -1200,7 +1262,7 @@ async function setTarget(ticket, price){
   finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
 }
 function positionBox(list){
-  const rows=(list||[]).map(p=>`<div style="margin-top:8px"><b class="${p.side==="BUY"?"good":"bad"}">${p.side}</b> ${p.volume} @ ${p.price_open} · ${ticketR(p)}<br>P/L ${p.profit} · SL ${p.stop_loss??"—"} · TP ${p.take_profit??"—"}<br>
+  const rows=(list||[]).map(p=>`<div style="margin-top:8px"><b>${p.symbol||""}</b> <b class="${p.side==="BUY"?"good":"bad"}">${p.side}</b> ${p.volume} @ ${p.price_open} · ${ticketR(p)}<br>P/L ${p.profit} · SL ${p.stop_loss??"—"} · TP ${p.take_profit??"—"}<br>
     ${targetButtons(p)}<br>
     <button type="button" onclick="manage(${p.ticket},'CLOSE')">CLOSE</button>
     <button type="button" onclick="manage(${p.ticket},'BREAK_EVEN',${p.price_open})">BE</button>
@@ -1210,7 +1272,7 @@ function positionBox(list){
     <button type="button" onclick="editR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}')">EDIT R</button>
     ${p.manage_line?`<div class="muted">${p.manage_line}</div>`:""}</div>`).join("");
   const note=manageNote?`<div class="warn">${manageNote}</div>`:"";
-  return rows?rows+note:"<div class='muted'>No open broker position on this pair.</div>"+note;
+  return rows?rows+note:"<div class='muted'>No open broker position.</div>"+note;
 }
 const lotValue={};
 function pointDollars(p){
@@ -1276,7 +1338,7 @@ function paintBook(list){
 async function livePositions(){
   if(document.visibilityState==="hidden"||!symbol)return;
   try{
-    const r=await fetch("/api/v19/signals/positions?symbol="+encodeURIComponent(symbol));
+    const r=await fetch("/api/v19/signals/positions?symbol=ALL");
     const j=await r.json();
     if(!r.ok||!j.ok)return;
     if(data) data.positions=j.positions||[];
@@ -2661,6 +2723,11 @@ def _present_rows(
     for row in rows:
         if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
             continue
+        market = str(row.get("market") or "").upper()
+        side = str(row.get("side") or "")
+        against = (side == "SELL" and market == "BULLISH") or (side == "BUY" and market == "BEARISH")
+        if not against:
+            continue
         if not _still_beyond(symbol, row, book, bars):
             continue
         line = (
@@ -2955,7 +3022,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
                     continue
             return found
         shots = {"M1": compact("M1"), "M5": compact("M5"), "M15": compact("M15"), "H1": compact("H1"), "H4": compact("H4")}
-    return {
+    payload = {
         "ok": True,
         "symbol": symbol,
         "broker": broker,
@@ -3009,6 +3076,24 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "news": _news(symbol),
         "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
     }
+    try:
+        try:
+            from zeus3.v19.paper_books import update_paper
+        except ImportError:
+            from paper_books import update_paper
+        update_paper(
+            symbol,
+            rows,
+            bid,
+            ask,
+            book,
+            bars_by_chart.get("M1") or [],
+            pools,
+            bool(payload["feed"].get("quote_stale")),
+        )
+    except Exception:
+        pass
+    return payload
 
 
 async def signals_manage(host: Any, request: web.Request) -> web.Response:
@@ -3126,6 +3211,13 @@ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
 async def signals_positions(host: Any, request: web.Request) -> web.Response:
     """Profit from the broker snapshot already in memory. No chart rebuild."""
     symbol = str(request.query.get("symbol") or "").upper()
+    if symbol == "ALL":
+        found = []
+        for name in PAIRS:
+            for row in _positions(host, name):
+                row["symbol"] = name
+                found.append(row)
+        return web.json_response({"ok": True, "positions": found})
     if symbol not in PAIRS:
         return web.json_response({"ok": False, "message": "unknown pair"}, status=400)
     return web.json_response({"ok": True, "positions": _positions(host, symbol)})
@@ -3693,6 +3785,30 @@ td{padding:8px;border-top:1px solid #1a2c3c}
     """ + _scan_table() + """
   </table>
 </main></body></html>"""
+
+
+def render_compare_page() -> str:
+    try:
+        from zeus3.v19.paper_books import render_compare_page as render
+    except ImportError:
+        from paper_books import render_compare_page as render
+    return render()
+
+
+def render_ftmo_page() -> str:
+    try:
+        from zeus3.v19.paper_books import render_ftmo_page as render
+    except ImportError:
+        from paper_books import render_ftmo_page as render
+    return render()
+
+
+def render_run_page() -> str:
+    try:
+        from zeus3.v19.paper_books import render_run_page as render
+    except ImportError:
+        from paper_books import render_run_page as render
+    return render()
 
 
 def render_bank_page() -> str:

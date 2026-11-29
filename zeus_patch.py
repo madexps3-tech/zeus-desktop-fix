@@ -377,6 +377,43 @@ if "/v19/plan" not in text:
     )
     print("Plan route added.", flush=True)
 
+if "def compare_page" not in text:
+    compare_method = (
+        "    async def compare_page(self, request: web.Request) -> web.Response:" + newline
+        + "        from zeus3.v19.signals_page import render_compare_page" + newline
+        + "        return web.Response(text=render_compare_page(), content_type='text/html')" + newline
+        + newline
+        + "    async def ftmo_page(self, request: web.Request) -> web.Response:" + newline
+        + "        from zeus3.v19.signals_page import render_ftmo_page" + newline
+        + "        return web.Response(text=render_ftmo_page(), content_type='text/html')" + newline
+        + newline
+        + "    async def run_page(self, request: web.Request) -> web.Response:" + newline
+        + "        from zeus3.v19.signals_page import render_run_page" + newline
+        + "        return web.Response(text=render_run_page(), content_type='text/html')" + newline
+        + newline
+    )
+    marker = "    def application(self) -> web.Application:"
+    if marker not in text:
+        print("Could not add the compare page.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(marker, compare_method + marker, 1)
+    print("Compare handler added.", flush=True)
+
+if 'add_get("/v19/compare"' not in text:
+    old_plan = 'app.router.add_get("/v19/plan", self.plan_page)'
+    if old_plan not in text:
+        print("Could not find the plan route.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(
+        old_plan,
+        old_plan + newline
+        + '        app.router.add_get("/v19/compare", self.compare_page)' + newline
+        + '        app.router.add_get("/v19/ftmo", self.ftmo_page)' + newline
+        + '        app.router.add_get("/v19/run", self.run_page)',
+        1,
+    )
+    print("Compare route added.", flush=True)
+
 path.write_bytes(text.encode("utf-8"))
 
 shell = Path("src") / "zeus3" / "v19" / "shell.py"
