@@ -1261,18 +1261,49 @@ async function setTarget(ticket, price){
   }catch(e){setStatus("MANAGE ERROR · "+e.message, 20000)}
   finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
 }
+function ticketGuide(p){
+  const entry=Number(p.price_open), stop=Number(p.stop_loss)||0, tp=Number(p.take_profit)||0, profit=Number(p.profit);
+  const under=isFinite(profit)&&profit<0;
+  const place=under?"The price is under the entry.":"The price is not at the target yet.";
+  const named=tp>0?("The target is "+tp+"."):"No target is on the ticket.";
+  if(!(stop>0)||!(entry>0)||(p.side==="BUY"?!(stop<entry):!(stop>entry))) return "No stop is on the ticket. "+named+" "+place;
+  const risk=Math.abs(entry-stop);
+  const multiple=tp>0&&risk>0?(Math.abs(tp-entry)/risk).toFixed(2)+"R":"";
+  return place+" "+named+(multiple?" "+multiple+".":"")+" The stop is still the exit.";
+}
 function positionBox(list){
-  const rows=(list||[]).map(p=>`<div style="margin-top:8px"><b>${p.symbol||""}</b> <b class="${p.side==="BUY"?"good":"bad"}">${p.side}</b> ${p.volume} @ ${p.price_open} · ${ticketR(p)}<br>P/L ${p.profit} · SL ${p.stop_loss??"—"} · TP ${p.take_profit??"—"}<br>
-    ${targetButtons(p)}<br>
-    <button type="button" onclick="manage(${p.ticket},'CLOSE')">CLOSE</button>
-    <button type="button" onclick="manage(${p.ticket},'BREAK_EVEN',${p.price_open})">BE</button>
-    <button type="button" onclick="manage(${p.ticket},'PARTIAL',null,10)">10%</button>
-    <button type="button" onclick="manage(${p.ticket},'PARTIAL',null,50)">50%</button>
-    <button type="button" onclick="editStop(${p.ticket})">EDIT SL</button>
-    <button type="button" onclick="editR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}')">EDIT R</button>
-    ${p.manage_line?`<div class="muted">${p.manage_line}</div>`:""}</div>`).join("");
+  const rows=list||[];
+  if(!rows.length){
+    const note=manageNote?`<div class="warn">${manageNote}</div>`:"";
+    return "<div class='muted'>No open broker position.</div>"+note;
+  }
+  const head="<tr><th>Symbol</th><th>Ticket</th><th>Side</th><th>Volume</th><th>Open</th><th>Stop</th><th>Target</th><th>Price</th><th>Profit</th><th></th></tr>";
+  const body=rows.map(p=>{
+    const q=(data&&data.quote)||{};
+    const live=p.symbol===symbol?(p.side==="SELL"?q.ask:q.bid):"";
+    const guide=p.manage_line||ticketGuide(p);
+    return `<tr>
+      <td>${p.symbol||""}</td>
+      <td>${p.ticket}</td>
+      <td class="${p.side==="BUY"?"good":"bad"}">${p.side}</td>
+      <td>${p.volume}</td>
+      <td>${p.price_open}</td>
+      <td>${p.stop_loss||"—"}</td>
+      <td>${p.take_profit||"—"}</td>
+      <td>${live||"—"}</td>
+      <td>${p.profit}</td>
+      <td>${targetButtons(p)}
+        <button type="button" onclick="manage(${p.ticket},'CLOSE')">CLOSE</button>
+        <button type="button" onclick="manage(${p.ticket},'BREAK_EVEN',${p.price_open})">BE</button>
+        <button type="button" onclick="manage(${p.ticket},'PARTIAL',null,10)">10%</button>
+        <button type="button" onclick="manage(${p.ticket},'PARTIAL',null,50)">50%</button>
+        <button type="button" onclick="editStop(${p.ticket})">EDIT SL</button>
+        <button type="button" onclick="editR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}')">EDIT R</button>
+        <div class="muted">${guide}</div></td>
+    </tr>`;
+  }).join("");
   const note=manageNote?`<div class="warn">${manageNote}</div>`:"";
-  return rows?rows+note:"<div class='muted'>No open broker position.</div>"+note;
+  return `<div style="overflow-x:auto"><table>${head}${body}</table></div>`+note;
 }
 const lotValue={};
 function pointDollars(p){
@@ -3688,10 +3719,21 @@ def _scan_table() -> str:
 
 
 def _bitcoin_rows() -> list[dict[str, str]]:
-    parsed = _log_blocks(Path("bitcoin_scalp.log"), ("DIRECTION", "TAKEN", "HOLD", "BANK", "STOP"))
+    parsed = _log_blocks(Path("bitcoin_scalp.log"), ("CHECK", "DIRECTION", "TAKEN", "HOLD", "BANK", "STOP"))
     out = []
     taken = []
     for row in parsed:
+        if row.get("kind") == "CHECK":
+            out.append({
+                "time": row.get("time") or "",
+                "side": "—",
+                "entry": "",
+                "stop": "",
+                "target": "",
+                "result": "Checked",
+                "flow": row.get("why") or "",
+            })
+            continue
         if row.get("kind") == "DIRECTION":
             out.append({
                 "time": row.get("time") or "",
@@ -3739,10 +3781,13 @@ def _bitcoin_rows() -> list[dict[str, str]]:
 
 def _bitcoin_table() -> str:
     rows = _bitcoin_rows()
-    if not rows:
-        return "<tr><td colspan=\"7\" class=\"muted\">No paper scalp yet. A row is written when the Binance book and the account candle qualify. Nothing is sent.</td></tr>"
+    checks = [row for row in rows if row["result"] == "Checked"][-8:]
+    trades = [row for row in rows if row["result"] != "Checked"]
+    shown = trades + checks
+    if not shown:
+        return "<tr><td colspan=\"7\" class=\"muted\">No paper scalp yet. One line is written when the minute closes. Nothing is sent.</td></tr>"
     html = []
-    for row in rows:
+    for row in shown:
         html.append(
             "<tr><td>" + row["time"] + "</td><td>" + row["side"] + "</td><td>" + row["entry"]
             + "</td><td>" + row["stop"] + "</td><td>" + row["target"] + "</td><td>" + row["result"]

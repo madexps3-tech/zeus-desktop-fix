@@ -19,6 +19,7 @@ NAMES = {
     "bank4": "Bank $4",
     "flow6": "Book, back to $2 after $6",
     "flowhalf": "Book, half the best",
+    "oldrange": "Old range, far target",
 }
 
 
@@ -188,6 +189,8 @@ def _watch_one(trade: dict[str, Any], bid: float, ask: float, book: dict[str, An
             return _close_trade(trade, "Gave back half", bid if side == "BUY" else ask, when)
         if trade["flow"] == "pushing" and _hit(side, target, bid, ask):
             return _close_trade(trade, "Target", target, when)
+    if name == "oldrange" and _hit(side, target, bid, ask):
+        return _close_trade(trade, "Far target", target, when)
     return None
 
 
@@ -248,7 +251,7 @@ def update_paper(
     when = _now()
     day = when[:10]
     if symbol == "XAUUSD":
-        for name in BOOKS:
+        for name in list(BOOKS) + ["oldrange"]:
             trade = (state.get("open") or {}).get(name)
             if not isinstance(trade, dict):
                 continue
@@ -257,6 +260,8 @@ def update_paper(
                 continue
             state["taken"].append(closed)
             state["open"].pop(name, None)
+            if name not in BOOKS:
+                continue
             account = ftmo.setdefault(name, _empty()["ftmo"][name])
             _roll_day(account, day)
             if isinstance(account.get("open"), dict) and account["open"].get("time") == trade.get("time"):
@@ -295,6 +300,39 @@ def update_paper(
                         continue
                     account["open"] = _open_trade(name, found, when, round(lot, 4))
                 if opened:
+                    seen.append(key)
+        old = None
+        for row in rows or []:
+            item = row.get("old_range") if isinstance(row, dict) else None
+            if isinstance(item, dict):
+                old = item
+                break
+        if isinstance(old, dict) and not isinstance(state.get("open", {}).get("oldrange"), dict):
+            try:
+                side = str(old.get("side") or "")
+                stop = float(old.get("stop"))
+                target = float(old.get("target"))
+            except (TypeError, ValueError):
+                side = ""
+                stop = target = 0.0
+            fill = ask if side == "BUY" else bid
+            risk = abs(fill - stop) if fill > 0 and stop > 0 else 0.0
+            valid = side in {"BUY", "SELL"} and risk + 1e-9 >= 2 and (
+                (side == "BUY" and stop < fill and target > fill) or (side == "SELL" and stop > fill and target < fill)
+            )
+            far = abs(target - fill) > 8 + 1e-9 or abs(target - fill) + 1e-9 < risk
+            if valid and far:
+                seen = state.setdefault("stops", [])
+                key = day + "|OLD|" + side + "|" + str(round(stop, 2))
+                if key not in seen:
+                    state["open"]["oldrange"] = _open_trade("oldrange", {
+                        "side": side,
+                        "fill": fill,
+                        "stop": stop,
+                        "target": target,
+                        "risk": risk,
+                        "market": "RANGE",
+                    }, when, 1.0)
                     seen.append(key)
         for name in BOOKS:
             account = ftmo.setdefault(name, _empty()["ftmo"][name])
@@ -447,8 +485,10 @@ def render_compare_page() -> str:
             open_rows.append("<div>" + NAMES.get(name, name) + " " + str(trade.get("side")) + " from " + str(round(float(trade.get("entry") or 0), 2)) + " · best $" + format(float(trade.get("best") or 0), ".2f") + "</div>")
     body = (
         "<h1>Gold compare</h1>"
-        "<p class=\"muted\">The same gold responsive entry on three exits. One lot. A dollar of gold is $100. "
-        "A buy is filled at the ask and a sell at the bid. The $2 bank page is not this table.</p>"
+        "<p class=\"muted\">The same gold responsive entry on three exits, plus the old range rule on its own. "
+        "One lot. A dollar of gold is $100. A buy is filled at the ask and a sell at the bid. "
+        "The old book is only the range trade the $8 rule refuses. The far target stays, and the other three are not opened on it. "
+        "The $2 bank page is not this table. Nothing is sent.</p>"
         "<div class=\"card\">" + ("".join(open_rows) or "No open paper trade.") + "</div>"
         "<table><tr><th>Time</th><th>Book</th><th>Market</th><th>Side</th><th>Entry</th><th>Stop</th><th>Why</th><th>1 lot</th></tr>"
         + ("".join(rows) or "<tr><td colspan=\"8\" class=\"muted\">No closed paper trade yet. A line is written only while the gold quote is live.</td></tr>")

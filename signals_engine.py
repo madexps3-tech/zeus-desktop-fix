@@ -1423,7 +1423,10 @@ def _guide(
         return ""
     side = str(row["side"])
     entry = float(row["entry"])
-    stop = float(row["stop"]) if row.get("stop") is not None else entry
+    protective = isinstance(row.get("stop"), (int, float)) and not isinstance(row.get("stop"), bool) and (
+        (side == "BUY" and float(row["stop"]) < entry) or (side == "SELL" and float(row["stop"]) > entry)
+    )
+    stop = float(row["stop"]) if protective else entry
     book = book or {}
 
     def _signed(name: str) -> bool | None:
@@ -1445,14 +1448,19 @@ def _guide(
     quiet = isinstance(longer_raw, (int, float)) and not isinstance(longer_raw, bool) and abs(float(longer_raw)) < 10
     both_against = (not quiet) and with_60 is False and with_5 is False
     row["targets"] = [round(price, 5) for price in targets]
-    row["legs"] = [
-        {"price": round(price, 5), "r": _r_multiple(entry, stop, price)}
-        for price in targets
-    ]
-    row["harvest"] = " · ".join(
-        f"T{index} {_r_multiple(entry, stop, price) or 0:.2f}R"
-        for index, price in enumerate(targets, 1)
-    )
+    if protective:
+        row["legs"] = [
+            {"price": round(price, 5), "r": _r_multiple(entry, stop, price)}
+            for price in targets
+        ]
+        row["harvest"] = " · ".join(
+            f"T{index} {_r_multiple(entry, stop, price) or 0:.2f}R"
+            for index, price in enumerate(targets, 1)
+        )
+    else:
+        row["legs"] = [{"price": round(price, 5), "r": None} for price in targets]
+        row["harvest"] = "—"
+        row["r"] = None
     aim = remaining[0] if remaining else targets[-1]
     risk = abs(entry - stop)
     mark = None
@@ -1514,7 +1522,7 @@ def _guide(
         row["target"] = round(float(remaining[0]), 5)
     elif passed:
         row["target"] = round(float(passed[-1]), 5)
-    if row.get("target") is not None and row.get("stop") is not None:
+    if row.get("target") is not None and protective:
         multiple = _r_multiple(entry, float(row["stop"]), float(row["target"]))
         if multiple is not None:
             row["r"] = multiple
@@ -2167,7 +2175,18 @@ def _failed_test(
     if ranging and symbol == "XAUUSD":
         held = _range_gold_targets(entry, stop, targets)
         if not held:
-            return _wait("RESPONSIVE", "The first target is more than $8 away, or it is under 1R. Not a trade.", "")
+            far_price = vah if side == "BUY" else val
+            if not ((side == "BUY" and far_price > entry) or (side == "SELL" and far_price < entry)):
+                far_price = targets[-1]
+            refused = _wait("RESPONSIVE", "The first target is more than $8 away, or it is under 1R. Not a trade.", "")
+            refused["old_range"] = {
+                "side": side,
+                "entry": entry,
+                "stop": stop,
+                "target": far_price,
+                "risk": risk,
+            }
+            return refused
         targets = held
     furthest = entry
     adverse = entry
@@ -3713,10 +3732,7 @@ def _open_guide(
     book: dict[str, Any] | None,
     symbol: str,
 ) -> dict[str, Any]:
-    """Words for an open ticket. The stop is not moved. Bank is only said at the target."""
-    blank = {"line": "Hold. The stop is still the exit.", "bank": False, "take_profit": None, "risk": None, "stop": None}
-    if side not in {"BUY", "SELL"} or entry <= 0:
-        return blank
+    """Words for an open ticket. No stop means there is no R and the stop is not the exit."""
     prices = []
     for price in targets:
         try:
@@ -3736,9 +3752,16 @@ def _open_guide(
         mark = float(bid)
     elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
         mark = float(ask)
-    if mark is None or not prices:
-        blank["risk"] = risk or None
-        return blank
+    under = mark is not None and ((side == "BUY" and mark < entry) or (side == "SELL" and mark > entry))
+    place = "The price is under the entry." if under else "The price is not at the target yet."
+    aim = prices[0] if prices else None
+    named = f"The target is {round(aim, 5)}." if aim is not None else "No target is on the ticket."
+    if side not in {"BUY", "SELL"} or entry <= 0:
+        return {"line": "No stop is on the ticket. " + named, "bank": False, "take_profit": None, "risk": None, "stop": None}
+    if not protective:
+        return {"line": f"No stop is on the ticket. {named} {place}", "bank": False, "take_profit": None, "risk": None, "stop": None}
+    if mark is None or aim is None:
+        return {"line": f"{named} The stop is still the exit.", "bank": False, "take_profit": None, "risk": risk, "stop": None}
     traveled = (mark - entry) if side == "BUY" else (entry - mark)
     if traveled < 0:
         traveled = 0.0
@@ -3753,6 +3776,7 @@ def _open_guide(
             "risk": risk or None,
         }
     aim = remaining[0]
+    named = f"The target is {round(aim, 5)}."
     span = abs(aim - entry)
     if risk > 0 and span <= risk * 1.25:
         near = traveled >= span * 0.90
@@ -3775,7 +3799,7 @@ def _open_guide(
         result["line"] = "Move to break even."
         result["stop"] = entry
         return result
-    result["line"] = "Hold. The stop is still the exit."
+    result["line"] = f"{place} {named} The stop is still the exit."
     return result
 
 
@@ -4482,23 +4506,40 @@ def bitcoin_scalp(
     book: dict[str, Any] | None,
     now: str,
 ) -> None:
-    """Weekend Bitcoin, on paper. Do not be the bid or the offer the other algos are hitting."""
-    if symbol != "BTCUSD" or not isinstance(book, dict):
+    """Weekend Bitcoin, on paper. One line when the minute closes. Nothing is sent."""
+    if symbol != "BTCUSD":
+        return
+    minute = str(now or "")[:16]
+    seen = state.setdefault("bitcoin_seen", {})
+
+    def note(why: str) -> None:
+        key = minute + "|CHECK"
+        if not minute or key in seen:
+            return
+        seen[key] = now
+        _bitcoin_block("CHECK", [("time", now), ("why", why), ("sent", "no")])
+
+    if not isinstance(book, dict):
+        note("No 60-second book on this minute. Not a trade.")
         return
     delta = book.get("delta_60s")
     if not isinstance(delta, (int, float)) or isinstance(delta, bool):
+        note("No 60-second book on this minute. Not a trade.")
         return
     try:
         bid = float(book.get("bid"))
         ask = float(book.get("ask"))
     except (TypeError, ValueError):
+        note("No bid or ask on the book. Not a trade.")
         return
     if ask <= bid or bid <= 0:
+        note("No bid or ask on the book. Not a trade.")
         return
     spread = ask - bid
     _points, highs, lows = _ends(bars_by_chart.get("M15") or [])
     closed = _closed(bars_by_chart.get("M1") or [])
     if not highs or not lows or not closed:
+        note("No 15-minute swing on this minute. Not a trade.")
         return
     last = closed[-1]
     try:
@@ -4506,6 +4547,7 @@ def bitcoin_scalp(
     except (TypeError, ValueError):
         book_price = (bid + ask) / 2.0
     if abs(book_price - _num(last, "close")) > float(MAX_BASIS["BTCUSD"]):
+        note("The book and the account candle are too far apart. Not a trade.")
         return
     low_level = float(lows[-1]["price"])
     high_level = float(highs[-1]["price"])
@@ -4513,7 +4555,6 @@ def bitcoin_scalp(
     candle_low = _num(last, "low")
     close = _num(last, "close")
     opened = _num(last, "open")
-    seen = state.setdefault("bitcoin_seen", {})
 
     def prices_beyond(side: str, entry: float, risk: float) -> list[float]:
         if side == "BUY":
@@ -4525,7 +4566,9 @@ def bitcoin_scalp(
     side = ""
     level = 0.0
     stop = 0.0
+    swept = False
     if candle_low <= low_level and close > low_level and close >= opened:
+        swept = True
         side, level, stop = "BUY", low_level, candle_low
         if float(delta) < 0:
             key = "|".join((now[:10], "SELLING", str(round(level, 0))))
@@ -4540,6 +4583,7 @@ def bitcoin_scalp(
                 ])
             side = ""
     elif candle_high >= high_level and close < high_level and close <= opened:
+        swept = True
         side, level, stop = "SELL", high_level, candle_high
         if float(delta) > 0:
             key = "|".join((now[:10], "BUYING", str(round(level, 0))))
@@ -4581,6 +4625,13 @@ def bitcoin_scalp(
                 ("why", "The sweep finished and the book is not still running that way."),
                 ("sent", "no"),
             ])
+        elif not ahead or not (risk > 0 and spread < risk):
+            note("The sweep closed back, and there is no target beyond the stop. Not a trade.")
+            swept = False
+    if not swept:
+        note("No sweep of a 15-minute high or low. Not a trade.")
+    else:
+        seen[minute + "|CHECK"] = now
 
     for key, plan in list(state.setdefault("bitcoin_open", {}).items()):
         if plan.get("done"):
@@ -5319,7 +5370,7 @@ def settle_rows(
 
     intra = by_name.get("INTRADAY")
     inter = by_name.get("INTERDAY")
-    if intra and inter and str(intra.get("state") or "") in {"LATE", "OPEN"} and intra.get("side"):
+    if intra and inter and str(intra.get("state") or "") == "LATE" and intra.get("side"):
         if str(inter.get("state") or "") not in {"OPEN", "LATE"}:
             inter["side"] = intra.get("side")
             inter["entry"] = intra.get("entry")
@@ -5564,39 +5615,41 @@ def _write_open(
         ticket_target = float(ticket.get("take_profit") or 0)
     except (TypeError, ValueError):
         ticket_target = 0.0
-    targets = [float(price) for price in (snap.get("targets") or []) if price is not None]
-    if not targets and snap.get("target") is not None:
-        targets = [float(snap["target"])]
-    if not targets:
-        targets = _guide_targets(
-            symbol,
-            side,
-            fill,
-            ticket_target,
-            [float(price) for price in (snap.get("signal_targets") or []) if price is not None],
-            book,
-        )
-    risk_stop = snap.get("risk_stop") if snap.get("risk_stop") is not None else snap.get("stop")
-    try:
-        risk_stop_f = float(risk_stop) if risk_stop is not None else fill
-    except (TypeError, ValueError):
-        risk_stop_f = fill
+    if ticket_target > 0:
+        targets = [ticket_target]
+    else:
+        targets = [float(price) for price in (snap.get("targets") or []) if price is not None]
+        if not targets and snap.get("target") is not None:
+            targets = [float(snap["target"])]
+        if not targets:
+            targets = _guide_targets(
+                symbol,
+                side,
+                fill,
+                ticket_target,
+                [float(price) for price in (snap.get("signal_targets") or []) if price is not None],
+                book,
+            )
+    protective = ticket_stop > 0 and (
+        (side == "BUY" and ticket_stop < fill) or (side == "SELL" and ticket_stop > fill)
+    )
+    work_stop = ticket_stop if protective else None
     work = {
         "chart": chart,
         "side": side,
         "reason": "OPEN",
         "entry": fill,
-        "stop": risk_stop_f,
-        "risk_stop": risk_stop_f,
-        "target": targets[0] if targets else (ticket_target or None),
-        "targets": targets or ([ticket_target] if ticket_target else []),
+        "stop": work_stop,
+        "risk_stop": work_stop,
+        "target": targets[0] if targets else None,
+        "targets": targets,
         "time": snap.get("time") or "",
         "tradeable": False,
         "state": "OPEN",
         "late": False,
         "market": market,
         "score_on": "M1",
-        "harvest": snap.get("harvest") or "—",
+        "harvest": "—",
         "open_ticket": int(ticket.get("ticket") or 0),
     }
     if work["targets"]:
@@ -5604,12 +5657,9 @@ def _write_open(
     else:
         work["note"] = "The ticket is open. No target is on it."
         work["guide"] = work["note"]
-    work["stop"] = ticket_stop if ticket_stop > 0 else None
-    same = [item for item in tickets if str(item.get("side")) == side]
-    prefix = f"{len(same)} tickets are open. " if len(same) > 1 else ""
-    stop_line = f"Ticket stop {round(ticket_stop, 5)}." if ticket_stop > 0 else "No stop is on the ticket."
+    stop_line = f"Ticket stop {round(ticket_stop, 5)}." if protective else "No stop is on the ticket."
     target_line = f"Ticket target {round(ticket_target, 5)}." if ticket_target > 0 else "No target is on the ticket."
     guide = str(work.get("guide") or "")
-    work["note"] = f"{prefix}{stop_line} {target_line} {guide}".strip()
+    work["note"] = f"{stop_line} {target_line} {guide}".strip()
     row.clear()
     row.update(work)
