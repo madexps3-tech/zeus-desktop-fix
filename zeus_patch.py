@@ -801,6 +801,29 @@ else:
     boot_path.write_bytes(boot_fixed.encode("utf-8"))
     print("The loader is no longer cut off.", flush=True)
 
+# The saved login was Startrader. The order must use the account logged in now.
+account_path = Path("src") / "zeus3" / "v19" / "web.py"
+account_text = account_path.read_text(encoding="utf-8")
+account_nl = "\r\n" if "\r\n" in account_text else "\n"
+old_pin = (
+    "                expected_login = preference.get(\"expected_login\")" + account_nl
+    + "                expected_server = preference.get(\"expected_server\")" + account_nl
+    + "                expected_company = preference.get(\"expected_company\")"
+)
+new_pin = (
+    "                expected_login = None" + account_nl
+    + "                expected_server = None" + account_nl
+    + "                expected_company = None"
+)
+if old_pin in account_text:
+    account_path.write_bytes(account_text.replace(old_pin, new_pin, 1).encode("utf-8"))
+    print("The order follows the account logged in on MetaTrader.", flush=True)
+elif "expected_login = None" in account_text and "preference.get(\"expected_login\")" not in account_text:
+    print("The order already follows the logged-in account.", flush=True)
+else:
+    print("Could not release the saved account.", flush=True)
+    raise SystemExit(1)
+
 
 stage = Path("src") / "zeus3" / "chart" / "runtime.py"
 stage_text = stage.read_text(encoding="utf-8")
