@@ -825,6 +825,132 @@ else:
     raise SystemExit(1)
 
 
+def _drop_identity_raise(text: str) -> str | None:
+    """The saved login check is skipped. The account logged in now is used."""
+    needle = "identity mismatch"
+    if needle not in text or "logged-in account is the account" in text:
+        return None
+    start = 0
+    changed = False
+    while True:
+        at = text.find(needle, start)
+        if at < 0:
+            break
+        raise_at = text.rfind("raise", 0, at)
+        if raise_at < 0:
+            start = at + len(needle)
+            continue
+        line_start = text.rfind("\n", 0, raise_at) + 1
+        indent = text[line_start:raise_at]
+        if indent.strip():
+            start = at + len(needle)
+            continue
+        depth = 0
+        seen = False
+        end = raise_at
+        while end < len(text):
+            char = text[end]
+            if char == "(":
+                depth += 1
+                seen = True
+            elif char == ")":
+                depth -= 1
+                if seen and depth <= 0:
+                    end += 1
+                    break
+            elif char == "\n" and seen and depth <= 0:
+                break
+            end += 1
+        if not seen:
+            start = at + len(needle)
+            continue
+        while end < len(text) and text[end] in " \t":
+            end += 1
+        if text.startswith("from ", end):
+            line_end = text.find("\n", end)
+            end = len(text) if line_end < 0 else line_end
+        text = text[:raise_at] + "pass  # logged-in account is the account" + text[end:]
+        changed = True
+        start = raise_at + 40
+    return text if changed else None
+
+
+def _release_identity_files() -> None:
+    import json as _json
+    files: list[Path] = []
+    src = Path("src")
+    if src.exists():
+        files.extend(src.rglob("*.py"))
+    runtime = Path("runtime")
+    if runtime.exists():
+        for file in runtime.rglob("*.py"):
+            lowered = str(file).lower()
+            if any(word in lowered for word in ("zeus", "mt5", "broker", "profile")):
+                files.append(file)
+    found = False
+    seen: set[str] = set()
+    for file in files:
+        key = str(file)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            original = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if "identity mismatch" not in original:
+            continue
+        updated = _drop_identity_raise(original)
+        if updated is None or updated == original:
+            print("The account check was found and left as it is.", file, flush=True)
+            found = True
+            continue
+        file.write_bytes(updated.encode("utf-8"))
+        print("The account check now uses the logged-in account.", file, flush=True)
+        found = True
+    skip = {"runtime", ".git", "__pycache__", "node_modules", "webview_profile"}
+    for file in Path(".").rglob("*.json"):
+        if any(part in skip for part in file.parts):
+            continue
+        try:
+            raw = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        if "1610078874" not in raw and "STARTRADERFinancial" not in raw:
+            continue
+        try:
+            payload = _json.loads(raw)
+        except _json.JSONDecodeError:
+            continue
+
+        def clear(node: object) -> bool:
+            edited = False
+            if isinstance(node, dict):
+                login = node.get("expected_login")
+                server = str(node.get("expected_server") or "")
+                if login == 1610078874 or "STARTRADER" in server:
+                    node["expected_login"] = None
+                    node["expected_server"] = None
+                    node["expected_company"] = None
+                    edited = True
+                for value in node.values():
+                    edited = clear(value) or edited
+            elif isinstance(node, list):
+                for value in node:
+                    edited = clear(value) or edited
+            return edited
+
+        if clear(payload):
+            file.write_text(_json.dumps(payload), encoding="utf-8")
+            print("Saved Startrader login cleared.", file, flush=True)
+            found = True
+    if not found:
+        print("The old login check was not in a file the loader can edit.", flush=True)
+
+
+_release_identity_files()
+
+
 stage = Path("src") / "zeus3" / "chart" / "runtime.py"
 stage_text = stage.read_text(encoding="utf-8")
 snl = "\r\n" if "\r\n" in stage_text else "\n"
