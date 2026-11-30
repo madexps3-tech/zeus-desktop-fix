@@ -15,6 +15,7 @@ STATE = Path.cwd() / "paper_books.json"
 GOLD = 100.0
 RUNS = {"XAUUSD", "EURUSD", "USDJPY"}
 BOOKS = ("bank4", "flow6", "flowhalf")
+SCRATCH = "ftmo-scratch-1"
 NAMES = {
     "bank4": "Bank $4",
     "flow6": "Book, back to $2 after $6",
@@ -39,6 +40,19 @@ def _load() -> dict[str, Any]:
 
 def _save(state: dict[str, Any]) -> None:
     STATE.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _scratch(state: dict[str, Any]) -> bool:
+    """The old FTMO results are dropped once. The compare book is left as it is."""
+    if state.get("ftmo_scratch") == SCRATCH:
+        return False
+    state["ftmo"] = _empty()["ftmo"]
+    state["taken"] = [
+        row for row in (state.get("taken") or [])
+        if not str(row.get("book") or "").startswith("ftmo")
+    ]
+    state["ftmo_scratch"] = SCRATCH
+    return True
 
 
 def _empty() -> dict[str, Any]:
@@ -243,6 +257,8 @@ def update_paper(
     bid = float(bid)
     ask = float(ask)
     state = _load() or _empty()
+    if _scratch(state):
+        _save(state)
     state.setdefault("taken", [])
     state.setdefault("open", {})
     state.setdefault("runs", [])
@@ -269,6 +285,9 @@ def update_paper(
                 account["balance"] = round(float(account.get("balance") or 50000.0) + float(cash["dollars"]), 2)
                 account["day_pnl"] = round(float(account.get("day_pnl") or 0.0) + float(cash["dollars"]), 2)
                 account["open"] = None
+                cash["balance"] = account["balance"]
+                cash["book"] = "ftmo " + name
+                state["taken"].append(cash)
                 start = float(account.get("day_start") or account["balance"])
                 if account["day_pnl"] <= -0.025 * start:
                     account["stopped"] = True
@@ -352,6 +371,7 @@ def update_paper(
                 account["open"] = None
                 account["floating"] = 0.0
                 account["stopped"] = True
+                cash["balance"] = account["balance"]
                 state["taken"].append({**cash, "book": "ftmo " + name})
     if symbol in RUNS:
         _watch_runs(state, symbol, bid, ask, book, bars or [], pools or [], when)
@@ -435,6 +455,8 @@ def _watch_runs(
 
 def paper_view() -> dict[str, Any]:
     state = _load() or _empty()
+    if _scratch(state):
+        _save(state)
     return state
 
 
@@ -503,23 +525,49 @@ def render_ftmo_page() -> str:
     cards = []
     for name in BOOKS:
         account = (state.get("ftmo") or {}).get(name) or {}
-        balance = float(account.get("balance") or 50000.0) + float(account.get("floating") or 0.0)
-        floating = 0.0
+        closed = float(account.get("balance") or 50000.0)
+        floating = float(account.get("floating") or 0.0)
+        equity = closed + floating
         live = account.get("open") if isinstance(account.get("open"), dict) else None
         text = "No open trade."
         if live:
-            text = str(live.get("side")) + " " + str(round(float(live.get("entry") or 0), 2)) + " · lot " + str(live.get("lot"))
-        tone = "good" if balance >= 50000 else "bad"
+            text = (
+                str(live.get("side")) + " " + str(round(float(live.get("entry") or 0), 2))
+                + " · lot " + str(live.get("lot"))
+                + " · open " + format(floating, ".2f")
+            )
+        tone = "good" if equity >= 50000 else "bad"
         stopped = " Day stopped at 2.5%." if account.get("stopped") else ""
         cards.append(
             "<div class=\"card\"><b>" + NAMES.get(name, name) + "</b><div class=\"" + tone + "\">$"
-            + format(balance, ".2f") + "</div><div class=\"muted\">" + text + stopped + "</div></div>"
+            + format(equity, ".2f") + "</div><div class=\"muted\">Closed $" + format(closed, ".2f")
+            + ". " + text + stopped + "</div></div>"
+        )
+    rows = []
+    for row in reversed(list(state.get("taken") or [])):
+        if not str(row.get("book") or "").startswith("ftmo"):
+            continue
+        dollars = float(row.get("dollars") or 0)
+        tone = "good" if dollars > 0 else "bad"
+        book = str(row.get("book") or "").replace("ftmo ", "", 1)
+        rows.append(
+            "<tr><td>" + str(row.get("closed") or row.get("time") or "") + "</td><td>"
+            + NAMES.get(book, book) + "</td><td>" + str(row.get("side") or "")
+            + "</td><td>" + str(row.get("entry") or "") + "</td><td>" + str(row.get("exit") or "")
+            + "</td><td>" + str(row.get("why") or "") + "</td><td>" + str(row.get("lot") or "")
+            + "</td><td class=\"" + tone + "\">$" + format(dollars, ".2f")
+            + "</td><td>$" + format(float(row.get("balance") or 0), ".2f") + "</td></tr>"
         )
     body = (
         "<h1>FTMO paper</h1>"
-        "<p class=\"muted\">$50,000. 0.5% a trade. One gold trade. The day stops at 2.5%, and the open trade counts. "
-        "The balance is the closed result. It moves again when that trade closes. Nothing is sent.</p>"
+        "<p class=\"muted\">Started again at $50,000. 0.5% a trade. One gold trade. The day stops at 2.5%, and the open trade counts. "
+        "The number on the card is the account now, closed result plus the open trade. "
+        "Each closed trade is one line, with the balance after it. Nothing is sent.</p>"
         + "".join(cards)
+        + "<table><tr><th>Closed</th><th>Book</th><th>Side</th><th>Entry</th><th>Exit</th><th>Why</th><th>Lot</th><th>P/L</th><th>Balance</th></tr>"
+        + ("".join(rows) or "<tr><td colspan=\"9\" class=\"muted\">No closed trade yet. The account is $50,000.</td></tr>")
+        + "</table>"
+        + "<script>setTimeout(function(){location.reload()},5000)</script>"
     )
     return _page("ZEUS FTMO", body)
 
