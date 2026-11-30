@@ -5453,21 +5453,6 @@ def settle_rows(
             continue
         _mark_late_from(row, snap)
 
-    for ticket in tickets:
-        if id(ticket) in claimed:
-            continue
-        home = None
-        for chart in ("INTRADAY", "INTERDAY", "RESPONSIVE", "SWING", "SCALP", "ICEBERG"):
-            row = by_name.get(chart)
-            if row is None or row.get("tradeable") or str(row.get("state") or "") in {"LATE", "OPEN"}:
-                continue
-            home = row
-            break
-        if home is None:
-            continue
-        claimed.add(id(ticket))
-        _write_open(home, {"side": ticket.get("side"), "targets": [], "stop": ticket.get("stop_loss"), "risk_stop": ticket.get("stop_loss"), "signal_targets": _manual_levels(ticket, remembered, book)}, ticket, tickets, book, bid, ask, symbol)
-
     intra = by_name.get("INTRADAY")
     inter = by_name.get("INTERDAY")
     if intra and inter and str(intra.get("state") or "") == "LATE" and intra.get("side"):
@@ -5578,6 +5563,7 @@ def _offer_missed(
     if through:
         row["tradeable"] = False
         row["button"] = False
+        row["button_reason"] = "The stop is through."
         return
     if not targets:
         row["late"] = True
@@ -5589,15 +5575,31 @@ def _offer_missed(
     first = float(targets[0])
     printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
     if printed:
-        row["entry"] = round(live, 5)
-        row["target"] = round(first, 5)
+        if side == "BUY":
+            hits = [price for price in targets if live + 1e-9 >= price]
+            later = [price for price in targets if live + 1e-9 < price]
+        else:
+            hits = [price for price in targets if live <= price + 1e-9]
+            later = [price for price in targets if live > price + 1e-9]
+        if side == "BUY":
+            later.sort()
+        else:
+            later.sort(reverse=True)
         row["targets"] = [round(price, 5) for price in targets]
+        row["hit"] = [round(price, 5) for price in hits]
+        row["target"] = round(later[0], 5) if later else round(targets[-1], 5)
+        row["next"] = round(later[0], 5) if later else None
         row["late"] = True
         row["state"] = "LATE"
         row["tradeable"] = False
         row["button"] = False
         row["missed"] = False
-        row["note"] = "The first target is already reached. Not a new order."
+        row["button_reason"] = "The price has left the entry."
+        if later:
+            row["note"] = f"Hit {round(hits[0], 5)}. Next {round(later[0], 5)}. The price has left the entry."
+        else:
+            row["note"] = "The targets are done."
+            row["target_passed"] = True
         return
     risk = abs(live - stop)
     floor = row.get("min_stop")
@@ -5690,6 +5692,41 @@ def _manual_levels(ticket: dict[str, Any], remembered: dict[str, dict[str, Any]]
     return found
 
 
+def _mark_hits(row: dict[str, Any], bid: float | None, ask: float | None) -> None:
+    """A price already traded is marked. It stays on the row."""
+    side = str(row.get("side") or "")
+    prices: list[float] = []
+    for price in row.get("targets") or []:
+        try:
+            prices.append(float(price))
+        except (TypeError, ValueError):
+            continue
+    if not prices and row.get("target") is not None:
+        try:
+            prices.append(float(row["target"]))
+        except (TypeError, ValueError):
+            prices = []
+    if side not in {"BUY", "SELL"} or not prices:
+        return
+    if side == "BUY":
+        prices = sorted(set(round(price, 5) for price in prices))
+        gone = isinstance(bid, (int, float)) and not isinstance(bid, bool) and float(bid) > 0
+        mark = float(bid) if gone else None
+        hits = [price for price in prices if mark is not None and mark + 1e-9 >= price]
+        ahead = [price for price in prices if price not in hits]
+    else:
+        prices = sorted({round(price, 5) for price in prices}, reverse=True)
+        gone = isinstance(ask, (int, float)) and not isinstance(ask, bool) and float(ask) > 0
+        mark = float(ask) if gone else None
+        hits = [price for price in prices if mark is not None and mark <= price + 1e-9]
+        ahead = [price for price in prices if price not in hits]
+    row["targets"] = prices
+    row["hit"] = hits
+    row["next"] = ahead[0] if ahead else None
+    if ahead:
+        row["target"] = ahead[0]
+
+
 def _write_open(
     row: dict[str, Any],
     snap: dict[str, Any],
@@ -5716,20 +5753,26 @@ def _write_open(
     except (TypeError, ValueError):
         ticket_target = 0.0
     if ticket_target > 0:
-        targets = [ticket_target]
+        saved = [ticket_target]
     else:
-        targets = [float(price) for price in (snap.get("targets") or []) if price is not None]
-        if not targets and snap.get("target") is not None:
-            targets = [float(snap["target"])]
-        if not targets:
-            targets = _guide_targets(
-                symbol,
-                side,
-                fill,
-                ticket_target,
-                [float(price) for price in (snap.get("signal_targets") or []) if price is not None],
-                book,
-            )
+        saved = []
+    for price in list(snap.get("targets") or []) + list(snap.get("signal_targets") or []):
+        try:
+            value = float(price)
+        except (TypeError, ValueError):
+            continue
+        if value > 0 and not any(abs(value - kept) <= 1e-6 for kept in saved):
+            saved.append(value)
+    if not saved and snap.get("target") is not None:
+        try:
+            saved = [float(snap["target"])]
+        except (TypeError, ValueError):
+            saved = []
+    if not saved:
+        saved = _guide_targets(symbol, side, fill, ticket_target, [], book)
+    if ticket_target > 0 and not any(abs(ticket_target - kept) <= 1e-6 for kept in saved):
+        saved.append(ticket_target)
+    targets = saved
     protective = _stop_holds(side, ticket_stop, fill, bid, ask)
     work_stop = ticket_stop if protective else None
     work = {
@@ -5752,12 +5795,19 @@ def _write_open(
     }
     if work["targets"]:
         _guide(work, book, [], symbol, bid, ask, open_trade=True)
-    else:
-        work["note"] = "The ticket is open. No target is on it."
-        work["guide"] = work["note"]
-    stop_line = f"Ticket stop {round(ticket_stop, 5)}." if protective else "No stop is on the ticket."
-    target_line = f"Ticket target {round(ticket_target, 5)}." if ticket_target > 0 else "No target is on the ticket."
+    _mark_hits(work, bid, ask)
+    hits = [price for price in (work.get("hit") or [])]
+    ahead = [price for price in (work.get("targets") or []) if price not in hits]
+    bits = []
+    if work.get("next") is not None:
+        bits.append(f"Next {work['next']}.")
+    if hits:
+        bits.append("Hit " + ", ".join(str(price) for price in hits) + ".")
+    if len(ahead) > 1:
+        bits.append(f"Far {ahead[-1]}.")
+    if not bits:
+        bits.append("The ticket is open. No target is on it.")
     guide = str(work.get("guide") or "")
-    work["note"] = f"{stop_line} {target_line} {guide}".strip()
+    work["note"] = (" ".join(bits) + (" " + guide if guide else "")).strip()
     row.clear()
     row.update(work)

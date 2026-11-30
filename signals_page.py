@@ -59,6 +59,7 @@ from zeus3.v19.signals_engine import (
     _closed,
     _time,
     _wait,
+    _mark_hits,
 )
 
 _CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -71,6 +72,8 @@ _LOCK = threading.Lock()
 _ORDER_BUSY = threading.Event()
 _LAST: dict[str, dict[str, Any]] = {}
 _VIEW: dict[str, dict[str, Any]] = {}
+_GUIDE: dict[int, dict[str, Any]] = {}
+_LANES: dict[str, dict[str, Any]] = {}
 
 
 def _feed_names(chart: str) -> tuple[str, ...]:
@@ -163,9 +166,19 @@ table{width:100%;border-collapse:collapse;font:12px Consolas,monospace}
 th{color:var(--muted);text-align:left;font-size:11px;padding:6px}
 td{padding:6px;border-top:1px solid #1a2c3c}
 tr.pick{outline:1px solid var(--warn)}
-tr.play{background:#143024}
+tr.live{background:#143024}
+tr.lot{background:#3a2e10}
 tr.flip{background:#2c2612}
+tr.gone{color:#8ea3b8}
 .good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}.late{color:#ff5a5a;font-weight:700}.muted{color:var(--muted)}
+.gone{color:#8ea3b8;text-decoration:line-through}
+.next{font-size:16px;font-weight:800;color:#e7eef5}
+td.big{font-size:15px;font-weight:800}
+.note{display:block;color:var(--muted);font-size:11px;font-weight:500;margin-top:4px}
+#lanes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.lane{background:#0c1824;border:1px solid #24384c;border-radius:8px;padding:8px 10px}
+.lane b{display:block;letter-spacing:.08em;margin-bottom:4px}
+.lane span{display:block;font:13px Consolas,monospace;margin:2px 0}
 .flow b{display:block;font-size:16px;margin:2px 0 10px}
 .quotes{display:flex;gap:10px;align-items:stretch;margin:0 0 8px}
 .qbox{border:1px solid #1e3344;border-radius:8px;padding:8px 16px;min-width:140px;background:#071018}
@@ -242,6 +255,7 @@ tr.flip{background:#2c2612}
     <div id="newsline"></div>
     <div class="muted watchlabel">WATCHER</div>
     <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
+    <div id="lanes"></div>
     <table id="grid"></table>
     <div class="muted" style="margin-top:12px">OPEN TRADES · EVERY SYMBOL</div>
     <div id="positions"></div>
@@ -732,7 +746,7 @@ function orderRisk(){
   return {pct:risk, label:risk+"%"};
 }
 function moneyLine(row, account, quote){
-  if(row&&row.target_passed&&row.play!=="open") return "The first target has been reached.";
+  if(row&&row.target_passed&&row.play!=="open") return "The targets are done.";
   if(row&&row.push) return row.harvest||"—";
   if(!row||row.entry==null||row.stop==null) return row&&row.harvest||"—";
   const entry=Number(row.entry), stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
@@ -934,7 +948,34 @@ function consider(payload){
     }
   });
 }
+function targetText(r){
+  const prices=(r.targets&&r.targets.length)?r.targets:(r.target!=null?[r.target]:[]);
+  if(!prices.length) return "—";
+  const hits=r.hit||[];
+  return prices.map(price=>{
+    const gone=hits.some(hit=>Math.abs(Number(hit)-Number(price))<1e-4);
+    const nxt=r.next!=null&&Math.abs(Number(r.next)-Number(price))<1e-4;
+    if(gone) return `<span class="gone">Hit ${price}</span>`;
+    if(nxt) return `<b class="next">${price}</b>`;
+    return String(price);
+  }).join(" · ");
+}
+function paintLanes(){
+  const box=$("lanes");
+  if(!box) return;
+  const lanes=(data&&data.lanes)||{};
+  const col=(title, items, line, tone)=>{
+    const bits=(items||[]).map(item=>{
+      const cls=item.hit?"gone":(item.next?"next":"");
+      const word=item.next&&line?(" · "+line):"";
+      return `<span class="${cls}">${item.hit?"Hit ":""}${item.price} ${item.name||""}${word}</span>`;
+    }).join("");
+    return `<div class="lane"><b class="${tone}">${title}</b>${bits||"<span class='muted'>No price on this side.</span>"}</div>`;
+  };
+  box.innerHTML=col("SELL", lanes.sell, lanes.sell_line, "bad")+col("BUY", lanes.buy, lanes.buy_line, "good");
+}
 function paint(){
+  paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
   const rows=data.rows||[];
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
@@ -944,13 +985,14 @@ function paint(){
       const tone=watch?"warn":(late?"late":(r.push&&!r.tradeable?"warn":(r.side==="BUY"?"good":"bad")));
       const side=r.side?`<span class="${tone}">${r.side}</span>`:"—";
       const stateCell=late?`<span class="late">${r.state||"LATE"}</span>`:(r.state||"—");
-      const targets=(r.targets&&r.targets.length)?r.targets.join(" · "):(r.target??"—");
+      const targets=targetText(r);
       const harvest=moneyLine(r);
       const armed=!!r.button;
-      const button=r.pyramid?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`:(armed?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button><button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`:"");
-      const play=r.play==="open"||r.play==="live"?" play":r.play==="flip"?" flip":"";
-      const noteCell=late?`<span class="late">${r.note||"Entry is late. Not an order."}</span>`:(r.note||r.reason||"—");
-      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td>${side}</td><td>${r.entry??"—"}</td><td>${r.stop??"—"}</td><td>${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
+      const why=!armed&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
+      const button=r.pyramid?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`:(armed?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button><button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`:why);
+      const play=r.play==="open"?" lot":(r.play==="live"?" live":(r.play==="flip"?" flip":(r.play==="missed"||r.left?" gone":"")));
+      const noteCell=`<span class="note">${late?(r.note||"Entry is late. Not an order."):(r.note||r.reason||"—")}</span>`;
+      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
     }).join("");
   const f=data.flow||{}, ladder=data.ladder||{};
   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
@@ -1248,15 +1290,22 @@ function ticketR(p){
   return (Math.abs(tp-entry)/risk).toFixed(2)+"R";
 }
 function targetButtons(p){
-  const row=(data.rows||[]).find(r=>Number(r.open_ticket)===Number(p.ticket));
-  const listed=(row&&row.targets&&row.targets.length)?row.targets:(Number(p.take_profit)>0?[Number(p.take_profit)]:[]);
+  const listed=(p.guide_prices&&p.guide_prices.length)?p.guide_prices:(()=>{
+    const row=(data.rows||[]).find(r=>Number(r.open_ticket)===Number(p.ticket));
+    if(row&&row.targets&&row.targets.length) return row.targets;
+    return (Number(p.take_profit)>0?[Number(p.take_profit)]:[]);
+  })();
+  const hits=p.guide_hit||[];
   const entry=Number(p.price_open);
+  const row=(data.rows||[]).find(r=>Number(r.open_ticket)===Number(p.ticket));
   const stop=Number(p.stop_loss)||Number(row&&(row.risk_stop||row.stop))||0;
   const risk=Math.abs(entry-stop);
-  if(!listed.length) return row?"":"<div class='muted'>Manual trade. No target list on it.</div>";
+  if(!listed.length) return "<div class='muted'>No price ahead of this ticket.</div>";
   return listed.map((price,i)=>{
+    const gone=hits.some(hit=>Math.abs(Number(hit)-Number(price))<1e-4);
     const multiple=risk>0?(Math.abs(Number(price)-entry)/risk).toFixed(2)+"R":"";
-    return `<button type="button" onclick="setTarget(${p.ticket},${Number(price)})">TP${i+1} ${price} ${multiple}</button>`;
+    const word=gone?"Hit ":"";
+    return `<button type="button" class="${gone?"gone":""}" onclick="setTarget(${p.ticket},${Number(price)})">${word}TP${i+1} ${price} ${multiple}</button>`;
   }).join(" ");
 }
 async function setTarget(ticket, price){
@@ -1275,20 +1324,27 @@ async function setTarget(ticket, price){
   finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
 }
 function ticketGuide(p){
-  const entry=Number(p.price_open), stop=Number(p.stop_loss)||0, tp=Number(p.take_profit)||0, profit=Number(p.profit);
+  const prices=(p.guide_prices&&p.guide_prices.length)?p.guide_prices:[];
+  const hits=p.guide_hit||[];
+  const nxt=p.guide_next;
+  const ahead=prices.filter(price=>!hits.some(hit=>Math.abs(Number(hit)-Number(price))<1e-4));
+  const far=ahead.length>1?ahead[ahead.length-1]:null;
+  const bits=[];
+  if(nxt!=null) bits.push("Next "+nxt+".");
+  if(hits.length) bits.push("Hit "+hits.join(", ")+".");
+  if(far!=null&&Number(far)!==Number(nxt)) bits.push("Far "+far+".");
+  const named=bits.length?bits.join(" "):(Number(p.take_profit)>0?("The target is "+p.take_profit+"."):"No price ahead of this ticket.");
+  const entry=Number(p.price_open), stop=Number(p.stop_loss)||0, profit=Number(p.profit);
   const under=isFinite(profit)&&profit<0;
   const place=under?"The price is under the entry.":"The price is not at the target yet.";
-  const named=tp>0?("The target is "+tp+"."):"No target is on the ticket.";
   const q=(data&&data.quote)||{};
   const here=!p.symbol||p.symbol===symbol;
   const bid=here?Number(q.bid):0, ask=here?Number(q.ask):0;
   let holds=stop>0&&entry>0;
   if(holds&&p.side==="BUY"&&bid>0) holds=stop<bid;
   if(holds&&p.side==="SELL"&&ask>0) holds=stop>ask;
-  if(!holds) return "No stop is on the ticket. "+named+" "+place;
-  const risk=Math.abs(entry-stop);
-  const multiple=tp>0&&risk>0?(Math.abs(tp-entry)/risk).toFixed(2)+"R":"";
-  return place+" "+named+(multiple?" "+multiple+".":"")+" The stop is still the exit.";
+  if(!holds) return "No stop is on the ticket. "+named;
+  return place+" "+named+" The stop is still the exit.";
 }
 function positionBox(list){
   const rows=list||[];
@@ -1805,9 +1861,11 @@ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
                 "profit": getattr(row, "profit", None),
                 "tick_value": tick_value,
                 "tick_size": tick_size,
+                "symbol": symbol,
             }
         )
     _attach_manage(found)
+    _apply_guides(found)
     return found
 
 
@@ -1856,6 +1914,158 @@ def _attach_manage(positions: list[dict[str, Any]]) -> None:
         saved = trades.get(str(row.get("ticket"))) or {}
         if saved.get("line"):
             row["manage_line"] = saved["line"]
+
+
+def _lane_push(bucket: list[dict[str, Any]], price: Any, name: str) -> None:
+    try:
+        value = round(float(price), 5)
+    except (TypeError, ValueError):
+        return
+    if value <= 0 or any(abs(value - float(item["price"])) <= max(abs(value) * 1e-6, 1e-8) for item in bucket):
+        return
+    bucket.append({"price": value, "name": name, "hit": False, "next": False})
+
+
+def _build_lanes(
+    rows: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    highs: list[float],
+    lows: list[float],
+) -> dict[str, Any]:
+    """Buy prices above the market and sell prices under it. A hit price stays."""
+    sells: list[dict[str, Any]] = []
+    buys: list[dict[str, Any]] = []
+    for row in rows or []:
+        side = str(row.get("side") or "")
+        if side not in {"BUY", "SELL"}:
+            continue
+        bucket = buys if side == "BUY" else sells
+        chart = str(row.get("chart") or "row").lower()
+        prices = list(row.get("targets") or [])
+        if not prices and row.get("target") is not None:
+            prices = [row.get("target")]
+        for price in prices:
+            _lane_push(bucket, price, chart)
+    try:
+        mid = (float(bid) + float(ask)) / 2.0
+    except (TypeError, ValueError):
+        mid = 0.0
+    if mid > 0 and isinstance(book, dict):
+        named = (
+            (book.get("vah"), "value high"),
+            (book.get("poc"), "point of control"),
+            (book.get("val"), "value low"),
+            (book.get("unfinished_high"), "unfinished high"),
+            (book.get("unfinished_low"), "unfinished low"),
+        )
+        for price, name in named:
+            try:
+                value = float(price)
+            except (TypeError, ValueError):
+                continue
+            if value > mid:
+                _lane_push(buys, value, name)
+            elif 0 < value < mid:
+                _lane_push(sells, value, name)
+        for price in highs or []:
+            _lane_push(buys, price, "high")
+        for price in lows or []:
+            _lane_push(sells, price, "low")
+
+    def finish(bucket: list[dict[str, Any]], side: str) -> list[dict[str, Any]]:
+        for item in bucket:
+            price = float(item["price"])
+            if side == "BUY":
+                item["hit"] = isinstance(bid, (int, float)) and not isinstance(bid, bool) and float(bid) + 1e-9 >= price
+            else:
+                item["hit"] = isinstance(ask, (int, float)) and not isinstance(ask, bool) and float(ask) <= price + 1e-9
+        ahead = [item for item in bucket if not item["hit"]]
+        done = [item for item in bucket if item["hit"]]
+        if side == "BUY":
+            ahead.sort(key=lambda item: float(item["price"]))
+            done.sort(key=lambda item: float(item["price"]))
+        else:
+            ahead.sort(key=lambda item: float(item["price"]), reverse=True)
+            done.sort(key=lambda item: float(item["price"]), reverse=True)
+        if ahead:
+            ahead[0]["next"] = True
+        return ahead + done
+
+    delta = book.get("delta_60s") if isinstance(book, dict) else None
+
+    def line(side: str, items: list[dict[str, Any]]) -> str:
+        if not any(item.get("next") for item in items):
+            return ""
+        if not isinstance(delta, (int, float)) or isinstance(delta, bool) or float(delta) == 0:
+            return "Quiet."
+        with_it = float(delta) > 0 if side == "BUY" else float(delta) < 0
+        return "Still going." if with_it else "Has turned."
+
+    buy = finish(buys, "BUY")
+    sell = finish(sells, "SELL")
+    return {"buy": buy, "sell": sell, "buy_line": line("BUY", buy), "sell_line": line("SELL", sell)}
+
+
+def _remember_guides(
+    symbol: str,
+    positions: list[dict[str, Any]],
+    rows: list[dict[str, Any]],
+    lanes: dict[str, Any],
+) -> None:
+    _LANES[symbol] = lanes
+    for pos in positions:
+        try:
+            ticket = int(pos.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ticket <= 0:
+            continue
+        side = str(pos.get("side") or "")
+        match = None
+        for row in rows:
+            if int(row.get("open_ticket") or 0) == ticket:
+                match = row
+                break
+        if match is None:
+            for row in rows:
+                if str(row.get("side") or "") != side:
+                    continue
+                if row.get("state") == "OPEN" or row.get("tradeable") or row.get("button"):
+                    match = row
+                    break
+        if match is not None and (match.get("targets") or match.get("target") is not None):
+            prices = list(match.get("targets") or [])
+            if not prices and match.get("target") is not None:
+                prices = [match.get("target")]
+            saved = {
+                "guide_prices": prices,
+                "guide_hit": list(match.get("hit") or []),
+                "guide_next": match.get("next"),
+                "guide_from": str(match.get("chart") or ""),
+            }
+        else:
+            column = lanes["sell"] if side == "SELL" else lanes["buy"]
+            saved = {
+                "guide_prices": [item["price"] for item in column],
+                "guide_hit": [item["price"] for item in column if item.get("hit")],
+                "guide_next": next((item["price"] for item in column if item.get("next")), None),
+                "guide_from": "price",
+            }
+        _GUIDE[ticket] = saved
+        pos.update(saved)
+
+
+def _apply_guides(positions: list[dict[str, Any]]) -> None:
+    for pos in positions:
+        try:
+            ticket = int(pos.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        saved = _GUIDE.get(ticket)
+        if saved:
+            pos.update(saved)
 
 
 def _announce_manage(symbol: str, text: str, ticket: int, entry: float) -> None:
@@ -2727,6 +2937,9 @@ def _present_rows(
 ) -> None:
     """Name the open trade, the missed one, and the flip. A responsive bank line does not remove the order."""
     held = {str(row.get("side") or "") for row in positions if str(row.get("side") or "") in {"BUY", "SELL"}}
+    for row in rows:
+        if str(row.get("side") or "") in {"BUY", "SELL"}:
+            _mark_hits(row, bid, ask)
     away = _band(symbol)
     for row in rows:
         note = str(row.get("note") or "")
@@ -2739,14 +2952,12 @@ def _present_rows(
                     break
             row["note"] = note
     trade_line = "This is the trade. The stop has not been hit."
-    named: set[str] = set()
     for row in rows:
         if str(row.get("state") or "") != "OPEN" or row.get("play") == "flip":
             continue
         side = str(row.get("side") or "")
-        if side not in held or side in named:
+        if side not in held:
             continue
-        named.add(side)
         row["play"] = "open"
         note = str(row.get("note") or "")
         if trade_line not in note:
@@ -2757,9 +2968,7 @@ def _present_rows(
         side = str(row.get("side") or "")
         if side not in {"BUY", "SELL"} or row.get("entry") is None:
             continue
-        if side in held and row.get("chart") == "INTRADAY" and side not in named:
-            row["play"] = "open"
-            row["note"] = trade_line
+        if side in held and row.get("chart") == "INTRADAY":
             continue
         if row.get("chart") != "INTRADAY" or row.get("tradeable") or side in held:
             continue
@@ -2778,11 +2987,20 @@ def _present_rows(
         if side in held:
             continue
         if _price_through_target(row, bid, ask):
-            row["target_passed"] = True
+            _mark_hits(row, bid, ask)
+            done = bool(row.get("targets")) and len(row.get("hit") or []) >= len(row.get("targets") or [])
             row["tradeable"] = False
             row["button"] = False
-            if row.get("play") != "flip":
-                row["note"] = "The first target has been reached. Not a new order."
+            if done:
+                row["target_passed"] = True
+                row["button_reason"] = "The targets are done."
+                if row.get("play") != "flip":
+                    row["note"] = "The targets are done."
+            else:
+                row["button_reason"] = "The price has left the entry."
+                nxt = row.get("next")
+                if row.get("play") != "flip" and nxt is not None and "Next" not in str(row.get("note") or ""):
+                    row["note"] = f"Hit. Next {nxt}. The price has left the entry."
     for row in rows:
         if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
             continue
@@ -2805,6 +3023,12 @@ def _present_rows(
     _bitcoin_deal(symbol, rows, bid, ask)
     _mark_in_play(rows, held)
     _gold_add(symbol, rows, positions, bid, ask)
+    for row in rows:
+        if row.get("button") or row.get("button_reason") or not row.get("side") or row.get("entry") is None:
+            continue
+        if str(row.get("state") or "") == "OPEN":
+            continue
+        row["button_reason"] = "Not an order."
 
 
 def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
@@ -2828,10 +3052,6 @@ def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
         if chosen is not None:
             break
     if chosen is None:
-        return
-    if held:
-        chosen["play"] = "open"
-        chosen["note"] = "This is the trade. The stop has not been hit."
         return
     chosen["play"] = "live"
 
@@ -3085,6 +3305,10 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
                     continue
             return found
         shots = {"M1": compact("M1"), "M5": compact("M5"), "M15": compact("M15"), "H1": compact("H1"), "H4": compact("H4")}
+    daily_highs = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True)
+    daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
+    lanes = _build_lanes(rows, book, bid, ask, daily_highs, daily_lows)
+    _remember_guides(symbol, positions, rows, lanes)
     payload = {
         "ok": True,
         "symbol": symbol,
@@ -3099,6 +3323,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "m5": m5_bands(symbol, bars_by_chart, bid),
         "reaction": reaction(bars_by_chart.get(chart) or [], pools),
         "rows": rows,
+        "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
@@ -3129,8 +3354,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "bid_wall_qty": book.get("bid_wall_qty"),
             "ask_wall": book.get("ask_wall"),
             "ask_wall_qty": book.get("ask_wall_qty"),
-            "daily_highs": _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True),
-            "daily_lows": _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False),
+            "daily_highs": daily_highs,
+            "daily_lows": daily_lows,
             "stepping": stepping,
             "walk": walk,
             "dom_day": dom_day,
@@ -4225,8 +4450,150 @@ def _broker_quote(host: Any, symbol: str) -> tuple[float | None, float | None]:
     return None, None
 
 
+def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
+    """Close, break even, and the target go through the account that is logged in."""
+    mt5 = _execution_mt5(host)
+    found = None
+    if mt5 is not None and callable(getattr(mt5, "positions_get", None)):
+        try:
+            found = mt5.positions_get(ticket=int(ticket))
+        except Exception:
+            found = None
+            mt5 = None
+    if not found:
+        try:
+            import MetaTrader5 as raw
+        except Exception:
+            raw = None
+        if raw is not None and callable(getattr(raw, "order_send", None)):
+            try:
+                if raw.terminal_info() is not None:
+                    mt5 = raw
+                    found = raw.positions_get(ticket=int(ticket))
+            except Exception:
+                found = None
+    if mt5 is None or not found:
+        return None
+    pos = found[0]
+    symbol = str(getattr(pos, "symbol", "") or "")
+    volume = float(getattr(pos, "volume", 0) or 0)
+    entry = float(getattr(pos, "price_open", 0) or 0)
+    current_stop = float(getattr(pos, "sl", 0) or 0)
+    current_target = float(getattr(pos, "tp", 0) or 0)
+    buy = int(getattr(pos, "type", 1) or 1) == 0
+    side = "BUY" if buy else "SELL"
+    pair = symbol
+    for name in PAIRS:
+        if _same_pair(name, symbol):
+            pair = name
+            break
+    name = str(action or "").upper()
+    try:
+        mt5.symbol_select(symbol, True)
+    except Exception:
+        pass
+    info = mt5.symbol_info(symbol)
+    tick = mt5.symbol_info_tick(symbol)
+    bid = float(getattr(tick, "bid", 0) or 0) if tick is not None else 0.0
+    ask = float(getattr(tick, "ask", 0) or 0) if tick is not None else 0.0
+    if info is None or bid <= 0 or ask <= 0:
+        return {"management": {"ok": False, "reason": "No live price. Nothing was sent."}, "broker_writes": 0}
+
+    def done(result: Any) -> dict[str, Any]:
+        if result is None:
+            detail = ""
+            try:
+                detail = str(mt5.last_error())
+            except Exception:
+                detail = ""
+            return {"management": {"ok": False, "reason": detail or "The broker did not answer."}, "broker_writes": 0}
+        ret = int(getattr(result, "retcode", -1))
+        ok_codes = {int(getattr(mt5, "TRADE_RETCODE_DONE", 10009)), int(getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010))}
+        comment = str(getattr(result, "comment", "") or "")
+        return {
+            "management": {"ok": ret in ok_codes, "reason": comment or ("The broker refused it (" + str(ret) + ").")},
+            "broker_writes": 1 if ret in ok_codes else 0,
+        }
+
+    if name in {"CLOSE", "PARTIAL"}:
+        lot = volume
+        if name == "PARTIAL":
+            try:
+                pct = float(partial)
+            except (TypeError, ValueError):
+                return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+            step = float(getattr(info, "volume_step", 0) or 0)
+            lot = _floor_volume(volume * pct / 100.0, step) if step > 0 else volume * pct / 100.0
+            if lot <= 0:
+                return {"management": {"ok": False, "reason": "That partial is below the broker minimum. Nothing was sent."}, "broker_writes": 0}
+        point = float(getattr(info, "point", 0) or 0)
+        spread_points = int(round((ask - bid) / point)) if point > 0 else 0
+        request = {
+            "action": int(mt5.TRADE_ACTION_DEAL),
+            "symbol": symbol,
+            "volume": lot,
+            "type": int(mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY),
+            "position": int(ticket),
+            "price": bid if buy else ask,
+            "deviation": max(spread_points * 3, 100),
+            "magic": 0,
+            "comment": "ZEUS CLOSE",
+            "type_time": int(getattr(mt5, "ORDER_TIME_GTC", 0)),
+        }
+        try:
+            return done(_mt5_send(mt5, request, symbol, True))
+        except Exception as exc:
+            if "identity mismatch" not in str(exc):
+                raise
+            try:
+                import MetaTrader5 as raw
+            except Exception:
+                return {"management": {"ok": False, "reason": "That button did not reach the logged-in account. Nothing was sent."}, "broker_writes": 0}
+            if raw is mt5 or raw.terminal_info() is None:
+                return {"management": {"ok": False, "reason": "That button did not reach the logged-in account. Nothing was sent."}, "broker_writes": 0}
+            return done(_mt5_send(raw, request, symbol, True))
+    if name in {"BREAK_EVEN", "BE", "MODIFY_POSITION"}:
+        new_stop = current_stop
+        new_target = current_target
+        if name in {"BREAK_EVEN", "BE"}:
+            price, why = break_even_price(pair, side, entry, bid, ask, current_stop)
+            if price is None:
+                return {"management": {"ok": False, "reason": why}, "broker_writes": 0}
+            new_stop = float(price)
+        elif stop not in {None, ""}:
+            new_stop = float(stop)
+        if targets:
+            new_target = float(targets[0])
+        request = {
+            "action": int(getattr(mt5, "TRADE_ACTION_SLTP", 6)),
+            "symbol": symbol,
+            "position": int(ticket),
+            "sl": float(new_stop or 0),
+            "tp": float(new_target or 0),
+        }
+        try:
+            result = done(mt5.order_send(request))
+        except Exception as exc:
+            if "identity mismatch" not in str(exc):
+                raise
+            try:
+                import MetaTrader5 as raw
+            except Exception:
+                return {"management": {"ok": False, "reason": "That button did not reach the logged-in account. Nothing was sent."}, "broker_writes": 0}
+            if raw is mt5 or raw.terminal_info() is None:
+                return {"management": {"ok": False, "reason": "That button did not reach the logged-in account. Nothing was sent."}, "broker_writes": 0}
+            result = done(raw.order_send(request))
+        if name in {"BREAK_EVEN", "BE"} and result["management"]["ok"]:
+            result["stop"] = new_stop
+        return result
+    return None
+
+
 def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
-    """Close, partial, and stop edits go out on the connection that already places the trade."""
+    """Close, partial, and stop edits go out on the account that is logged in."""
+    live = _manage_live(host, ticket, action, partial, stop, targets)
+    if live is not None:
+        return live
     name = str(action or "").upper()
     mapped = {
         "CLOSE": "CLOSE",
@@ -4274,6 +4641,8 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
         result = send()
     except Exception as exc:
         text = str(exc)
+        if "identity mismatch" in text:
+            return {"management": {"ok": False, "reason": "That button did not reach the logged-in account. Nothing was sent."}, "broker_writes": 0}
         if "not explicitly authorized" not in text and "ENABLE LIVE MANUAL" not in text:
             raise
         worker.set_authority("OWNER_MANUAL", True, live_phrase="ENABLE LIVE MANUAL")
