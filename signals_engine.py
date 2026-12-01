@@ -2005,9 +2005,12 @@ def _value_break(
 
 
 def _next_printed(side: str, entry: float, zones: list[dict[str, Any]]) -> float | None:
-    """The next high or low already on the chart. Not a price behind the entry."""
+    """The next low for a sell, or the next high for a buy. A high is not a sell target."""
+    kind = "HIGH" if side == "BUY" else "LOW"
     prices: list[float] = []
     for zone in zones:
+        if str(zone.get("kind") or "") != kind:
+            continue
         try:
             price = float(zone["price"])
         except (TypeError, ValueError):
@@ -2020,6 +2023,33 @@ def _next_printed(side: str, entry: float, zones: list[dict[str, Any]]) -> float
         return None
     prices.sort(reverse=(side == "SELL"))
     return prices[0]
+
+
+def _break_block(
+    side: str,
+    entry: float,
+    stop: float,
+    target: float,
+    level: float,
+    spread: float,
+    bid: float | None,
+    ask: float | None,
+) -> str:
+    """No button if the stop does not clear the live price, or the next price is already through."""
+    risk = abs(float(entry) - float(stop))
+    if spread > 0 and (risk + 1e-9 < float(spread) or abs(float(entry) - float(level)) + 1e-9 < float(spread)):
+        return "The stop does not clear the spread. Not a new order."
+    try:
+        live = float(bid if side == "BUY" else ask)
+    except (TypeError, ValueError):
+        live = 0.0
+    if live > 0 and side == "SELL" and live >= float(stop):
+        return "The stop is not above the ask. Not a new order."
+    if live > 0 and side == "BUY" and live <= float(stop):
+        return "The stop is not under the bid. Not a new order."
+    if live > 0 and ((side == "BUY" and live >= float(target)) or (side == "SELL" and live <= float(target))):
+        return "The price is already through the next price. Not a new order."
+    return ""
 
 
 def _load_breaks() -> dict[str, Any]:
@@ -2086,6 +2116,20 @@ def _break_order(
     }
 
 
+def _break_zones(zones: list[dict[str, Any]], book: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The highs and lows already on the chart, including the unfinished line."""
+    found = [dict(zone) for zone in zones]
+    book = book if isinstance(book, dict) else {}
+    for name, kind in (("unfinished_high", "HIGH"), ("unfinished_low", "LOW")):
+        try:
+            price = float(book.get(name) or 0)
+        except (TypeError, ValueError):
+            price = 0.0
+        if price > 0:
+            found.append({"name": name.replace("_", " ").upper(), "price": price, "kind": kind})
+    return found
+
+
 def _place_break(
     symbol: str,
     rows: list[dict[str, Any]],
@@ -2121,16 +2165,20 @@ def _place_break(
             return
         kept = dict(saved)
         try:
-            live = float(bid if side == "BUY" else ask)
-            target = float(kept.get("target"))
-            through = (side == "BUY" and live >= target) or (side == "SELL" and live <= target)
-        except (TypeError, ValueError):
-            through = False
-        if through:
+            entry = float(kept["entry"])
+            stop_price = float(kept["stop"])
+            target = float(kept["target"])
+            level = float(kept.get("zone") or 0)
+        except (TypeError, ValueError, KeyError):
+            book.pop(symbol, None)
+            _save_breaks(book)
+            return
+        block = _break_block(side, entry, stop_price, target, level, spread, bid, ask)
+        if block:
             kept["tradeable"] = False
             kept["button"] = False
             kept["state"] = "SHOWN"
-            kept["note"] = "The price is already through the next price. Not a new order."
+            kept["note"] = block
         kept["chart"] = "INTRADAY"
         kept["market"] = market
         intra.clear()
@@ -2155,6 +2203,9 @@ def _place_break(
         return
     order = _break_order(symbol, side, newer, stop, target, _time(closed[-1]), level, spread)
     if order is None:
+        return
+    block = _break_block(side, newer, stop, target, level, spread, bid, ask)
+    if block:
         return
     order["market"] = market
     book[symbol] = {key: value for key, value in order.items() if key != "market"}
@@ -3313,7 +3364,7 @@ def build_rows(
             row["note"] = str(row["coming"].get("text") or row.get("note") or "")
         if row.get("side") and (row["chart"] != "INTERDAY" or row.get("tradeable")):
             _live_stop(row, bid, ask, symbol)
-    _place_break(symbol, rows, m15, area, spread, intraday_zones, bid, ask)
+    _place_break(symbol, rows, m15, area, spread, _break_zones(intraday_zones, book), bid, ask)
     for row in rows:
         _limits(row, symbol, spread)
         zone = row.get("zone")

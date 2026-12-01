@@ -481,7 +481,14 @@ function lotMoney(p, price){
 function moneyText(n){
   if(n==null||!isFinite(n)) return "";
   const sign=n<0?"-":"+";
-  return sign+"$"+Math.abs(Math.round(n)).toLocaleString("en-US");
+  const body=Math.abs(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  return sign+"$"+body;
+}
+function priceStep(p){
+  const size=Number(p&&p.tick_size);
+  if(size>0) return size;
+  const steps={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1};
+  return steps[symbol]||0;
 }
 function snapPrice(price, size){
   const step=Number(size);
@@ -551,7 +558,7 @@ function dragLine(e){
   const rect=cv.getBoundingClientRect();
   const py=(e.clientY-rect.top)*(cv.height/rect.height);
   const raw=chartBox.hi-((py-chartBox.plotT)/(chartBox.plotB-chartBox.plotT))*(chartBox.hi-chartBox.lo);
-  const price=snapPrice(raw, lineDrag.position.tick_size);
+  const price=snapPrice(raw, priceStep(lineDrag.position));
   if(!isFinite(price)||price<=0) return;
   if(lineDrag.price!==price){lineDrag.price=price; beep();}
   draw();
@@ -794,7 +801,6 @@ function draw(){
     const price=hi-(hi-lo)*i/4;
     ctx.fillText(price.toFixed(price>100?2:5), plotR+4, y(price)+4);
   }
-  paintTickets(ctx, y, lo, hi, plotL, plotR);
   const picked=(data.rows||[]).find(r=>r.chart===pickedRow)||{};
   const market=(data&&data.market)||picked.market||"";
   const feed=data.feed||{};
@@ -842,6 +848,7 @@ function draw(){
       ctx.fillStyle="#e7eef5"; ctx.fillText(info, plotL, plotB+16);
     }
   }
+  paintTickets(ctx, y, lo, hi, plotL, plotR);
   paintQuote();
 }
 function researchLine(title, book){
@@ -3216,6 +3223,13 @@ def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
             side = "BUY"
         elif "BEAR" in market:
             side = "SELL"
+    if not side:
+        for row in rows:
+            if str(row.get("chart") or "") != "RESPONSIVE" or row.get("side") not in {"BUY", "SELL"}:
+                continue
+            if row.get("tradeable") or row.get("button"):
+                side = str(row["side"])
+                break
     trade_line = "This is the trade. The stop has not been hit."
     for row in rows:
         if row.get("play") != "open":
