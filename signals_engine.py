@@ -109,6 +109,30 @@ BE_MOVE = {
     "NG-C": 0.05,
     "GER40": 20.0,
 }
+# The break-even lock only. BE_MOVE stays the distance used before the second score.
+BE_BUFFER = {
+    "XAUUSD": 0.30,
+    "XAGUSD": 0.02,
+    "NAS100": 2.0,
+    "WTI": 0.02,
+    "EURUSD": 0.0002,
+    "USDJPY": 0.02,
+    "BTCUSD": 5.0,
+    "NG-C": 0.005,
+    "GER40": 2.0,
+}
+# Scalp auto only. A manual row is not removed for being outside this band.
+AUTO_STOP = {
+    "XAUUSD": (2.0, 8.0),
+    "XAGUSD": (0.20, 0.80),
+    "WTI": (0.20, 0.80),
+    "NAS100": (20.0, 80.0),
+    "GER40": (20.0, 80.0),
+    "BTCUSD": (20.0, 80.0),
+    "EURUSD": (0.0020, 0.0080),
+    "USDJPY": (0.20, 0.80),
+    "NG-C": (0.05, 0.20),
+}
 # A futures price this far from the CFD is not drawn. The gap is measured live.
 MAX_BASIS = {
     "XAUUSD": 80.0,
@@ -1436,6 +1460,19 @@ def _stop_holds(side: str, stop: Any, entry: float, bid: float | None, ask: floa
     return False
 
 
+def auto_stop_ok(symbol: str, entry: float, stop: float) -> bool:
+    """True only when this scalp stop is inside that symbol's band."""
+    band = AUTO_STOP.get(symbol)
+    if not band:
+        return False
+    try:
+        dist = abs(float(entry) - float(stop))
+    except (TypeError, ValueError):
+        return False
+    low, high = band
+    return low - 1e-9 <= dist <= high + 1e-9
+
+
 def break_even_price(
     symbol: str,
     side: str,
@@ -1444,8 +1481,8 @@ def break_even_price(
     ask: float | None,
     current: Any,
 ) -> tuple[float | None, str]:
-    """The stop past the entry. None means the button does not send."""
-    buffer = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    """A small lock past the entry. None means the button does not send."""
+    buffer = float(BE_BUFFER.get(symbol, 0.0) or 0.0)
     if side not in {"BUY", "SELL"} or entry <= 0 or buffer <= 0:
         return None, "No buffer is set for this symbol. Nothing was sent."
     price = entry + buffer if side == "BUY" else entry - buffer
@@ -2632,10 +2669,12 @@ def _failed_test(
         row["note"] = "Entry is late. Not an order."
         return row
     if side == "SELL" and str(market).upper() == "BULLISH":
+        row["high_risk"] = True
         row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still rising. The stop is the exit.").strip()
         if still_high is not None and _buying(book):
             row["note"] = (str(row.get("note") or "") + f" A high is still above at {round(still_high, 5)}. The market is still rising.").strip()
     if side == "BUY" and str(market).upper() == "BEARISH":
+        row["high_risk"] = True
         row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still falling. The stop is the exit.").strip()
         if still_low is not None and _selling(book):
             row["note"] = (str(row.get("note") or "") + f" A low is still below at {round(still_low, 5)}. The market is still falling.").strip()
@@ -5363,6 +5402,8 @@ def record(
     for row in rows:
         if not row.get("side") or not row.get("tradeable"):
             continue
+        if row.get("deal_block"):
+            continue
         if row.get("entry") is None:
             continue
         anchor = row.get("risk_stop")
@@ -5375,6 +5416,15 @@ def record(
             stop = float(anchor)
         except (TypeError, ValueError):
             continue
+        if symbol in {"BTCUSD", "NG-C", "GER40"}:
+            spread_now = 0.0
+            try:
+                if bid is not None and ask is not None:
+                    spread_now = abs(float(ask) - float(bid))
+            except (TypeError, ValueError):
+                spread_now = 0.0
+            if row.get("spread_eats_target") or (spread_now > 0 and abs(entry - stop) <= spread_now):
+                continue
         book_key = "|".join((now[:10], symbol, str(row.get("chart")), str(row.get("side"))))
         logged = state.setdefault("logged_stops", {}).setdefault(book_key, [])
         stop_id = round(stop, 5)
@@ -5483,7 +5533,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
 _HELD_SIGNALS: dict[str, dict[str, dict[str, Any]]] = {}
 _HELD_KEYS = (
     "chart", "side", "reason", "r", "entry", "stop", "risk_stop", "target", "targets",
-    "time", "zone", "harvest", "market", "score_on", "button", "left",
+    "time", "zone", "harvest", "market", "score_on", "button", "left", "limit_entry", "high_risk",
 )
 
 
@@ -5797,6 +5847,11 @@ def _offer_missed(
     if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
         return
     live = float(live)
+    if row.get("limit_entry") is None and row.get("entry") is not None:
+        try:
+            row["limit_entry"] = float(row["entry"])
+        except (TypeError, ValueError):
+            pass
     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
     if not targets and row.get("target") is not None:
         try:
@@ -5891,8 +5946,10 @@ def _offer_missed(
         f"{round(first, 5)} is {shown}R."
     )
     if str(row.get("chart")) == "RESPONSIVE" and side == "BUY" and str(row.get("market") or "").upper() == "BEARISH":
+        row["high_risk"] = True
         row["note"] = (row["note"] + " Higher risk. The price is still falling. The stop is the exit.").strip()
     if str(row.get("chart")) == "RESPONSIVE" and side == "SELL" and str(row.get("market") or "").upper() == "BULLISH":
+        row["high_risk"] = True
         row["note"] = (row["note"] + " Higher risk. The price is still rising. The stop is the exit.").strip()
 
 

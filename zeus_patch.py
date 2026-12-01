@@ -440,6 +440,33 @@ if 'add_get("/v19/compare"' not in text:
     )
     print("Compare route added.", flush=True)
 
+
+if "def map_page" not in text:
+    map_method = (
+        "    async def map_page(self, request: web.Request) -> web.Response:" + newline
+        + "        from zeus3.v19.signals_page import render_map_page" + newline
+        + "        return web.Response(text=render_map_page(), content_type='text/html')" + newline
+        + newline
+    )
+    marker = "    def application(self) -> web.Application:"
+    if marker not in text:
+        print("Could not add the map page.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(marker, map_method + marker, 1)
+    print("Map handler added.", flush=True)
+
+if 'add_get("/v19/map"' not in text:
+    old_signals_page = 'app.router.add_get("/v19/signals", self.signals_page)'
+    if old_signals_page not in text:
+        print("Could not find the signals page route.", flush=True)
+        raise SystemExit(1)
+    text = text.replace(
+        old_signals_page,
+        old_signals_page + newline + '        app.router.add_get("/v19/map", self.map_page)',
+        1,
+    )
+    print("Map route added.", flush=True)
+
 path.write_bytes(text.encode("utf-8"))
 
 shell = Path("src") / "zeus3" / "v19" / "shell.py"
@@ -512,6 +539,17 @@ if "/v19/plan" not in nav:
         )
         shell.write_bytes(nav.encode("utf-8"))
         print("Plan tab added.", flush=True)
+
+if "/v19/map" not in nav:
+    old_nav = '("SIGNALS", "/v19/signals"),'
+    if old_nav in nav:
+        nav = nav.replace(
+            old_nav,
+            old_nav + ("\r\n" if "\r\n" in nav else "\n") + '    ("MAP", "/v19/map"),',
+            1,
+        )
+        shell.write_bytes(nav.encode("utf-8"))
+        print("Map tab added.", flush=True)
 
 resolver = Path("src") / "zeus3" / "instruments" / "resolver.py"
 mapping = resolver.read_text(encoding="utf-8")

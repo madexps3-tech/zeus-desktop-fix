@@ -46,6 +46,7 @@ from zeus3.v19.signals_engine import (
     _range_detail,
     _range_book,
     break_even_price,
+    auto_stop_ok,
     _m15_against,
     _prior_area,
     _cash_start,
@@ -170,7 +171,7 @@ tr.live{background:#143024}
 tr.lot{background:#3a2e10}
 tr.flip{background:#2c2612}
 tr.gone{color:#8ea3b8}
-.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}.late{color:#ff5a5a;font-weight:700}.muted{color:var(--muted)}
+.good{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}.late{color:#ff5a5a;font-weight:700}.risk{color:#ff2a2a;font-weight:800;background:#3a1218;padding:0 4px;border-radius:3px}.muted{color:var(--muted)}
 .gone{color:#8ea3b8;text-decoration:line-through}
 .next{font-size:16px;font-weight:800;color:#e7eef5}
 td.big{font-size:15px;font-weight:800}
@@ -211,6 +212,7 @@ td.big{font-size:15px;font-weight:800}
   <a href="/v19/compare">COMPARE</a>
   <a href="/v19/ftmo">FTMO</a>
   <a href="/v19/run">RUN</a>
+  <a href="/v19/map">MAP</a>
   <h1>SIGNALS</h1>
   <span class="muted" id="clock"></span>
 </header>
@@ -228,7 +230,7 @@ td.big{font-size:15px;font-weight:800}
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
   <select id="broker" onchange="useBroker(this.value)" style="max-width:240px"></select>
-  <span class="muted">MARKET sends now. LIMIT rests at the row price. ICE AUTO sends a gold, oil, or Nasdaq iceberg as a limit. SCALP AUTO sends a fresh scalp at 1.5R.</span>
+  <span class="muted">MARKET sends now while the stop is still valid. LIMIT stays at the row price. SCALP AUTO sends only this symbol, only the scalp, at 1.5R or better, inside that symbol's stop band.</span>
 </div>
 <main>
   <section class="card">
@@ -353,7 +355,9 @@ async function load(force, view){
   busy=true;
   buttons();
   try{
-    const r=await fetch("/api/v19/signals?symbol="+want+"&chart="+wantChart+(view?"&view=1":""),{signal:control.signal});
+    const typed=Number(($("risk")&&$("risk").value)||0);
+    const riskQ=(!view&&isFinite(typed)&&typed>0)?"&risk="+encodeURIComponent(typed):"";
+    const r=await fetch("/api/v19/signals?symbol="+want+"&chart="+wantChart+(view?"&view=1":"")+riskQ,{signal:control.signal});
     const j=await r.json();
     if(id!==loadId || want!==symbol || wantChart!==chart)return;
     if(j.chart && j.chart!==wantChart)return;
@@ -402,12 +406,13 @@ async function toggleScalp(){
   const on=button.dataset.on!=="1";
   button.disabled=true;
   try{
-    const r=await fetch("/api/v19/signals/scalp",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({on:on})});
+    const typedRisk=Number(($("risk")&&$("risk").value)||0);
+    const r=await fetch("/api/v19/signals/scalp",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({on:on, risk:typedRisk})});
     const j=await r.json();
     if(!r.ok||!j.ok)throw Error(j.message||"scalp auto was not saved");
     button.dataset.on=j.on?"1":"0";
     button.textContent=j.on?"SCALP AUTO ON":"SCALP AUTO OFF";
-    $("status").textContent=j.on?"SCALP AUTO ON. A fresh scalp at 1.5R is sent once. A late one is not chased.":"SCALP AUTO OFF. A scalp needs the MARKET button.";
+    $("status").textContent=j.on?"SCALP AUTO ON. Only this symbol. Only a fresh scalp at 1.5R inside the stop band. It uses the risk percent on this page.":"SCALP AUTO OFF.";
   }catch(e){
     $("status").textContent="SCALP AUTO NOT SAVED · "+e.message;
   }finally{button.disabled=false}
@@ -1109,6 +1114,40 @@ function paintLanes(){
   };
   box.innerHTML=col("SELL", lanes.sell, lanes.sell_line, "bad")+col("BUY", lanes.buy, lanes.buy_line, "good");
 }
+function liveTarget(r){
+  if(r.next!=null&&Number(r.next)>0) return Number(r.next);
+  if(r.target!=null&&Number(r.target)>0) return Number(r.target);
+  const prices=(r.targets&&r.targets.length)?r.targets:[];
+  for(const price of prices){ if(Number(price)>0) return Number(price); }
+  return NaN;
+}
+function noteHtml(r, late){
+  const noteText=String(late?(r.note||"Entry is late. Not an order."):(r.note||r.reason||"—"));
+  const cut=noteText.indexOf("Higher risk");
+  if(cut<0) return `<span class="note">${noteText}</span>`;
+  return `<span class="note">${noteText.slice(0,cut)}</span><span class="risk">${noteText.slice(cut)}</span>`;
+}
+function orderButtons(r){
+  if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
+  if(r.chart==="SWEEP"||r.chart==="DOM") return "";
+  if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open") return "";
+  if(r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block) return "";
+  if(!r.side||r.entry==null||(r.stop==null&&r.risk_stop==null)) return "";
+  const target=liveTarget(r);
+  if(!(target>0)) return "";
+  const quote=(data&&data.quote)||{};
+  const bid=Number(quote.bid), ask=Number(quote.ask);
+  const stop=Number(r.risk_stop!=null?r.risk_stop:r.stop);
+  let market=false;
+  if(bid>0&&ask>0&&stop>0){
+    if(r.side==="SELL") market=stop>ask&&target<bid;
+    if(r.side==="BUY") market=stop<bid&&target>ask;
+  }
+  const limit=`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`;
+  const live=market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
+  const why=!market&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
+  return live+limit+why;
+}
 function paint(){
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
@@ -1122,11 +1161,9 @@ function paint(){
       const stateCell=late?`<span class="late">${r.state||"LATE"}</span>`:(r.state||"—");
       const targets=targetText(r);
       const harvest=moneyLine(r);
-      const armed=!!r.button;
-      const why=!armed&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
-      const button=r.pyramid?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`:(armed?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button><button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`:why);
+      const button=orderButtons(r);
       const play=r.play==="open"?" lot":(r.play==="live"?" live":(r.play==="flip"?" flip":(r.play==="missed"||r.left?" gone":"")));
-      const noteCell=`<span class="note">${late?(r.note||"Entry is late. Not an order."):(r.note||r.reason||"—")}</span>`;
+      const noteCell=noteHtml(r, late);
       return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
     }).join("");
   const f=data.flow||{}, ladder=data.ladder||{};
@@ -1183,16 +1220,22 @@ async function closeTicket(ticket){
   if(!r.ok||!((j.management||{}).ok)) throw Error(((j.management||{}).reason)||j.message||"the close was rejected");
 }
 async function trade(chartName, mode){
-  const row=(data.rows||[]).find(r=>r.chart===chartName&&(r.button||r.pyramid));
-  if(!row){setStatus("NOT SENT · this row has no order.", 8000);return}
   const pyramid=mode==="PYRAMID";
+  const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
+  if(!row){setStatus("NOT SENT · this row has no order.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";
   const quote=(data&&data.quote)||{};
   const bid=Number(quote.bid), ask=Number(quote.ask);
   const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
-  const target=Number(row.target);
-  if(row.side==="SELL" && !(stop>ask && target<bid)){setStatus("NOT SENT · a sell stop must be above the live ask, and the target below the bid.", 12000); return}
-  if(row.side==="BUY" && !(stop<bid && target>ask)){setStatus("NOT SENT · a buy stop must be below the live bid, and the target above the ask.", 12000); return}
+  const target=liveTarget(row);
+  const entryPx=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  if(!limit){
+    if(row.side==="SELL" && !(stop>ask && target<bid)){setStatus("NOT SENT · a sell stop must be above the live ask, and the target below the bid.", 12000); return}
+    if(row.side==="BUY" && !(stop<bid && target>ask)){setStatus("NOT SENT · a buy stop must be below the live bid, and the target above the ask.", 12000); return}
+  }else{
+    if(row.side==="SELL" && !(stop>entryPx && target<entryPx)){setStatus("NOT SENT · a sell limit needs the stop above the entry and the target below it.", 12000); return}
+    if(row.side==="BUY" && !(stop<entryPx && target>entryPx)){setStatus("NOT SENT · a buy limit needs the stop below the entry and the target above it.", 12000); return}
+  }
   const plan=orderRisk();
   if(plan.error){setStatus(plan.error, 8000);return}
   setStatus("SENDING...", 20000);
@@ -1202,7 +1245,7 @@ async function trade(chartName, mode){
     const r=await fetch("/api/v19/owner-order/submit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
       owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:row.chart==="SWING"?"H4":"M1",
       order_type:limit?(row.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(row.side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
-      entry:limit?row.entry:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
+      entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
       owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
     })});
     const j=await r.json();
@@ -1288,7 +1331,6 @@ function brokerLine(j){
 }
 async function manage(ticket, action, entry, pct){
   const body={owner_approved:true,fast_ack:true,ticket:ticket,action:action,reason:"SIGNALS PAGE"};
-  if(action==="BREAK_EVEN")body.stop_loss=entry;
   if(action==="PARTIAL")body.partial_pct=pct;
   manageNote="Sending "+action+"...";
   showManageNote();
@@ -1452,6 +1494,12 @@ function targetButtons(p){
     return `<button type="button" class="${gone?"gone":""}" onclick="setTarget(${p.ticket},${Number(price)})">${word}TP${i+1} ${price} ${multiple}</button>`;
   }).join(" ");
 }
+async function setR(ticket, entry, stop, side, multiple){
+  const risk=Math.abs(Number(entry)-Number(stop));
+  if(!(risk>0)||!(Number(entry)>0)){setStatus("NO R · the stop is missing", 8000);return}
+  const price=side==="BUY"?Number(entry)+risk*multiple:Number(entry)-risk*multiple;
+  return setTarget(ticket, price);
+}
 async function setTarget(ticket, price){
   if(!isFinite(price)||price<=0)return;
   const body={owner_approved:true,fast_ack:true,ticket:ticket,action:"MODIFY_POSITION",take_profits:[price],reason:"SIGNALS PAGE TARGET"};
@@ -1512,6 +1560,9 @@ function positionBox(list){
       <td>${live||"—"}</td>
       <td>${p.profit}</td>
       <td>${targetButtons(p)}
+        <button type="button" onclick="setR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}',1)">1R</button>
+        <button type="button" onclick="setR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}',2)">2R</button>
+        <button type="button" onclick="setR(${p.ticket},${p.price_open},${p.stop_loss},'${p.side}',3)">3R</button>
         <button type="button" onclick="manage(${p.ticket},'CLOSE')">CLOSE</button>
         <button type="button" onclick="manage(${p.ticket},'BREAK_EVEN',${p.price_open})">BE</button>
         <button type="button" onclick="manage(${p.ticket},'PARTIAL',null,10)">10%</button>
@@ -2365,6 +2416,295 @@ def _run_manage(
         _save_manage_state(state)
 
 
+MAP_PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
+<title>ZEUS MAP</title>
+<style>
+:root{--bg:#071019;--panel:#0c1824;--line:#24384c;--text:#e7eef5;--muted:#8ea3b8;--good:#67d6a3;--bad:#ef7f88}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:#08131c}
+a{color:#9fb3c8;text-decoration:none;font-size:12px;font-weight:800}
+h1{font-size:16px;margin:0;letter-spacing:.08em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px}
+button{background:#10202e;color:var(--text);border:1px solid #34506a;border-radius:6px;padding:7px 10px;font-weight:700;cursor:pointer}
+button.on{border-color:var(--good);color:var(--good)}
+.card{margin:0 10px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px}
+canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:6px;touch-action:none}
+#status{font:13px Consolas,monospace;white-space:pre-wrap;padding:0 12px 12px;color:var(--muted)}
+</style></head><body>
+<header>
+  <a href="/v19/signals">SIGNALS</a>
+  <h1>MAP</h1>
+  <span id="clock" style="color:#8ea3b8"></span>
+</header>
+<div class="row">
+  <span id="pairs"></span>
+  <button id="h1" onclick="setChart('H1')">H1</button>
+  <button id="h4" onclick="setChart('H4')">H4</button>
+  <button id="zprior" onclick="toggleZone('prior')">PRIOR DAY</button>
+  <button id="zh4" onclick="toggleZone('h4')">4H SWING</button>
+  <button id="zunf" onclick="toggleZone('unfinished')">UNFINISHED</button>
+  <button id="zval" onclick="toggleZone('value')">VALUE</button>
+  <button id="zm15" onclick="toggleZone('m15')">15M SWING</button>
+</div>
+<div class="card"><canvas id="cv" width="1400" height="760"></canvas></div>
+<div id="status">One symbol. Drag a stop or a target. Close does not ask again.</div>
+<script>
+const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
+const DEFAULTS={prior:true,h4:true,unfinished:true,value:false,m15:false};
+let symbol=localStorage.getItem("map_symbol")||"XAUUSD";
+let chart=localStorage.getItem("map_chart")||"H1";
+if(chart!=="H1"&&chart!=="H4") chart="H1";
+let zones=Object.assign({}, DEFAULTS);
+try{zones=Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("map_zones")||"{}"));}catch(e){}
+let data=null, positions=[], drag=null, cursor=null, busy=false;
+const held={};
+function $(id){return document.getElementById(id)}
+function px(v){
+  const n=Number(v); if(!isFinite(n)) return "—";
+  const a=Math.abs(n); return n.toFixed(a>=100?2:a>=10?3:5);
+}
+function saveZones(){localStorage.setItem("map_zones", JSON.stringify(zones)); paintToggles();}
+function paintToggles(){
+  const map={prior:"zprior",h4:"zh4",unfinished:"zunf",value:"zval",m15:"zm15"};
+  Object.keys(map).forEach(key=>{
+    const button=$(map[key]);
+    if(!button) return;
+    button.className=zones[key]?"on":"";
+  });
+  const h1=$("h1"), h4=$("h4");
+  if(h1) h1.className=chart==="H1"?"on":"";
+  if(h4) h4.className=chart==="H4"?"on":"";
+  $("pairs").innerHTML=PAIRS.map(p=>`<button class="${p[0]===symbol?"on":""}" onclick="setPair('${p[0]}')">${p[1]}</button>`).join("");
+}
+function toggleZone(key){zones[key]=!zones[key]; saveZones(); draw();}
+function setPair(name){symbol=name; localStorage.setItem("map_symbol", name); data=null; positions=[]; load();}
+function setChart(name){chart=name; localStorage.setItem("map_chart", name); data=null; load();}
+function own(price, lo, hi){
+  const n=Number(price);
+  if(!isFinite(n)||n<=0||!isFinite(lo)||!isFinite(hi)) return false;
+  const mid=(lo+hi)/2, reach=Math.max(hi-lo, Math.abs(mid)*0.002, 1e-6);
+  return Math.abs(n-mid)<=reach*8;
+}
+function draw(){
+  paintToggles();
+  const cv=$("cv");
+  const width=Math.max(900,(cv.parentElement.clientWidth||1400)-8);
+  cv.width=width; cv.height=Math.max(560, Math.floor(window.innerHeight*0.78));
+  const ctx=cv.getContext("2d");
+  const plotL=64, plotR=width-150, plotT=28, plotB=cv.height-36;
+  ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.font="12px Consolas,monospace";
+  const rows=(data&&data.candles)||[];
+  if(!rows.length){ctx.fillStyle="#8ea3b8"; ctx.fillText("Reading "+symbol+" "+chart, 20, 40); return}
+  let lo=Infinity, hi=-Infinity;
+  rows.forEach(b=>{lo=Math.min(lo, Number(b.low)); hi=Math.max(hi, Number(b.high));});
+  const q=(data&&data.quote)||{};
+  if(Number(q.bid)>0){lo=Math.min(lo, Number(q.bid)); hi=Math.max(hi, Number(q.bid));}
+  const candleLo=lo, candleHi=hi;
+  const levels=(data&&data.pools)||[];
+  const flow=(data&&data.flow)||{};
+  const extras=[];
+  function add(price, name, color, dash){
+    const n=Number(price);
+    if(!own(n, candleLo, candleHi)) return;
+    extras.push({price:n, name:name, color:color, dash:dash});
+    lo=Math.min(lo, n); hi=Math.max(hi, n);
+  }
+  if(zones.prior){
+    levels.forEach(level=>{
+      const name=String(level.name||"");
+      if(name.indexOf("YESTERDAY")<0) return;
+      add(level.high, "PRIOR DAY HIGH", "#c084fc", [6,4]);
+      add(level.low, "PRIOR DAY LOW", "#c084fc", [6,4]);
+    });
+  }
+  if(zones.h4){
+    levels.forEach(level=>{
+      const name=String(level.name||"");
+      if(name.indexOf("H4 SWING")!==0) return;
+      add(level.price, name, level.kind==="LOW"?"#67d6a3":"#ef7f88", [2,3]);
+    });
+  }
+  if(zones.m15){
+    levels.forEach(level=>{
+      const name=String(level.name||"");
+      if(name.indexOf("M15 SWING")!==0) return;
+      add(level.price, name, "#8ea3b8", [2,3]);
+    });
+  }
+  if(zones.unfinished){
+    add(flow.unfinished_high, "UNFINISHED HIGH", "#ffe38a", [8,4]);
+    add(flow.unfinished_low, "UNFINISHED LOW", "#ffe38a", [8,4]);
+  }
+  if(zones.value){
+    add(flow.vah, "VALUE HIGH", "#8ea3b8", [2,4]);
+    add(flow.poc, "POC", "#f0c956", [2,4]);
+    add(flow.val, "VALUE LOW", "#8ea3b8", [2,4]);
+  }
+  const lines=[];
+  (positions||[]).forEach(p=>{
+    if(p.symbol&&p.symbol!==symbol) return;
+    const entry=Number(p.price_open);
+    const stop=held[p.ticket+"|stop"]!=null?Number(held[p.ticket+"|stop"]):Number(p.stop_loss);
+    const target=held[p.ticket+"|target"]!=null?Number(held[p.ticket+"|target"]):Number(p.take_profit);
+    if(own(entry, candleLo, candleHi)){lo=Math.min(lo, entry); hi=Math.max(hi, entry);}
+    if(own(stop, candleLo, candleHi)){lo=Math.min(lo, stop); hi=Math.max(hi, stop);}
+    if(own(target, candleLo, candleHi)){lo=Math.min(lo, target); hi=Math.max(hi, target);}
+    lines.push({ticket:p.ticket, kind:"entry", price:entry, color:"#67d6a3", name:"ENTRY "+p.side+" "+p.ticket});
+    if(stop>0) lines.push({ticket:p.ticket, kind:"stop", price:stop, color:"#ef7f88", name:"SL "+p.ticket});
+    if(target>0) lines.push({ticket:p.ticket, kind:"target", price:target, color:"#e9c66b", name:"TP "+p.ticket});
+  });
+  const pad=(hi-lo)*0.08||1; lo-=pad; hi+=pad;
+  const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
+  const step=(plotR-plotL)/Math.max(1, rows.length);
+  extras.forEach(level=>{
+    if(level.price<lo||level.price>hi) return;
+    ctx.setLineDash(level.dash); ctx.strokeStyle=level.color;
+    ctx.beginPath(); ctx.moveTo(plotL, y(level.price)); ctx.lineTo(plotR, y(level.price)); ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle=level.color; ctx.fillText(level.name+" "+px(level.price), plotL+4, y(level.price)-4);
+  });
+  window.__lines=[];
+  window.__closes=[];
+  lines.forEach(line=>{
+    if(!own(line.price, candleLo, candleHi)||line.price<lo||line.price>hi) return;
+    const yy=y(line.price);
+    ctx.setLineDash(line.kind==="entry"?[]:[4,4]); ctx.strokeStyle=line.color; ctx.lineWidth=line.kind==="entry"?1:2;
+    ctx.beginPath(); ctx.moveTo(plotL, yy); ctx.lineTo(plotR, yy); ctx.stroke();
+    ctx.setLineDash([]); ctx.lineWidth=1; ctx.fillStyle=line.color;
+    ctx.fillText(line.name+" "+px(line.price), plotR-140, yy-4);
+    window.__lines.push({ticket:line.ticket, kind:line.kind, y:yy, price:line.price});
+    if(line.kind==="entry"){
+      ctx.fillStyle="#7a2430"; ctx.fillRect(plotR-138, yy+4, 58, 16);
+      ctx.fillStyle="#ffe4e4"; ctx.fillText("CLOSE", plotR-132, yy+16);
+      window.__closes.push({ticket:line.ticket, x:plotR-138, y:yy+4, w:58, h:16});
+    }
+  });
+  rows.forEach((b,i)=>{
+    const x=plotL+i*step+step*0.5, up=Number(b.close)>=Number(b.open);
+    ctx.strokeStyle=up?"#67d6a3":"#ef7f88"; ctx.fillStyle=ctx.strokeStyle;
+    ctx.beginPath(); ctx.moveTo(x, y(b.high)); ctx.lineTo(x, y(b.low)); ctx.stroke();
+    const top=y(Math.max(b.open,b.close)), bot=y(Math.min(b.open,b.close));
+    ctx.fillRect(x-Math.max(2,step*0.28), top, Math.max(4,step*0.56), Math.max(1, bot-top));
+  });
+  if(Number(q.bid)>=lo&&Number(q.bid)<=hi){
+    ctx.strokeStyle="#e9c66b"; ctx.beginPath(); ctx.moveTo(plotL, y(q.bid)); ctx.lineTo(plotR, y(q.bid)); ctx.stroke();
+    ctx.fillStyle="#e9c66b"; ctx.fillText("BID "+px(q.bid), 8, y(q.bid)-4);
+  }
+  window.__scale={lo:lo, hi:hi, plotT:plotT, plotB:plotB, plotL:plotL, plotR:plotR};
+  ctx.fillStyle="#d5deea";
+  ctx.fillText(symbol+"  "+chart+"  "+((data&&data.market)||""), 12, 18);
+}
+function priceAt(y){
+  const s=window.__scale; if(!s) return null;
+  return s.hi-((y-s.plotT)/(s.plotB-s.plotT))*(s.hi-s.lo);
+}
+async function sendTicket(body){
+  const r=await fetch("/api/v19/signals/ticket",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  if(r.status===404) throw Error("Zeus is still on the old close. Close Zeus, then run the desktop file.");
+  const j=await r.json();
+  const ok=r.ok&&j.ok!==false&&(j.management||{}).ok;
+  const m=j.management||{};
+  const nested=(m.broker_result&&(m.broker_result.result||m.broker_result.broker_result))||{};
+  const reason=nested.comment||m.reason||j.message||"the broker did not accept";
+  return {ok:ok, reason:reason};
+}
+async function commitDrag(){
+  if(!drag||drag.kind==="entry"){drag=null; return}
+  const body={owner_approved:true,fast_ack:true,ticket:drag.ticket,action:"MODIFY_POSITION",reason:"MAP DRAG"};
+  if(drag.kind==="stop") body.stop_loss=drag.price;
+  else body.take_profits=[drag.price];
+  $("status").textContent="Sending the new "+(drag.kind==="stop"?"stop":"target")+"...";
+  const key=drag.ticket+"|"+drag.kind;
+  try{
+    const sent=await sendTicket(body);
+    if(!sent.ok){
+      delete held[key];
+      $("status").textContent="NOT MOVED · "+sent.reason;
+    }else{
+      $("status").textContent="MOVED · "+sent.reason;
+    }
+  }catch(e){
+    delete held[key];
+    $("status").textContent="NOT MOVED · "+e.message;
+  }
+  drag=null;
+  loadPositions();
+}
+async function closeTicket(ticket){
+  $("status").textContent="Closing "+ticket+"...";
+  try{
+    const sent=await sendTicket({owner_approved:true,fast_ack:true,ticket:ticket,action:"CLOSE",reason:"MAP CLOSE"});
+    $("status").textContent=(sent.ok?"CLOSED · ":"NOT CLOSED · ")+sent.reason;
+  }catch(e){$("status").textContent="NOT CLOSED · "+e.message}
+  loadPositions();
+}
+const cv=$("cv");
+cv.addEventListener("pointerdown", e=>{
+  const rect=cv.getBoundingClientRect();
+  const x=(e.clientX-rect.left)*(cv.width/rect.width);
+  const y=(e.clientY-rect.top)*(cv.height/rect.height);
+  const box=(window.__closes||[]).find(item=>x>=item.x&&x<=item.x+item.w&&y>=item.y&&y<=item.y+item.h);
+  if(box){drag={close:true, ticket:box.ticket}; return}
+  let best=null, gap=12;
+  (window.__lines||[]).forEach(line=>{
+    if(line.kind==="entry") return;
+    const d=Math.abs(y-line.y);
+    if(d<gap){gap=d; best=line;}
+  });
+  if(best) drag={ticket:best.ticket, kind:best.kind, price:best.price, close:false};
+});
+cv.addEventListener("pointermove", e=>{
+  const rect=cv.getBoundingClientRect();
+  const y=(e.clientY-rect.top)*(cv.height/rect.height);
+  if(!drag||drag.close||drag.kind==="entry") return;
+  const price=priceAt(y);
+  if(!(price>0)) return;
+  drag.price=Number(price.toFixed(5));
+  held[drag.ticket+"|"+drag.kind]=drag.price;
+  draw();
+});
+cv.addEventListener("pointerup", ()=>{
+  if(drag&&drag.close){const ticket=drag.ticket; drag=null; closeTicket(ticket); return}
+  commitDrag();
+});
+async function load(){
+  if(busy) return;
+  busy=true;
+  try{
+    const r=await fetch("/api/v19/signals?symbol="+encodeURIComponent(symbol)+"&chart="+encodeURIComponent(chart));
+    const j=await r.json();
+    if(!r.ok||!j.ok) throw Error(j.message||"no chart");
+    if(j.symbol&&j.symbol!==symbol) return;
+    data=j;
+    $("clock").textContent=j.server_time||"";
+    draw();
+  }catch(e){$("status").textContent="CHART ERROR · "+e.message}
+  finally{busy=false}
+}
+async function loadPositions(){
+  try{
+    const r=await fetch("/api/v19/signals/positions?symbol="+encodeURIComponent(symbol));
+    const j=await r.json();
+    if(!r.ok||!j.ok) return;
+    positions=(j.positions||[]).filter(p=>!p.symbol||p.symbol===symbol);
+    if(!drag){
+      Object.keys(held).forEach(key=>delete held[key]);
+    }
+    draw();
+  }catch(e){}
+}
+paintToggles();
+load(); loadPositions();
+setInterval(load, 2000);
+setInterval(loadPositions, 1000);
+window.addEventListener("resize", draw);
+</script></body></html>"""
+
+
+def render_map_page() -> str:
+    return MAP_PAGE
+
+
 def render_signals_page() -> str:
     return PAGE
 
@@ -3195,6 +3535,7 @@ def _present_rows(
         if "Bank the profit" not in note:
             row["note"] = (note + " " + line).strip()
         row["bank"] = True
+        row["high_risk"] = True
     _bitcoin_deal(symbol, rows, bid, ask)
     _mark_in_play(rows, held)
     _gold_add(symbol, rows, positions, bid, ask)
@@ -3253,11 +3594,9 @@ def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
         for row in rows:
             if str(row.get("chart") or "") != name or row.get("play") in {"flip", "missed"} or row.get("target_passed") or row.get("deal_block"):
                 continue
-            if str(row.get("state") or "") in {"LATE", "OPEN"} or not row.get("side") or row.get("entry") is None:
+            if str(row.get("state") or "") == "OPEN" or not row.get("side") or row.get("entry") is None:
                 continue
             if side and str(row.get("side") or "") != side:
-                continue
-            if not (row.get("tradeable") or row.get("button")):
                 continue
             row["play"] = "live"
             return
@@ -3639,43 +3978,89 @@ def _scalp_file() -> Path:
     return Path.cwd() / "scalp_auto.txt"
 
 
-def scalp_enabled() -> bool:
+def _scalp_lines() -> list[str]:
     try:
-        return _scalp_file().read_text(encoding="utf-8").strip().lower() == "on"
+        return _scalp_file().read_text(encoding="utf-8").splitlines()
     except Exception:
-        return False
+        return []
 
 
-def set_scalp(on: bool) -> None:
-    _scalp_file().write_text("on\n" if on else "off\n", encoding="utf-8")
+def scalp_enabled() -> bool:
+    lines = _scalp_lines()
+    return bool(lines) and lines[0].strip().lower() == "on"
+
+
+def scalp_risk() -> float:
+    for line in _scalp_lines()[1:]:
+        text = line.strip().lower()
+        if text.startswith("risk="):
+            try:
+                value = float(text.split("=", 1)[1])
+            except ValueError:
+                return 0.0
+            return value if value > 0 else 0.0
+    return 0.0
+
+
+def set_scalp(on: bool, risk: float | None = None) -> None:
+    kept = risk if isinstance(risk, (int, float)) and not isinstance(risk, bool) and float(risk) > 0 else scalp_risk()
+    lines = ["on" if on else "off"]
+    if kept and float(kept) > 0:
+        lines.append("risk=" + str(float(kept)))
+    _scalp_file().write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 _SCALP_SENT: set[str] = set()
 _SCALP_LOCK = threading.Lock()
 
 
-def _scalp_auto_send(host: Any, payload: dict[str, Any]) -> None:
-    """One fresh scalp at 1.5R. A late scalp is not chased. No other row is sent."""
+def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
+    """The selected symbol only. One fresh scalp at 1.5R inside the stop band. Nothing else."""
     if not scalp_enabled() or not isinstance(payload, dict):
         return
-    if payload.get("positions"):
-        return
     symbol = str(payload.get("symbol") or "")
+    if symbol not in PAIRS:
+        return
+    for name in PAIRS:
+        if _positions(host, name):
+            return
     broker = str(payload.get("broker") or symbol)
     row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
     if row is None or not row.get("button") or not row.get("tradeable"):
         return
-    if row.get("late") or row.get("missed") or str(row.get("state") or "") in {"LATE", "OPEN"}:
+    if row.get("late") or row.get("missed") or row.get("high_risk") or row.get("bank") or row.get("range_against"):
+        return
+    if str(row.get("state") or "") in {"LATE", "OPEN"}:
+        return
+    if "Higher risk" in str(row.get("note") or ""):
+        return
+    side = str(row.get("side") or "")
+    market = str(row.get("market") or payload.get("market") or "").upper()
+    if (side == "SELL" and "BULL" in market) or (side == "BUY" and "BEAR" in market):
         return
     try:
         multiple = float(row.get("r") or 0)
+        entry = float(row.get("entry"))
         stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
         target = float(row.get("target") or (row.get("targets") or [None])[0])
     except (TypeError, ValueError, IndexError):
         return
-    if multiple < 1.5 or stop <= 0 or target <= 0:
+    if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
         return
-    key = "|".join((symbol, str(row.get("side")), format(stop, ".5f"), format(target, ".5f")))
+    if not auto_stop_ok(symbol, entry, stop):
+        return
+    if symbol == "BTCUSD":
+        quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+        try:
+            spread = abs(float(quote.get("ask")) - float(quote.get("bid")))
+        except (TypeError, ValueError):
+            return
+        if spread <= 0 or abs(entry - stop) <= spread:
+            return
+    typed = risk if isinstance(risk, (int, float)) and not isinstance(risk, bool) and float(risk) > 0 else scalp_risk()
+    if not typed or float(typed) <= 0:
+        return
+    key = "|".join((symbol, side, format(stop, ".5f"), format(target, ".5f")))
     with _SCALP_LOCK:
         if key in _SCALP_SENT:
             return
@@ -3684,12 +4069,12 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any]) -> None:
         host.runtime.execute_owner_order_clean(
             symbol=broker,
             timeframe=Timeframe.M1,
-            order_type="MARKET_BUY" if row.get("side") == "BUY" else "MARKET_SELL",
+            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
             requested_entry=None,
             stop=stop,
             targets=(target,),
             target_specs=(),
-            requested_risk_pct=2.0,
+            requested_risk_pct=float(typed),
             horizon_lane="INTRADAY",
             owner_note="ZEUS SCALP AUTO",
         )
@@ -3705,9 +4090,14 @@ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
     except Exception:
         body = {}
     if not isinstance(body, dict) or "on" not in body:
-        return web.json_response({"ok": True, "on": scalp_enabled()})
-    set_scalp(bool(body.get("on")))
-    return web.json_response({"ok": True, "on": scalp_enabled()})
+        return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
+    typed = body.get("risk")
+    try:
+        risk = float(typed) if typed not in (None, "") else None
+    except (TypeError, ValueError):
+        risk = None
+    set_scalp(bool(body.get("on")), risk)
+    return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
 
 
 async def signals_positions(host: Any, request: web.Request) -> web.Response:
@@ -3798,7 +4188,14 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
 
         start(host)
         announce(payload)
-        _scalp_auto_send(host, payload)
+        if not scan:
+            typed_risk = None
+            try:
+                raw_risk = request.query.get("risk")
+                typed_risk = float(raw_risk) if raw_risk not in (None, "") else None
+            except (TypeError, ValueError):
+                typed_risk = None
+            _scalp_auto_send(host, payload, typed_risk)
     except Exception:
         pass
     return web.json_response(payload)

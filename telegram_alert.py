@@ -573,6 +573,97 @@ def start(host: Any) -> None:
     threading.Thread(target=_poll, name="zeus-telegram", daemon=True).start()
 
 
+
+_NEAR: set[str] = set()
+
+
+def _area_floor(symbol: str) -> float:
+    try:
+        from zeus3.v19.signals_engine import BE_MOVE
+    except Exception:
+        try:
+            from signals_engine import BE_MOVE
+        except Exception:
+            return 0.0
+    try:
+        return float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def watch_areas(payload: dict[str, Any], token: str, chat: str) -> None:
+    """One line when price is inside this symbol's own floor of a big area. Not an order."""
+    symbol = str(payload.get("symbol") or "")
+    if symbol not in _LABELS:
+        return
+    quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+    try:
+        bid = float(quote.get("bid") or 0)
+        ask = float(quote.get("ask") or 0)
+    except (TypeError, ValueError):
+        return
+    if bid <= 0 or ask <= 0:
+        return
+    floor = _area_floor(symbol)
+    if floor <= 0:
+        return
+    mid = (bid + ask) / 2.0
+    areas: list[tuple[str, float]] = []
+    for pool in payload.get("pools") or []:
+        if not isinstance(pool, dict):
+            continue
+        name = str(pool.get("name") or "")
+        if "YESTERDAY" in name:
+            for label, key in (("prior-day high", "high"), ("prior-day low", "low")):
+                try:
+                    price = float(pool.get(key))
+                except (TypeError, ValueError):
+                    continue
+                if price > 0:
+                    areas.append((label, price))
+        elif name.startswith("H4 SWING"):
+            try:
+                price = float(pool.get("price"))
+            except (TypeError, ValueError):
+                continue
+            if price > 0:
+                areas.append((name.lower(), price))
+    flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
+    for label, key in (("unfinished high", "unfinished_high"), ("unfinished low", "unfinished_low")):
+        try:
+            price = float(flow.get(key))
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            areas.append((label, price))
+    try:
+        ice = float(flow.get("iceberg_price"))
+    except (TypeError, ValueError):
+        ice = 0.0
+    if ice > 0:
+        side = str(flow.get("iceberg_side") or "").strip()
+        areas.append(((side + " iceberg").strip(), ice))
+    here: set[str] = set()
+    label = _LABELS.get(symbol, symbol)
+    for name, price in areas:
+        if abs(mid - price) > floor:
+            continue
+        key = f"A|{symbol}|{name}|{round(price, 5)}"
+        here.add(key)
+        if key in _NEAR:
+            continue
+        text = f"{label} is at the {name} {price}. Not an order."
+        try:
+            _send(token, chat, text)
+        except Exception:
+            continue
+        _NEAR.add(key)
+    prefix = f"A|{symbol}|"
+    for key in list(_NEAR):
+        if key.startswith(prefix) and key not in here:
+            _NEAR.discard(key)
+
+
 def announce(payload: dict[str, Any]) -> None:
     """A tradeable row gets one message with TRADE. A scalp or iceberg with its own auto on is sent without the tap."""
     global _FOCUS
@@ -582,6 +673,7 @@ def announce(payload: dict[str, Any]) -> None:
     symbol = str(payload.get("symbol") or "")
     _FOCUS = symbol
     label = _LABELS.get(symbol, payload.get("label") or symbol)
+    watch_areas(payload, token, chat)
     for row in payload.get("rows") or []:
         if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None or row.get("stop") is None:
             continue
