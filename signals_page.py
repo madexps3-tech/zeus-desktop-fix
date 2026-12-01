@@ -279,6 +279,7 @@ const LEVEL_COLOR={ASIA:"#7aa2d6",LONDON:"#e9c66b",NEW_YORK:"#67d6a3",YESTERDAY:
 let symbol=localStorage.getItem("sig_symbol")||"XAUUSD";
 let chart=localStorage.getItem("sig_chart")||"M5";
 let data=null, visible=80, pan=0, drag=null, cursor=null, selected=chart, pickedRow="INTRADAY";
+let chartBox=null, lineDrag=null, audioCtx=null;
 let busy=false, timer=null, control=null, holdStatusUntil=0, loadId=0;
 const saved={};
 let showZones=localStorage.getItem("sig_zones")!=="0";
@@ -470,6 +471,119 @@ function px(v){
   const d=a>=100?2:a>=10?3:a>=1?5:5;
   return n.toFixed(d);
 }
+function lotMoney(p, price){
+  const entry=Number(p.price_open), vol=Number(p.volume)||0;
+  const tick=Number(p.tick_value)||0, size=Number(p.tick_size)||0;
+  if(!(entry>0&&vol>0&&tick>0&&size>0)||!isFinite(price)) return null;
+  const move=(String(p.side)==="BUY"?price-entry:entry-price)/size;
+  return move*tick*vol;
+}
+function moneyText(n){
+  if(n==null||!isFinite(n)) return "";
+  const sign=n<0?"-":"+";
+  return sign+"$"+Math.abs(Math.round(n)).toLocaleString("en-US");
+}
+function snapPrice(price, size){
+  const step=Number(size);
+  if(!(step>0)) return price;
+  return Math.round(price/step)*step;
+}
+function beep(){
+  try{
+    const Ctx=window.AudioContext||window.webkitAudioContext;
+    if(!Ctx) return;
+    if(!audioCtx) audioCtx=new Ctx();
+    if(audioCtx.state==="suspended") audioCtx.resume();
+    const o=audioCtx.createOscillator(), g=audioCtx.createGain();
+    o.frequency.value=880; g.gain.value=0.05;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime+0.03);
+  }catch(e){}
+}
+function paintTickets(ctx, y, lo, hi, plotL, plotR){
+  (data.positions||[]).forEach(p=>{
+    const entry=Number(p.price_open);
+    if(!isFinite(entry)||entry<=0) return;
+    const stop=lineDrag&&lineDrag.ticket===p.ticket&&lineDrag.kind==="stop"?lineDrag.price:Number(p.stop_loss);
+    const target=lineDrag&&lineDrag.ticket===p.ticket&&lineDrag.kind==="target"?lineDrag.price:Number(p.take_profit);
+    if(isFinite(stop)&&stop>0&&stop>=lo&&stop<=hi&&entry>=lo&&entry<=hi){
+      const top=y(Math.max(entry, stop)), bot=y(Math.min(entry, stop));
+      ctx.fillStyle="rgba(239,127,136,0.16)";
+      ctx.fillRect(plotL, Math.min(top, bot), plotR-plotL, Math.max(2, Math.abs(bot-top)));
+    }
+    function tag(price, color, name){
+      if(!isFinite(price)||price<=0||price<lo||price>hi) return;
+      const yy=y(price);
+      ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(plotL, yy); ctx.lineTo(plotR, yy); ctx.stroke();
+      ctx.lineWidth=1;
+      const cash=moneyText(lotMoney(p, price));
+      const label=name+" "+px(price)+(cash?"  "+cash:"");
+      const wide=ctx.measureText(label).width+14;
+      ctx.fillStyle="#102033"; ctx.fillRect(plotR-wide, yy-16, wide, 18);
+      ctx.strokeStyle=color; ctx.strokeRect(plotR-wide, yy-16, wide, 18);
+      ctx.fillStyle=color; ctx.font="700 13px Consolas,monospace";
+      ctx.fillText(label, plotR-wide+6, yy-3);
+    }
+    tag(stop, "#ef7f88", "SL");
+    tag(target, "#67d6a3", "TP");
+  });
+}
+function lineAt(e){
+  if(!chartBox||!data) return null;
+  const rect=cv.getBoundingClientRect();
+  const x=(e.clientX-rect.left)*(cv.width/rect.width);
+  const py=(e.clientY-rect.top)*(cv.height/rect.height);
+  if(x<chartBox.plotL||x>chartBox.plotR) return null;
+  let found=null, best=10;
+  (data.positions||[]).forEach(p=>{
+    [["stop", Number(p.stop_loss)],["target", Number(p.take_profit)]].forEach(pair=>{
+      const price=lineDrag&&lineDrag.ticket===p.ticket&&lineDrag.kind===pair[0]?lineDrag.price:pair[1];
+      if(!isFinite(price)||price<=0) return;
+      const dist=Math.abs(chartBox.y(price)-py);
+      if(dist<best){best=dist; found={ticket:p.ticket, kind:pair[0], position:p, price};}
+    });
+  });
+  return found;
+}
+function dragLine(e){
+  if(!lineDrag||!chartBox) return;
+  const rect=cv.getBoundingClientRect();
+  const py=(e.clientY-rect.top)*(cv.height/rect.height);
+  const raw=chartBox.hi-((py-chartBox.plotT)/(chartBox.plotB-chartBox.plotT))*(chartBox.hi-chartBox.lo);
+  const price=snapPrice(raw, lineDrag.position.tick_size);
+  if(!isFinite(price)||price<=0) return;
+  if(lineDrag.price!==price){lineDrag.price=price; beep();}
+  draw();
+}
+function lineAllowed(p, kind, price){
+  const bid=Number((data.quote||{}).bid), ask=Number((data.quote||{}).ask), entry=Number(p.price_open);
+  if(kind==="stop"&&p.side==="BUY"&&isFinite(bid)&&price>=bid) return "A buy stop has to stay under the bid.";
+  if(kind==="stop"&&p.side==="SELL"&&isFinite(ask)&&price<=ask) return "A sell stop has to stay over the ask.";
+  if(kind==="target"&&p.side==="BUY"&&price<=entry) return "A buy target has to stay above the entry.";
+  if(kind==="target"&&p.side==="SELL"&&price>=entry) return "A sell target has to stay below the entry.";
+  return "";
+}
+async function finishLine(){
+  const held=lineDrag;
+  lineDrag=null;
+  if(!held) return;
+  const why=lineAllowed(held.position, held.kind, held.price);
+  if(why){setStatus(why+" Nothing was sent.", 12000); draw(); return;}
+  const body={owner_approved:true, fast_ack:true, ticket:held.ticket, action:"MODIFY_POSITION", reason:"CHART DRAG"};
+  if(held.kind==="stop") body.stop_loss=held.price;
+  else body.take_profits=[held.price];
+  setStatus("Sending the "+(held.kind==="stop"?"stop":"target")+"...", 12000);
+  try{
+    await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
+    const r=await postManage(body);
+    const j=await r.json();
+    const ok=r.ok&&j.ok!==false&&(j.management||{}).ok;
+    setStatus((ok?"SENT":"BLOCKED")+" · "+brokerLine(j), 12000);
+    load();
+  }catch(err){setStatus("NOT SENT · "+err.message, 12000)}
+  finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
+}
 function paintQuote(){
   const q=(data&&data.quote)||{};
   const bid=Number(q.bid), ask=Number(q.ask);
@@ -500,6 +614,9 @@ function draw(){
   if(row&&isFinite(lo)&&Math.abs(Number(row.entry)-((lo+hi)/2))<span*1.2){
     [row.stop,row.target,row.entry].forEach(v=>{const n=priceOf(v); if(n!=null){lo=Math.min(lo,n);hi=Math.max(hi,n)}});
   }
+  (data.positions||[]).forEach(p=>{
+    [p.price_open,p.stop_loss,p.take_profit].forEach(v=>{const n=priceOf(v); if(n!=null){lo=Math.min(lo,n);hi=Math.max(hi,n)}});
+  });
   const levels=(data.pools)||[];
   const flowEarly=data.flow||{};
   function saved(kind){
@@ -540,6 +657,16 @@ function draw(){
   const pad=(hi-lo)*0.08||span*0.08; lo-=pad; hi+=pad;
   const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
   const step=(plotR-plotL)/Math.max(1,rows.length);
+  chartBox={lo,hi,plotL,plotR,plotT,plotB,y};
+  ctx.strokeStyle="#13202c"; ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const gy=y(hi-(hi-lo)*i/4);
+    ctx.beginPath(); ctx.moveTo(plotL,gy); ctx.lineTo(plotR,gy); ctx.stroke();
+  }
+  for(let i=0;i<=6;i++){
+    const gx=plotL+(plotR-plotL)*i/6;
+    ctx.beginPath(); ctx.moveTo(gx,plotT); ctx.lineTo(gx,plotB); ctx.stroke();
+  }
   const zoneButton=$("zones");
   if(zoneButton){zoneButton.textContent=showZones?"ZONES ON":"ZONES OFF";zoneButton.className=showZones?"on":""}
   const m5Button=$("m5");
@@ -667,6 +794,7 @@ function draw(){
     const price=hi-(hi-lo)*i/4;
     ctx.fillText(price.toFixed(price>100?2:5), plotR+4, y(price)+4);
   }
+  paintTickets(ctx, y, lo, hi, plotL, plotR);
   const picked=(data.rows||[]).find(r=>r.chart===pickedRow)||{};
   const market=(data&&data.market)||picked.market||"";
   const feed=data.feed||{};
@@ -1210,11 +1338,20 @@ async function editR(ticket, entry, stop, side){
 }
 const cv=$("cv");
 cv.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY>0?15:-15)},{passive:false});
-cv.addEventListener("pointerdown",e=>{drag=e.clientX});
-cv.addEventListener("pointerup",()=>{drag=null});
+cv.addEventListener("pointerdown",e=>{
+  const hit=lineAt(e);
+  if(hit){
+    lineDrag={ticket:hit.ticket, kind:hit.kind, position:hit.position, price:hit.price};
+    try{if(cv.setPointerCapture&&e.pointerId!=null)cv.setPointerCapture(e.pointerId)}catch(err){}
+    return;
+  }
+  drag=e.clientX;
+});
+cv.addEventListener("pointerup",()=>{if(lineDrag){finishLine(); return;} drag=null});
 cv.addEventListener("pointermove",e=>{
   const rect=cv.getBoundingClientRect();
   cursor={x:(e.clientX-rect.left)*(cv.width/rect.width), y:(e.clientY-rect.top)*(cv.height/rect.height)};
+  if(lineDrag){dragLine(e); return;}
   if(drag!=null){const dx=e.clientX-drag;drag=e.clientX;pan+=dx<0?-2:2}
   draw();
 });
@@ -2859,6 +2996,16 @@ def _broker_protection(rows: list[dict[str, Any]], positions: list[dict[str, Any
         else f"Get ready to close the open {held_side}. The stop is not at the entry, so closing it can still lose."
     )
     inter["note"] = close
+    stops = []
+    for row in matched:
+        try:
+            price = float(row.get("stop_loss") or 0)
+        except (TypeError, ValueError):
+            price = 0.0
+        if price > 0:
+            stops.append(price)
+    if len(stops) == 1:
+        inter["stop"] = stops[0]
 
 
 def _band_anchor(book: dict[str, Any] | None, bid: float | None, ask: float | None, above: bool) -> float | None:
@@ -2937,6 +3084,27 @@ def _present_rows(
 ) -> None:
     """Name the open trade, the missed one, and the flip. A responsive bank line does not remove the order."""
     held = {str(row.get("side") or "") for row in positions if str(row.get("side") or "") in {"BUY", "SELL"}}
+    for row in rows:
+        if row.get("chart") != "INTERDAY" or row.get("side") not in {"BUY", "SELL"}:
+            continue
+        stops = []
+        for ticket in positions:
+            if str(ticket.get("side") or "") != str(row.get("side") or ""):
+                continue
+            try:
+                price = float(ticket.get("stop_loss") or 0)
+            except (TypeError, ValueError):
+                price = 0.0
+            if price > 0:
+                stops.append(price)
+        if len(stops) == 1:
+            row["stop"] = stops[0]
+        elif row.get("risk_stop") is not None:
+            try:
+                if abs(float(row.get("stop")) - float(row.get("entry"))) <= 1e-9:
+                    row["stop"] = float(row["risk_stop"])
+            except (TypeError, ValueError):
+                pass
     for row in rows:
         if str(row.get("side") or "") in {"BUY", "SELL"}:
             _mark_hits(row, bid, ask)
@@ -3032,28 +3200,53 @@ def _present_rows(
 
 
 def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
-    """One row stands out. An open lot uses that row. If nothing is open, the live order is the one."""
-    if any(row.get("play") == "open" for row in rows):
+    """One light. The side the market is on now. An open lot keeps it only while it is that side."""
+    side = ""
+    for row in rows:
+        if row.get("chart") == "INTRADAY" and row.get("accepted") and row.get("side") in {"BUY", "SELL"}:
+            side = str(row["side"])
+            break
+    if not side:
+        market = ""
+        for row in rows:
+            if row.get("market"):
+                market = str(row["market"]).upper()
+                break
+        if "BULL" in market:
+            side = "BUY"
+        elif "BEAR" in market:
+            side = "SELL"
+    trade_line = "This is the trade. The stop has not been hit."
+    for row in rows:
+        if row.get("play") != "open":
+            continue
+        if side and str(row.get("side") or "") != side:
+            row["play"] = ""
+            row["note"] = str(row.get("note") or "").replace(trade_line, "").strip()
+    kept = False
+    for row in rows:
+        if row.get("play") != "open":
+            continue
+        if kept:
+            row["play"] = ""
+            row["note"] = str(row.get("note") or "").replace(trade_line, "").strip()
+        else:
+            kept = True
+    if kept:
         return
-    order = ("INTRADAY", "RESPONSIVE", "SCALP", "SWING")
-    chosen = None
+    order = ("INTRADAY", "RESPONSIVE", "SCALP", "SWING") if side else ("RESPONSIVE",)
     for name in order:
         for row in rows:
             if str(row.get("chart") or "") != name or row.get("play") in {"flip", "missed"} or row.get("target_passed") or row.get("deal_block"):
                 continue
             if str(row.get("state") or "") in {"LATE", "OPEN"} or not row.get("side") or row.get("entry") is None:
                 continue
-            if held and str(row.get("side") or "") not in held:
+            if side and str(row.get("side") or "") != side:
                 continue
-            if not held and not (row.get("tradeable") or row.get("button")):
+            if not (row.get("tradeable") or row.get("button")):
                 continue
-            chosen = row
-            break
-        if chosen is not None:
-            break
-    if chosen is None:
-        return
-    chosen["play"] = "live"
+            row["play"] = "live"
+            return
 
 
 def _bitcoin_deal(symbol: str, rows: list[dict[str, Any]], bid: float | None, ask: float | None) -> None:
@@ -3287,10 +3480,10 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             research = {"taken": {}, "if_taken": {}}
         else:
             _FILLED[symbol] = monotonic()
-    delta = book.get("delta_5s")
-    stepping = "BUYERS" if isinstance(delta, (int, float)) and not isinstance(delta, bool) and delta > 0 else (
-        "SELLERS" if isinstance(delta, (int, float)) and not isinstance(delta, bool) and delta < 0 else "QUIET"
-    )
+    delta = book.get("delta_60s")
+    stepping = "QUIET"
+    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
+        stepping = "BUYERS" if float(delta) > 0 else "SELLERS"
     walk = quiet_walk(symbol, bars_by_chart.get("M1") or [], bid, ask, book)
     shots: dict[str, list[dict[str, float]]] = {}
     if any(isinstance(row, dict) and row.get("tradeable") for row in rows):

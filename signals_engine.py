@@ -2004,6 +2004,182 @@ def _value_break(
     return row
 
 
+def _next_printed(side: str, entry: float, zones: list[dict[str, Any]]) -> float | None:
+    """The next high or low already on the chart. Not a price behind the entry."""
+    prices: list[float] = []
+    for zone in zones:
+        try:
+            price = float(zone["price"])
+        except (TypeError, ValueError):
+            continue
+        if side == "BUY" and price > entry + 1e-9:
+            prices.append(price)
+        elif side == "SELL" and price < entry - 1e-9:
+            prices.append(price)
+    if not prices:
+        return None
+    prices.sort(reverse=(side == "SELL"))
+    return prices[0]
+
+
+def _load_breaks() -> dict[str, Any]:
+    try:
+        raw = json.loads(Path("accepted_breaks.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _save_breaks(raw: dict[str, Any]) -> None:
+    Path("accepted_breaks.json").write_text(json.dumps(raw), encoding="utf-8")
+
+
+def _break_order(
+    symbol: str,
+    side: str,
+    entry: float,
+    stop: float,
+    target: float,
+    when: str,
+    level: float,
+    spread: float,
+) -> dict[str, Any] | None:
+    """One acceptance order. Under 1R is not a button. The spread has to clear."""
+    risk = abs(float(entry) - float(stop))
+    reward = abs(float(target) - float(entry))
+    if risk <= 0 or reward <= 0:
+        return None
+    if side == "SELL" and not (stop > entry > target):
+        return None
+    if side == "BUY" and not (target > entry > stop):
+        return None
+    if spread > 0 and (risk + 1e-9 < float(spread) or abs(entry - level) + 1e-9 < float(spread)):
+        return None
+    ratio = reward / risk
+    if ratio + 1e-9 < 1.0:
+        return None
+    where = "value low" if side == "SELL" else "value high"
+    return {
+        "chart": "INTRADAY",
+        "side": side,
+        "reason": "BREAK",
+        "accepted": True,
+        "entry": round(entry, 5),
+        "stop": round(stop, 5),
+        "risk_stop": round(stop, 5),
+        "target": round(target, 5),
+        "targets": [round(target, 5)],
+        "zone": round(level, 5),
+        "r": round(ratio, 2),
+        "time": when,
+        "ready": True,
+        "tradeable": True,
+        "button": True,
+        "state": "READY",
+        "score_on": "M15",
+        "harvest": "—",
+        "note": (
+            f"Two 15-minute closes left the {where}. "
+            f"The stop is back inside value at {round(stop, 5)}. "
+            f"The next price is {round(target, 5)}."
+        ),
+    }
+
+
+def _place_break(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    m15: list[dict[str, Any]],
+    area: tuple[float, float, float] | None,
+    spread: float,
+    zones: list[dict[str, Any]],
+    bid: float | None,
+    ask: float | None,
+) -> None:
+    """Two 15-minute closes outside value. The one before them was inside. It stays until price closes back in."""
+    intra = next((row for row in rows if row.get("chart") == "INTRADAY"), None)
+    if intra is None or area is None:
+        return
+    closed = _closed(m15)
+    if len(closed) < 3:
+        return
+    val, _poc, vah = area
+    newer = _num(closed[-1], "close")
+    book = _load_breaks()
+    saved = book.get(symbol) if isinstance(book.get(symbol), dict) else None
+    market = str(intra.get("market") or "")
+    if saved:
+        side = str(saved.get("side") or "")
+        still = (side == "SELL" and newer < val) or (side == "BUY" and newer > vah)
+        if not still:
+            book.pop(symbol, None)
+            _save_breaks(book)
+            if str(intra.get("reason") or "") == "BREAK":
+                intra.clear()
+                intra.update(_wait("INTRADAY", "Price closed back inside value. Not a break.", market))
+                intra["market"] = market
+            return
+        kept = dict(saved)
+        try:
+            live = float(bid if side == "BUY" else ask)
+            target = float(kept.get("target"))
+            through = (side == "BUY" and live >= target) or (side == "SELL" and live <= target)
+        except (TypeError, ValueError):
+            through = False
+        if through:
+            kept["tradeable"] = False
+            kept["button"] = False
+            kept["state"] = "SHOWN"
+            kept["note"] = "The price is already through the next price. Not a new order."
+        kept["chart"] = "INTRADAY"
+        kept["market"] = market
+        intra.clear()
+        intra.update(kept)
+        return
+    prior = _num(closed[-3], "close")
+    older = _num(closed[-2], "close")
+    if older < val and newer < val and prior >= val:
+        side, level = "SELL", val
+    elif older > vah and newer > vah and prior <= vah:
+        side, level = "BUY", vah
+    else:
+        return
+    pad = max(float(spread or 0.0), float(PIP.get(symbol, 0.0) or 0.0))
+    if pad <= 0:
+        return
+    stop = (level + pad) if side == "SELL" else (level - pad)
+    target = _next_printed(side, newer, zones)
+    if target is None:
+        return
+    if (side == "SELL" and newer <= target) or (side == "BUY" and newer >= target):
+        return
+    order = _break_order(symbol, side, newer, stop, target, _time(closed[-1]), level, spread)
+    if order is None:
+        return
+    order["market"] = market
+    book[symbol] = {key: value for key, value in order.items() if key != "market"}
+    _save_breaks(book)
+    intra.clear()
+    intra.update(order)
+
+
+def _quiet_wrong_side(rows: list[dict[str, Any]]) -> None:
+    """The break is the side. The other side loses the button. The row stays."""
+    side = ""
+    for row in rows:
+        if row.get("chart") == "INTRADAY" and row.get("accepted") and row.get("side") in {"BUY", "SELL"}:
+            side = str(row["side"])
+            break
+    if not side:
+        return
+    line = "Price left the value low. Not a buy." if side == "SELL" else "Price left the value high. Not a sell."
+    for row in rows:
+        if str(row.get("side") or "") in {"", side} or not row.get("tradeable"):
+            continue
+        _silence(row, line)
+        row["button"] = False
+
+
 def _silence(row: dict[str, Any], text: str) -> None:
     if not row.get("side") or not row.get("tradeable"):
         return
@@ -2042,7 +2218,7 @@ def _limits(row: dict[str, Any], symbol: str, spread: float) -> None:
     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
         _silence(row, "The stop is about one pip. Not a trade.")
         return
-    if symbol == "XAUUSD" and row.get("chart") != "SCALP" and risk + 1e-9 < GOLD_MIN_STOP:
+    if symbol == "XAUUSD" and row.get("chart") != "SCALP" and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
         _silence(row, "The stop is inside $2. Not a trade unless it is the point-of-control scalp.")
 
 
@@ -3101,7 +3277,7 @@ def build_rows(
             "side": intra.get("side"),
             "reason": "RUNNER",
             "entry": entry,
-            "stop": entry,
+            "stop": original,
             "risk_stop": original,
             "target": rest[0],
             "targets": [round(price, 5) for price in rest],
@@ -3137,10 +3313,11 @@ def build_rows(
             row["note"] = str(row["coming"].get("text") or row.get("note") or "")
         if row.get("side") and (row["chart"] != "INTERDAY" or row.get("tradeable")):
             _live_stop(row, bid, ask, symbol)
+    _place_break(symbol, rows, m15, area, spread, intraday_zones, bid, ask)
     for row in rows:
         _limits(row, symbol, spread)
         zone = row.get("zone")
-        if zone is not None and row.get("side") and _spent(symbol, str(row.get("chart")), str(row.get("side")), float(zone)):
+        if zone is not None and row.get("side") and not row.get("accepted") and _spent(symbol, str(row.get("chart")), str(row.get("side")), float(zone)):
             _silence(row, "Not a new order. This zone already has one.")
     _gate(rows, book)
     responsive = _failed_test(symbol, m1, m15, area, book, spread, bid, ask, state, *_saved_edges(levels, bars_by_chart, book))
@@ -3165,6 +3342,7 @@ def build_rows(
     sweep = _sweep_row(symbol, m1, area, book, spread, highs15, lows15)
     if sweep is not None:
         rows.append(sweep)
+    _quiet_wrong_side(rows)
     return rows
 
 
@@ -5313,7 +5491,7 @@ def _arm_button(row: dict[str, Any]) -> None:
         row["button"] = False
         return
     chart = str(row.get("chart") or "")
-    floor = SCALP_R if chart == "SCALP" else BUTTON_R
+    floor = 1.0 if row.get("accepted") else (SCALP_R if chart == "SCALP" else BUTTON_R)
     try:
         stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
         entry = float(row["entry"])
@@ -5383,6 +5561,23 @@ def settle_rows(
             continue
         side = str(snap["side"])
         entry = float(snap["entry"])
+        if row is not None and row.get("accepted") and str(row.get("side") or "") != side:
+            continue
+        if row is not None and row.get("accepted"):
+            ticket = closest(side, entry)
+            try:
+                fill = float(ticket.get("price_open")) if ticket is not None else entry
+            except (TypeError, ValueError):
+                fill = entry
+            near = ticket is not None and abs(fill - entry) <= max(
+                late_room(entry, float(snap.get("risk_stop") or snap.get("stop") or entry), spread) * 4.0,
+                abs(entry) * 0.002,
+                abs(float(spread or 0.0)),
+            )
+            if near:
+                claimed.add(id(ticket))
+                _write_open(row, snap, ticket, tickets, book, bid, ask, symbol)
+            continue
         stop = float(snap.get("risk_stop") or snap.get("stop") or entry)
         targets = [float(price) for price in (snap.get("targets") or []) if price is not None]
         if not targets and snap.get("target") is not None:
