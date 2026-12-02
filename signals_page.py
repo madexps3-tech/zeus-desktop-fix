@@ -216,6 +216,7 @@ td.big{font-size:15px;font-weight:800}
   <h1>SIGNALS</h1>
   <span class="muted" id="clock"></span>
 </header>
+<div id="sessions" class="muted" style="padding:6px 14px 0;font:12px Consolas,monospace"></div>
 <div class="row" style="padding:10px">
   <span id="pairs"></span>
   <span id="charts"></span>
@@ -224,8 +225,9 @@ td.big{font-size:15px;font-weight:800}
   <button onclick="fit()">FIT</button>
   <button id="zones" onclick="toggleZones()">ZONES ON</button>
   <button id="m5" onclick="toggleM5()">M5 OFF</button>
-  <label>RISK % <input id="risk" value="2" style="width:72px" oninput="if(data)paint()"></label>
-  <label>RISK $ <input id="cash" value="" placeholder="opt" style="width:72px" oninput="if(data)paint()"></label>
+  <label>RISK % <input id="risk" value="2" style="width:72px" oninput="saveRisk();if(data)paint()"></label>
+  <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk();if(data)paint()"></label>
+  <span id="riskread" class="muted"></span>
   <button id="manage" data-on="0" onclick="toggleManage()">MANAGE OFF</button>
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
@@ -885,6 +887,49 @@ function orderRisk(){
   if(!isFinite(risk)||risk<=0) return {error:"NOT SENT · set the risk percent, or a dollar amount."};
   return {pct:risk, label:risk+"%"};
 }
+function saveRisk(){
+  if($("risk")) localStorage.setItem("sig_risk", $("risk").value);
+  if($("cash")) localStorage.setItem("sig_cash", $("cash").value);
+  paintRisk();
+}
+function loadRisk(){
+  const pct=localStorage.getItem("sig_risk");
+  const cash=localStorage.getItem("sig_cash");
+  if($("risk")&&pct) $("risk").value=pct;
+  if($("cash")&&cash!=null) $("cash").value=cash;
+}
+function nzTime(hour, minute){
+  const now=new Date();
+  const utc=new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute));
+  return new Intl.DateTimeFormat("en-NZ",{timeZone:"Pacific/Auckland",hour:"numeric",minute:"2-digit",hour12:true}).format(utc);
+}
+function sessionStrip(){
+  const windows=[["Sydney",22,0,7,0],["Tokyo",0,0,9,0],["Shanghai gold",1,0,3,30],["Shanghai gold again",5,30,7,30],["London",8,0,17,0],["New York cash",14,30,21,0]];
+  const nowMin=new Date().getUTCHours()*60+new Date().getUTCMinutes();
+  return windows.map(row=>{
+    const start=row[1]*60+row[2], end=row[3]*60+row[4];
+    const on=end>start?nowMin>=start&&nowMin<end:nowMin>=start||nowMin<end;
+    return (on?"OPEN · ":"")+row[0]+" "+nzTime(row[1],row[2])+"–"+nzTime(row[3],row[4]);
+  }).join("  ·  ");
+}
+function paintSessions(){
+  const box=$("sessions");
+  if(!box) return;
+  const session=(data&&data.sessions&&data.sessions.current)||"";
+  const asia=session==="ASIA"?"    Asia. The book is usually thin. A near target can be missed. The stop is still the exit.":"";
+  box.textContent=sessionStrip()+asia;
+}
+function paintRisk(){
+  const box=$("riskread");
+  if(!box||!$("risk")) return;
+  const plan=orderRisk();
+  const acct=(data&&data.account)||{};
+  const equity=Number(acct.equity||acct.balance);
+  const cash=String(($("cash")&&$("cash").value)||"").trim();
+  if(plan.error){box.textContent=plan.error.replace("NOT SENT · ",""); return}
+  if(cash!==""&&equity>0) box.textContent="$"+Number(cash)+" is "+plan.pct.toFixed(2)+"% of $"+Math.round(equity)+". Market and limit use this. The stop sets the lot.";
+  else box.textContent="Risk "+plan.label+". A dollar amount replaces this. Market and limit use whichever is filled. The stop sets the lot.";
+}
 function moneyLine(row, account, quote){
   if(row&&row.target_passed&&row.play!=="open") return "The targets are done.";
   if(row&&row.push) return row.harvest||"—";
@@ -1149,6 +1194,8 @@ function orderButtons(r){
   return live+limit+why;
 }
 function paint(){
+  paintSessions();
+  paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
   const rows=data.rows||[];
@@ -1408,7 +1455,7 @@ cv.addEventListener("pointerleave",()=>{cursor=null;draw()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 window.addEventListener("pagehide",()=>{clearInterval(timer);if(control)control.abort()});
 paintSaved();
-buttons();brokers();load();timer=setInterval(load,2000);
+buttons();brokers();loadRisk();load();timer=setInterval(load,2000);
 let fastBid=null,fastAsk=null,drawnAt=0;
 async function fastQuote(){
   if(document.visibilityState==="hidden"||!data||data.symbol!==symbol)return;
@@ -2438,24 +2485,42 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
 </header>
 <div class="row">
   <span id="pairs"></span>
+  <button id="m1" onclick="setChart('M1')">M1</button>
+  <button id="m5" onclick="setChart('M5')">M5</button>
   <button id="h1" onclick="setChart('H1')">H1</button>
   <button id="h4" onclick="setChart('H4')">H4</button>
+  <label>RISK % <input id="risk" value="2" style="width:64px" oninput="saveRisk()"></label>
+  <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk()"></label>
+  <span id="riskread" style="color:#8ea3b8;font-size:12px"></span>
+</div>
+<div class="row">
   <button id="zprior" onclick="toggleZone('prior')">PRIOR DAY</button>
+  <button id="zasia" onclick="toggleZone('asia')">ASIA</button>
+  <button id="zlondon" onclick="toggleZone('london')">LONDON</button>
+  <button id="zny" onclick="toggleZone('ny')">NEW YORK</button>
+  <button id="zlate" onclick="toggleZone('late')">LATE</button>
   <button id="zh4" onclick="toggleZone('h4')">4H SWING</button>
+  <button id="zh1" onclick="toggleZone('h1')">H1 SWING</button>
+  <button id="zd1" onclick="toggleZone('d1')">D1 SWING</button>
+  <button id="zm15" onclick="toggleZone('m15')">15M SWING</button>
+  <button id="zm5" onclick="toggleZone('m5')">M5 SWING</button>
   <button id="zunf" onclick="toggleZone('unfinished')">UNFINISHED</button>
   <button id="zval" onclick="toggleZone('value')">VALUE</button>
-  <button id="zm15" onclick="toggleZone('m15')">15M SWING</button>
+  <button id="znext" onclick="toggleZone('next')">NEXT BAND</button>
+  <button id="zwall" onclick="toggleZone('wall')">WALL</button>
 </div>
+<div id="sessions" style="color:#8ea3b8;font:12px Consolas,monospace;padding:0 12px 8px"></div>
 <div class="card"><canvas id="cv" width="1400" height="760"></canvas></div>
 <div id="status">One symbol. Drag a stop or a target. Close does not ask again.</div>
 <script>
 const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
-const DEFAULTS={prior:true,h4:true,unfinished:true,value:false,m15:false};
+const CHARTS=["M1","M5","H1","H4"];
+const DEFAULTS={prior:true,asia:false,london:false,ny:false,late:false,h4:false,h1:false,d1:false,m15:false,m5:false,unfinished:true,value:false,next:false,wall:false};
 let symbol=localStorage.getItem("map_symbol")||"XAUUSD";
 let chart=localStorage.getItem("map_chart")||"H1";
-if(chart!=="H1"&&chart!=="H4") chart="H1";
+if(CHARTS.indexOf(chart)<0) chart="H1";
 let zones=Object.assign({}, DEFAULTS);
-try{zones=Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("map_zones")||"{}"));}catch(e){}
+try{zones=Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("map_zones_v2")||"{}"));}catch(e){}
 let data=null, positions=[], drag=null, cursor=null, busy=false;
 const held={};
 function $(id){return document.getElementById(id)}
@@ -2463,17 +2528,67 @@ function px(v){
   const n=Number(v); if(!isFinite(n)) return "—";
   const a=Math.abs(n); return n.toFixed(a>=100?2:a>=10?3:5);
 }
-function saveZones(){localStorage.setItem("map_zones", JSON.stringify(zones)); paintToggles();}
+function nzTime(hour, minute){
+  const now=new Date();
+  const utc=new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hour, minute));
+  return new Intl.DateTimeFormat("en-NZ",{timeZone:"Pacific/Auckland",hour:"numeric",minute:"2-digit",hour12:true}).format(utc);
+}
+function paintSessions(){
+  const box=$("sessions");
+  if(!box) return;
+  const windows=[["Sydney",22,0,7,0],["Tokyo",0,0,9,0],["Shanghai gold",1,0,3,30],["Shanghai gold again",5,30,7,30],["London",8,0,17,0],["New York cash",14,30,21,0]];
+  const nowMin=new Date().getUTCHours()*60+new Date().getUTCMinutes();
+  const line=windows.map(row=>{
+    const start=row[1]*60+row[2], end=row[3]*60+row[4];
+    const on=end>start?nowMin>=start&&nowMin<end:nowMin>=start||nowMin<end;
+    return (on?"OPEN · ":"")+row[0]+" "+nzTime(row[1],row[2])+"–"+nzTime(row[3],row[4]);
+  }).join("  ·  ");
+  const session=(data&&data.sessions&&data.sessions.current)||"";
+  const asia=session==="ASIA"?"    Asia. The book is usually thin. A near target can be missed. The stop is still the exit.":"";
+  box.textContent=line+asia;
+}
+function paintRisk(){
+  const box=$("riskread");
+  if(!box) return;
+  const acct=(data&&data.account)||{};
+  const equity=Number(acct.equity||acct.balance);
+  const cash=String(($("cash")&&$("cash").value)||"").trim();
+  if(cash!==""){
+    const dollars=Number(cash);
+    if(!(dollars>0)){box.textContent="The dollar risk has to be above 0."; return}
+    if(!(equity>0)){box.textContent="$"+dollars+" is set. The account balance is not on the page yet, so the lot cannot be sized."; return}
+    const pct=dollars/equity*100;
+    box.textContent="$"+dollars+" is "+pct.toFixed(2)+"% of $"+Math.round(equity)+". Market and limit on the signals page use this. The stop sets the lot.";
+    return;
+  }
+  const risk=Number(($("risk")&&$("risk").value)||0);
+  if(!(risk>0)){box.textContent="Set the risk percent, or a dollar amount."; return}
+  box.textContent="Risk "+risk+"%. A dollar amount replaces this. Market and limit use whichever is filled. The stop sets the lot.";
+}
+function saveRisk(){
+  if($("risk")) localStorage.setItem("sig_risk", $("risk").value);
+  if($("cash")) localStorage.setItem("sig_cash", $("cash").value);
+  paintRisk();
+}
+function loadRisk(){
+  const pct=localStorage.getItem("sig_risk");
+  const cash=localStorage.getItem("sig_cash");
+  if($("risk")&&pct) $("risk").value=pct;
+  if($("cash")&&cash!=null) $("cash").value=cash;
+  paintRisk();
+}
+function saveZones(){localStorage.setItem("map_zones_v2", JSON.stringify(zones)); paintToggles();}
 function paintToggles(){
-  const map={prior:"zprior",h4:"zh4",unfinished:"zunf",value:"zval",m15:"zm15"};
+  const map={prior:"zprior",asia:"zasia",london:"zlondon",ny:"zny",late:"zlate",h4:"zh4",h1:"zh1",d1:"zd1",m15:"zm15",m5:"zm5",unfinished:"zunf",value:"zval",next:"znext",wall:"zwall"};
   Object.keys(map).forEach(key=>{
     const button=$(map[key]);
     if(!button) return;
     button.className=zones[key]?"on":"";
   });
-  const h1=$("h1"), h4=$("h4");
-  if(h1) h1.className=chart==="H1"?"on":"";
-  if(h4) h4.className=chart==="H4"?"on":"";
+  CHARTS.forEach(name=>{
+    const button=$(name.toLowerCase());
+    if(button) button.className=chart===name?"on":"";
+  });
   $("pairs").innerHTML=PAIRS.map(p=>`<button class="${p[0]===symbol?"on":""}" onclick="setPair('${p[0]}')">${p[1]}</button>`).join("");
 }
 function toggleZone(key){zones[key]=!zones[key]; saveZones(); draw();}
@@ -2495,7 +2610,11 @@ function draw(){
   ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.font="12px Consolas,monospace";
   const rows=(data&&data.candles)||[];
-  if(!rows.length){ctx.fillStyle="#8ea3b8"; ctx.fillText("Reading "+symbol+" "+chart, 20, 40); return}
+  if(!rows.length){
+    paintSessions();
+    paintRisk();
+    ctx.fillStyle="#8ea3b8"; ctx.fillText("Reading "+symbol+" "+chart, 20, 40); return
+  }
   let lo=Infinity, hi=-Infinity;
   rows.forEach(b=>{lo=Math.min(lo, Number(b.low)); hi=Math.max(hi, Number(b.high));});
   const q=(data&&data.quote)||{};
@@ -2510,28 +2629,32 @@ function draw(){
     extras.push({price:n, name:name, color:color, dash:dash});
     lo=Math.min(lo, n); hi=Math.max(hi, n);
   }
-  if(zones.prior){
+  function rangeBands(test, color){
     levels.forEach(level=>{
+      if(level.kind!=="RANGE") return;
       const name=String(level.name||"");
-      if(name.indexOf("YESTERDAY")<0) return;
-      add(level.high, "PRIOR DAY HIGH", "#c084fc", [6,4]);
-      add(level.low, "PRIOR DAY LOW", "#c084fc", [6,4]);
+      if(!test(name)) return;
+      add(level.high, name+" HIGH", color, [6,4]);
+      add(level.low, name+" LOW", color, [6,4]);
     });
   }
-  if(zones.h4){
+  function swingBands(prefix){
     levels.forEach(level=>{
       const name=String(level.name||"");
-      if(name.indexOf("H4 SWING")!==0) return;
+      if(name.indexOf(prefix)!==0) return;
       add(level.price, name, level.kind==="LOW"?"#67d6a3":"#ef7f88", [2,3]);
     });
   }
-  if(zones.m15){
-    levels.forEach(level=>{
-      const name=String(level.name||"");
-      if(name.indexOf("M15 SWING")!==0) return;
-      add(level.price, name, "#8ea3b8", [2,3]);
-    });
-  }
+  if(zones.prior) rangeBands(name=>name.indexOf("YESTERDAY")>=0, "#c084fc");
+  if(zones.asia) rangeBands(name=>name.indexOf("ASIA")>=0, "#7aa2d6");
+  if(zones.london) rangeBands(name=>name.indexOf("LONDON")>=0, "#e9c66b");
+  if(zones.ny) rangeBands(name=>name.indexOf("NEW_YORK")>=0||name.indexOf("NEW YORK")>=0, "#67d6a3");
+  if(zones.late) rangeBands(name=>name==="LATE"||name.indexOf("PREVIOUS LATE")>=0, "#8ea3b8");
+  if(zones.h4) swingBands("H4 SWING");
+  if(zones.h1) swingBands("H1 SWING");
+  if(zones.d1) swingBands("D1 SWING");
+  if(zones.m15) swingBands("M15 SWING");
+  if(zones.m5) ((data&&data.m5)||[]).forEach(level=>add(level.price, level.name||"M5 SWING", level.kind==="LOW"?"#67d6a3":"#ef7f88", [2,3]));
   if(zones.unfinished){
     add(flow.unfinished_high, "UNFINISHED HIGH", "#ffe38a", [8,4]);
     add(flow.unfinished_low, "UNFINISHED LOW", "#ffe38a", [8,4]);
@@ -2540,6 +2663,14 @@ function draw(){
     add(flow.vah, "VALUE HIGH", "#8ea3b8", [2,4]);
     add(flow.poc, "POC", "#f0c956", [2,4]);
     add(flow.val, "VALUE LOW", "#8ea3b8", [2,4]);
+  }
+  if(zones.next){
+    (flow.daily_highs||[]).forEach(price=>add(price, "NEXT HIGH", "#f0c956", [4,3]));
+    (flow.daily_lows||[]).forEach(price=>add(price, "NEXT LOW", "#f0c956", [4,3]));
+  }
+  if(zones.wall){
+    add(flow.ask_wall, "OFFER WALL"+(flow.ask_wall_qty?" "+flow.ask_wall_qty:""), "#56a8ff", []);
+    add(flow.bid_wall, "BID WALL"+(flow.bid_wall_qty?" "+flow.bid_wall_qty:""), "#ef7f88", []);
   }
   const lines=[];
   (positions||[]).forEach(p=>{
@@ -2593,6 +2724,8 @@ function draw(){
   window.__scale={lo:lo, hi:hi, plotT:plotT, plotB:plotB, plotL:plotL, plotR:plotR};
   ctx.fillStyle="#d5deea";
   ctx.fillText(symbol+"  "+chart+"  "+((data&&data.market)||""), 12, 18);
+  paintSessions();
+  paintRisk();
 }
 function priceAt(y){
   const s=window.__scale; if(!s) return null;
@@ -2694,6 +2827,7 @@ async function loadPositions(){
   }catch(e){}
 }
 paintToggles();
+loadRisk();
 load(); loadPositions();
 setInterval(load, 2000);
 setInterval(loadPositions, 1000);
