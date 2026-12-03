@@ -283,7 +283,7 @@ const LEVEL_COLOR={ASIA:"#7aa2d6",LONDON:"#e9c66b",NEW_YORK:"#67d6a3",YESTERDAY:
 let symbol=localStorage.getItem("sig_symbol")||"XAUUSD";
 let chart=localStorage.getItem("sig_chart")||"M5";
 let data=null, visible=80, pan=0, drag=null, cursor=null, selected=chart, pickedRow="INTRADAY";
-let chartBox=null, lineDrag=null, audioCtx=null;
+let chartBox=null, lineDrag=null, audioCtx=null, priceLock=null;
 let busy=false, timer=null, control=null, holdStatusUntil=0, loadId=0;
 const saved={};
 let showZones=localStorage.getItem("sig_zones")!=="0";
@@ -314,7 +314,7 @@ function paintSaved(){
   }catch(e){}
 }
 function setPair(s){
-  symbol=s; localStorage.setItem("sig_symbol",s); pan=0; fastBid=null; fastAsk=null;
+  symbol=s; localStorage.setItem("sig_symbol",s); pan=0; priceLock=null; fastBid=null; fastAsk=null;
   const kept=saved[s+"|"+chart];
   if(kept && kept.symbol===s && (kept.candles||[]).length){ data=kept; }
   else { data={symbol:s,chart:chart,candles:[],rows:[],quote:{},flow:{},positions:[],pools:[],broker:s,news:{}}; }
@@ -322,7 +322,7 @@ function setPair(s){
   load(true, true);
 }
 function setChart(c){
-  chart=c; selected=c; localStorage.setItem("sig_chart",c); pan=0;
+  chart=c; selected=c; localStorage.setItem("sig_chart",c); pan=0; priceLock=null;
   const kept=saved[symbol+"|"+c];
   if(kept && (kept.candles||[]).length){ data=kept; }
   else {
@@ -332,7 +332,7 @@ function setChart(c){
   load(true, true);
 }
 function zoom(d){visible=Math.max(30,Math.min(240,visible+d));draw()}
-function fit(){visible=Math.max(30,(data&&data.candles||[]).length||80);pan=0;draw()}
+function fit(){visible=Math.max(30,(data&&data.candles||[]).length||80);pan=0;priceLock=null;draw()}
 function toggleZones(){
   showZones=!showZones;
   localStorage.setItem("sig_zones", showZones?"1":"0");
@@ -515,6 +515,7 @@ function beep(){
   }catch(e){}
 }
 function paintTickets(ctx, y, lo, hi, plotL, plotR){
+  let hover=null, hoverGap=10;
   (data.positions||[]).forEach(p=>{
     const entry=Number(p.price_open);
     if(!isFinite(entry)||entry<=0) return;
@@ -525,23 +526,37 @@ function paintTickets(ctx, y, lo, hi, plotL, plotR){
       ctx.fillStyle="rgba(239,127,136,0.16)";
       ctx.fillRect(plotL, Math.min(top, bot), plotR-plotL, Math.max(2, Math.abs(bot-top)));
     }
-    function tag(price, color, name){
+    function bare(price, color, name){
       if(!isFinite(price)||price<=0||price<lo||price>hi) return;
       const yy=y(price);
       ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(plotL, yy); ctx.lineTo(plotR, yy); ctx.stroke();
       ctx.lineWidth=1;
+      const dragging=lineDrag&&lineDrag.ticket===p.ticket&&((name==="SL"&&lineDrag.kind==="stop")||(name==="TP"&&lineDrag.kind==="target"));
+      const near=cursor&&cursor.x>=plotL&&cursor.x<=plotR&&Math.abs(cursor.y-yy)<hoverGap;
+      if(!(dragging||near)) return;
+      const gap=cursor?Math.abs(cursor.y-yy):0;
+      if(!dragging&&hover&&hover.drag) return;
+      if(!dragging&&hover&&hover.gap<=gap) return;
       const cash=moneyText(lotMoney(p, price));
-      const label=name+" "+px(price)+(cash?"  "+cash:"");
-      const wide=ctx.measureText(label).width+14;
-      ctx.fillStyle="#102033"; ctx.fillRect(plotR-wide, yy-16, wide, 18);
-      ctx.strokeStyle=color; ctx.strokeRect(plotR-wide, yy-16, wide, 18);
-      ctx.fillStyle=color; ctx.font="700 13px Consolas,monospace";
-      ctx.fillText(label, plotR-wide+6, yy-3);
+      hover={yy:yy, color:color, drag:!!dragging, gap:gap, text:name+" "+px(price)+(cash?"  "+cash:"")};
     }
-    tag(stop, "#ef7f88", "SL");
-    tag(target, "#67d6a3", "TP");
+    bare(stop, "#ef7f88", "SL");
+    bare(target, "#67d6a3", "TP");
   });
+  if(!hover) return;
+  ctx.font="700 13px Consolas,monospace";
+  const wide=ctx.measureText(hover.text).width+14;
+  const ax=cursor?cursor.x:(plotL+40);
+  let x=ax+14;
+  if(x+wide>plotR-8) x=ax-wide-14;
+  if(x<plotL+4) x=plotL+4;
+  const topLimit=chartBox?chartBox.plotT:0;
+  let top=hover.yy-22;
+  if(top<topLimit) top=hover.yy+8;
+  ctx.fillStyle="#102033"; ctx.fillRect(x, top, wide, 18);
+  ctx.strokeStyle=hover.color; ctx.strokeRect(x, top, wide, 18);
+  ctx.fillStyle=hover.color; ctx.fillText(hover.text, x+6, top+13);
 }
 function lineAt(e){
   if(!chartBox||!data) return null;
@@ -622,15 +637,10 @@ function draw(){
   rows.forEach(b=>{const low=priceOf(b.low), high=priceOf(b.high); if(low!=null)lo=Math.min(lo,low); if(high!=null)hi=Math.max(hi,high)});
   const q=data.quote||{};
   const bidPx=priceOf(q.bid);
-  if(bidPx!=null){lo=Math.min(lo,bidPx);hi=Math.max(hi,bidPx)}
   const span=Math.max(hi-lo, 0.00001);
+  const candleMid=(lo+hi)/2;
+  if(bidPx!=null && Math.abs(bidPx-candleMid)<=span*2){lo=Math.min(lo,bidPx);hi=Math.max(hi,bidPx)}
   const row=(data.rows||[]).find(r=>r.chart===pickedRow&&r.entry!=null);
-  if(row&&isFinite(lo)&&Math.abs(Number(row.entry)-((lo+hi)/2))<span*1.2){
-    [row.stop,row.target,row.entry].forEach(v=>{const n=priceOf(v); if(n!=null){lo=Math.min(lo,n);hi=Math.max(hi,n)}});
-  }
-  (data.positions||[]).forEach(p=>{
-    [p.price_open,p.stop_loss,p.take_profit].forEach(v=>{const n=priceOf(v); if(n!=null){lo=Math.min(lo,n);hi=Math.max(hi,n)}});
-  });
   const levels=(data.pools)||[];
   const flowEarly=data.flow||{};
   function saved(kind){
@@ -647,8 +657,6 @@ function draw(){
     });
     return out;
   }
-  const uHigh=flowEarly.unfinished_high==null?NaN:Number(flowEarly.unfinished_high);
-  const uLow=flowEarly.unfinished_low==null?NaN:Number(flowEarly.unfinished_low);
   function uniquePrices(prices){
     const out=[];
     prices.forEach(price=>{ if(!out.some(kept=>Math.abs(kept-price)<1e-8)) out.push(price); });
@@ -656,19 +664,11 @@ function draw(){
   }
   const dailyHighs=Array.isArray(flowEarly.daily_highs)?flowEarly.daily_highs:null;
   const dailyLows=Array.isArray(flowEarly.daily_lows)?flowEarly.daily_lows:null;
-  const candleLo=lo, candleHi=hi, reach=Math.max(span, 0.00001);
-  const onScale=price=>isFinite(price)&&price>0&&price<=candleHi+reach&&price>=candleLo-reach;
-  const nextHighs=uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>0&&onScale(price))).sort((a,b)=>a-b).slice(0,2);
-  const nextLows=uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price>0&&onScale(price))).sort((a,b)=>b-a).slice(0,2);
-  [flowEarly.ask_wall, flowEarly.bid_wall].forEach(price=>{
-    const wall=Number(price);
-    if(onScale(wall)){lo=Math.min(lo, wall); hi=Math.max(hi, wall)}
-  });
-  if(onScale(uHigh)) hi=Math.max(hi, uHigh);
-  nextHighs.forEach(price=>{ hi=Math.max(hi, price); });
-  if(onScale(uLow)) lo=Math.min(lo, uLow);
-  nextLows.forEach(price=>{ lo=Math.min(lo, price); });
-  const pad=(hi-lo)*0.08||span*0.08; lo-=pad; hi+=pad;
+  const candleLo=lo, candleHi=hi;
+  const nextHighs=uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>candleHi)).sort((a,b)=>a-b).slice(0,6);
+  const nextLows=uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price<candleLo)).sort((a,b)=>b-a).slice(0,6);
+  const pad=Math.max(hi-lo, 0.00001)*0.08; lo-=pad; hi+=pad;
+  if(priceLock&&priceLock.hi>priceLock.lo){lo=priceLock.lo; hi=priceLock.hi;}
   const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
   const step=(plotR-plotL)/Math.max(1,rows.length);
   chartBox={lo,hi,plotL,plotR,plotT,plotB,y};
@@ -764,7 +764,7 @@ function draw(){
     const level=Number(price);
     if(!isFinite(level)||level<=0||level<lo||level>hi) return;
     ctx.setLineDash([]); ctx.lineWidth=1; ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(plotL,y(level)); ctx.lineTo(plotR,y(level)); ctx.stroke();
-    ctx.fillStyle=color; ctx.fillText(name+" "+level, plotR-210, y(level)-4);
+    ctx.fillStyle=color; ctx.fillText(name+" "+level, plotL+4, y(level)+14);
   }
   paintWall(flowNow.ask_wall, "OFFERS", "#56a8ff");
   paintWall(flowNow.bid_wall, "BIDS", "#c084fc");
@@ -775,7 +775,7 @@ function draw(){
       const price=priceOf(line[1]);
       if(price==null||price<lo||price>hi)return;
       ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-      ctx.fillStyle=line[0]; ctx.fillText(line[2]+" "+price, plotR-170, y(price)-4);
+      ctx.fillStyle=line[0]; ctx.fillText(line[2]+" "+price, plotL+4, y(price)-4);
     });
     ctx.setLineDash([]);
   }
@@ -1441,17 +1441,31 @@ cv.addEventListener("pointerdown",e=>{
     try{if(cv.setPointerCapture&&e.pointerId!=null)cv.setPointerCapture(e.pointerId)}catch(err){}
     return;
   }
-  drag=e.clientX;
+  drag={x:e.clientX, y:e.clientY, pan:pan, lo:chartBox?chartBox.lo:null, hi:chartBox?chartBox.hi:null};
 });
 cv.addEventListener("pointerup",()=>{if(lineDrag){finishLine(); return;} drag=null});
 cv.addEventListener("pointermove",e=>{
   const rect=cv.getBoundingClientRect();
   cursor={x:(e.clientX-rect.left)*(cv.width/rect.width), y:(e.clientY-rect.top)*(cv.height/rect.height)};
   if(lineDrag){dragLine(e); return;}
-  if(drag!=null){const dx=e.clientX-drag;drag=e.clientX;pan+=dx<0?-2:2}
+  if(drag!=null && drag.lo!=null && chartBox){
+    const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+    if(Math.abs(dy)>3){
+      const scaleY=cv.height/Math.max(1, rect.height);
+      const plotH=chartBox.plotB-chartBox.plotT;
+      const dPrice=(dy*scaleY)/plotH*(drag.hi-drag.lo);
+      priceLock={lo:drag.lo+dPrice, hi:drag.hi+dPrice};
+    }
+    if(Math.abs(dx)>2){
+      const scaleX=cv.width/Math.max(1, rect.width);
+      const step=(chartBox.plotR-chartBox.plotL)/Math.max(1, visible);
+      pan=drag.pan+Math.round(-(dx*scaleX)/step);
+    }
+  }
   draw();
 });
 cv.addEventListener("pointerleave",()=>{cursor=null;draw()});
+cv.addEventListener("dblclick",e=>{if(!lineAt(e))fit()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 window.addEventListener("pagehide",()=>{clearInterval(timer);if(control)control.abort()});
 paintSaved();
