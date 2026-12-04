@@ -2023,7 +2023,7 @@ def _book(symbol: str) -> dict[str, Any]:
             value = raw.get(name)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) > 0:
                 book[name] = float(value)
-        for name in ("delta_5s", "delta_60s"):
+        for name in ("delta_5s", "delta_60s", "ts_records", "ts_used"):
             value = raw.get(name)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 book[name] = float(value)
