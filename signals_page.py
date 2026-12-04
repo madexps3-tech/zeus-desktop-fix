@@ -1217,6 +1217,7 @@ function paint(){
   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
     <div>DELTA 5s</div><b>${f.delta_5s??"not in this book"}</b>
     <div>DELTA 60s</div><b>${f.delta_60s??"not in this book"}</b>
+    ${f.ts_records!=null?`<div class="muted">${f.ts_records} time and sales records. ${f.ts_used||0} counted.</div>`:""}
     <div>WHO IS HITTING</div><b class="${f.stepping==="BUYERS"?"good":(f.stepping==="SELLERS"?"bad":"")}">${f.stepping||"—"}</b>
     ${f.walk?`<div>WALK</div><b>${f.walk}</b>`:""}
     ${f.dom_day?`<div>LADDER</div><b>${f.dom_day.logged||0} logged · ${f.dom_day.target||0} target · ${f.dom_day.stop||0} stop · ${f.dom_day.both||0} both · ${f.dom_day.open||0} open</b>
@@ -2066,7 +2067,7 @@ def _book(symbol: str) -> dict[str, Any]:
             book["absorption"] = bool(metrics.get("absorption"))
             for name in ("delta_5s", "delta_60s"):
                 value = metrics.get(name)
-                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and (float(value) != 0 or name not in book):
                     book[name] = value
     except Exception:
         pass
@@ -4039,6 +4040,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "sweep_consumed": bool(book.get("sweep_consumed")),
             "delta_5s": book.get("delta_5s"),
             "delta_60s": book.get("delta_60s"),
+            "ts_records": book.get("ts_records"),
+            "ts_used": book.get("ts_used"),
             "poc": book.get("poc"),
             "vah": book.get("vah"),
             "val": book.get("val"),

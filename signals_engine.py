@@ -4296,10 +4296,20 @@ def quiet_walk(symbol: str, bars: list[dict[str, Any]] | None, bid: Any, ask: An
         return ""
     up = price - min(lows)
     down = max(highs) - price
+    seen = book.get("ts_records")
+    used = book.get("ts_used")
+    if isinstance(seen, (int, float)) and not isinstance(seen, bool) and int(seen) <= 0:
+        why = "Time and sales is empty."
+    elif isinstance(seen, (int, float)) and not isinstance(seen, bool) and isinstance(used, (int, float)) and not isinstance(used, bool) and int(used) <= 0:
+        why = "Trades are in the file. None were counted."
+    elif abs(float(longer)) < 1e-9:
+        why = "Both clocks are 0."
+    else:
+        why = "The book is quiet."
     if up >= amount and up > down:
-        return f"Walked up {up:.10g}. The book is quiet."
+        return f"Walked up {up:.10g}. {why}"
     if down >= amount and down > up:
-        return f"Walked down {down:.10g}. The book is quiet."
+        return f"Walked down {down:.10g}. {why}"
     return ""
 
 
