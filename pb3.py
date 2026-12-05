@@ -1,3 +1,4 @@
+def view(host: Any) -> dict[str, Any]:
     cfg = load_config()
     route, link, bound = _book(host, cfg)
     account = dict(bound)
