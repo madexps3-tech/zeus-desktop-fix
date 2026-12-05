@@ -1,8 +1,4 @@
-"""Open the ZEUS local UI in its own window.
-
-This does not start Chrome or Edge. On Windows it uses the WebView2
-system component (a window toolkit, not your Edge browser profile).
-"""
+"""Open ZEUS in one window. This is the program, not a browser."""
 
 from __future__ import annotations
 
@@ -13,19 +9,25 @@ import urllib.error
 import urllib.request
 
 
-URL = os.environ.get("ZEUS_URL", "http://127.0.0.1:8783/")
+URL = os.environ.get("ZEUS_URL", "http://127.0.0.1:8783/v19/private")
 BASE = "http://127.0.0.1:8783/"
 
 
-def wait_until_up(timeout: float = 90.0) -> bool:
+def wait_until_up(timeout: float = 600.0) -> bool:
+    print("ZEUS is starting. One window opens when it is ready.", flush=True)
     deadline = time.time() + timeout
+    next_note = time.time() + 15
     while time.time() < deadline:
         try:
             with urllib.request.urlopen(BASE, timeout=2) as response:
                 if response.status < 500:
                     return True
         except (urllib.error.URLError, TimeoutError, OSError):
-            time.sleep(0.4)
+            pass
+        if time.time() >= next_note:
+            print("Still starting. Leave this window open.", flush=True)
+            next_note = time.time() + 15
+        time.sleep(0.4)
     return False
 
 
@@ -41,6 +43,7 @@ def main() -> int:
         print("From the ZEUS folder run:")
         print("  runtime\\python\\python.exe -m pip install pywebview")
         return 2
+    print("Opening ZEUS.", flush=True)
     webview.create_window("ZEUS", URL, width=1440, height=900, min_size=(1100, 700))
     webview.start()
     return 0
