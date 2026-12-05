@@ -1,14 +1,87 @@
+def _pass(host: Any, cfg: dict[str, Any]) -> None:
+    route, link, bound = _book(host, cfg)
+    if route == "block" or link is None:
+        say(cfg, private_block(cfg, bound))
+        return
+    try:
+        account = link.account()
+    except Exception as exc:
+        say(cfg, "The personal terminal did not answer. " + str(exc))
+        return
+    if route == "side":
+        if not _same_pin(cfg.get("private_login"), account):
+            say(cfg, "The personal terminal login changed. Nothing sent.")
+            return
+    balance = float(account.get("balance") or 0)
+    if balance <= 0:
+        say(cfg, "No broker balance yet.")
+        return
+    risk = float(cfg.get("risk_pct") or 0)
+    if risk <= 0:
+        say(cfg, "Risk is not set.")
+        return
+    symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
+    if not symbols:
+        say(cfg, "No symbol is selected.")
+        return
+    outside = bool(cfg.get("hours")) and not in_hours()
+    if outside:
+        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
+    for symbol in symbols:
+        if outside and clock_applies(symbol):
+            _protect(link, cfg, symbol, link.positions(symbol))
+            continue
+        _one(host, link, cfg, symbol, risk)
+
+
+def _loop() -> None:
+    import time
+
+    while True:
+        host = _HOST
+        cfg = load_config()
+        if host is not None and cfg.get("armed"):
+            with _GUARD:
+                fresh = load_config()
+                if fresh.get("armed"):
+                    try:
+                        _pass(host, fresh)
+                    except Exception as exc:
+                        say(fresh, "Stopped this pass. " + str(exc))
+                    store_config(fresh)
+        time.sleep(20)
+
+
 def view(host: Any) -> dict[str, Any]:
     cfg = load_config()
-    bound = _bound(host) if host is not None else _bound(None)
-    balance = float(bound.get("balance") or 0)
+    route, link, bound = _book(host, cfg)
+    account = dict(bound)
+    route_error = ""
+    if link is not None and route == "side":
+        try:
+            account = link.account()
+        except Exception as exc:
+            route_error = str(exc)
+            pin = cfg.get("private_login") or {}
+            account = {
+                "login": pin.get("login"),
+                "server": pin.get("server"),
+                "balance": None,
+                "folder": pin.get("folder"),
+                "terminal_path": pin.get("terminal_path"),
+            }
+    balance = float(account.get("balance") or 0)
     risk = float(cfg.get("risk_pct") or 0)
     positions = []
-    if host is not None:
-        for symbol in cfg["symbols"]:
-            for row in _book_positions(host, symbol):
-                row["name"] = SPECS[symbol][0]
-                positions.append(row)
+    if link is not None:
+        try:
+            for symbol in cfg["symbols"]:
+                for row in link.positions(symbol):
+                    row["name"] = SPECS[symbol][0]
+                    positions.append(row)
+        except Exception as exc:
+            route_error = route_error or str(exc)
+    challenge = challenge_decision(cfg, bound)
     return {
         "ok": True,
         "armed": cfg["armed"],
@@ -18,7 +91,12 @@ def view(host: Any) -> dict[str, Any]:
         "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
         "hours": cfg["hours"],
         "session_open": in_hours(),
-        "account": bound,
+        "account": account,
+        "attached": bound,
+        "route": route,
+        "route_error": route_error,
+        "challenge_risk": _challenge_risk(),
+        "challenge_clear": challenge is None and bool(cfg.get("challenge_login")),
         "private_login": cfg.get("private_login"),
         "challenge_login": cfg.get("challenge_login"),
         "one_loss": balance * risk / 100.0 if balance and risk else 0,
@@ -60,14 +138,14 @@ td{padding:6px;border-top:1px solid #1a2c3c}
   <section>
     <div class="card">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
-      <p class="muted">Your own account. This page does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing. It sends only on the login you mark Private, and only while Zeus is attached to that login. A login you mark Challenge is refused. The other open terminals are shown. They are not traded until you use that login. On a VPS, these are the terminals open on the VPS.</p>
+      <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
       <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
       <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
-      <label>RISK, PERCENT OF THIS ACCOUNT</label>
+      <label>RISK, PERCENT OF THE PERSONAL ACCOUNT</label>
       <input id="risk" value="1">
       <div class="risks">
         <button type="button" onclick="setRisk(0.5)">0.5%</button>
@@ -111,11 +189,11 @@ function formBody(armed){
 }
 function job(row){
   const pin=state&&state.private_login, chal=state&&state.challenge_login, who={login:row.login,server:row.server};
+  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE AUTO";
   if(row.current_runtime&&sameLogin(who,pin)) return "IN USE · PRIVATE BOOK";
-  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE. Private will not send.";
+  if(!row.current_runtime&&sameLogin(who,pin)) return "PRIVATE BOOK · own connection";
+  if(!row.current_runtime&&sameLogin(who,chal)) return "CHALLENGE PIN · use this login for the challenge auto";
   if(row.current_runtime) return "IN USE · not assigned";
-  if(sameLogin(who,pin)) return "PRIVATE PIN · Zeus is not on this login";
-  if(sameLogin(who,chal)) return "CHALLENGE PIN · Zeus is not on this login";
   return "OPEN · not trading";
 }
 async function terminals(){
@@ -171,8 +249,12 @@ async function refresh(){
   }
   const acct=state.account||{};
   const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
-  const who=acct.login?acct.login+" @ "+(acct.server||""):"no login attached";
-  document.getElementById("money").textContent=who+" · balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+clock;
+  const who=acct.login?acct.login+" @ "+(acct.server||""):"no personal login";
+  const chal=state.challenge_risk||{};
+  const chalText=chal.unit==="pct"?chal.risk+"% of the challenge account":"$"+money(chal.risk)+" on the challenge account, max $"+money(chal.max_risk);
+  const both=!state.challenge_login?"Mark the FTMO login as Challenge if it should run beside this book.":(state.challenge_clear?"Challenge auto can run in this window. Private uses the other terminal.":"Use the challenge login in this window if you want both. Private will not send on it.");
+  const err=state.route_error?(" "+state.route_error):"";
+  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · private risk "+state.risk_pct+"% · challenge risk "+chalText+" · "+both+err+" · "+clock;
   const rows=state.positions||[];
   document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
