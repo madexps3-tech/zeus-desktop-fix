@@ -109,6 +109,13 @@ BE_MOVE = {
     "NG-C": 0.05,
     "GER40": 20.0,
 }
+# A responsive stop inside one fast minute is not a trade. Gold stays on its own $2.
+# The stop is not pushed out to this distance.
+RESPONSIVE_ROOM = {
+    "BTCUSD": 80.0,
+    "NAS100": 80.0,
+    "GER40": 80.0,
+}
 # The break-even lock only. BE_MOVE stays the distance used before the second score.
 BE_BUFFER = {
     "XAUUSD": 0.30,
@@ -2537,6 +2544,13 @@ def _failed_test(
     risk = abs(entry - stop)
     if risk <= 0:
         return _wait("RESPONSIVE", "TESTING. The stop is not beyond the extreme. Not a trade.", "")
+    room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
+    if room > 0 and risk + 1e-9 < room:
+        if symbol == "BTCUSD":
+            why = "The stop is inside $80. Not a trade."
+        else:
+            why = "The stop is inside 80 points. Not a trade."
+        return _wait("RESPONSIVE", why, "")
     ranging = str(market).upper() == "RANGE"
     if ranging and symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
         return _wait("RESPONSIVE", "The stop is inside $2. Not a trade.", "")
