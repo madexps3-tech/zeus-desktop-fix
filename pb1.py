@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +42,8 @@ def default_config() -> dict[str, Any]:
         "max_open": 7,
         "symbols": ["XAUUSD"],
         "hours": True,
+        "private_login": None,
+        "challenge_login": None,
         "sent": {},
         "log": [],
     }
@@ -66,6 +69,10 @@ def load_config() -> dict[str, Any]:
     picked = [str(name).upper() for name in (cfg.get("symbols") or []) if str(name).upper() in SPECS]
     cfg["symbols"] = picked or ["XAUUSD"]
     cfg["hours"] = bool(cfg.get("hours", True))
+    cfg["private_login"] = _pin(cfg.get("private_login"))
+    cfg["challenge_login"] = _pin(cfg.get("challenge_login"))
+    if _same_pin(cfg["private_login"], cfg["challenge_login"] or {}):
+        cfg["challenge_login"] = None
     sent = cfg.get("sent")
     cfg["sent"] = sent if isinstance(sent, dict) else {}
     cfg["log"] = list(cfg.get("log") or [])[-40:]
@@ -84,6 +91,109 @@ def say(cfg: dict[str, Any], line: str) -> None:
     stamp = datetime.now(NZ).strftime("%H:%M:%S")
     previous.append(stamp + "  " + line)
     cfg["log"] = previous[-40:]
+
+
+def _pin(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        login = int(raw.get("login") or 0)
+    except (TypeError, ValueError):
+        return None
+    server = str(raw.get("server") or "")
+    if login <= 0 or not server:
+        return None
+    return {
+        "login": login,
+        "server": server,
+        "terminal_path": str(raw.get("terminal_path") or ""),
+        "folder": str(raw.get("folder") or ""),
+    }
+
+
+def _same_pin(pin: dict[str, Any] | None, bound: dict[str, Any]) -> bool:
+    if not pin or not bound.get("login"):
+        return False
+    try:
+        same_login = int(pin["login"]) == int(bound["login"])
+    except (TypeError, ValueError):
+        return False
+    return same_login and str(pin.get("server") or "") == str(bound.get("server") or "")
+
+
+def _same_path(left: str, right: str) -> bool:
+    if not left or not right:
+        return True
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+def private_block(cfg: dict[str, Any], bound: dict[str, Any]) -> str | None:
+    """Private sends only on the pinned personal login. The challenge login is refused."""
+    if not bound.get("login"):
+        return "No login on the attached terminal. Nothing sent."
+    if _same_pin(cfg.get("challenge_login"), bound):
+        return "This login is the challenge account. Private will not send."
+    pin = cfg.get("private_login")
+    if not isinstance(pin, dict):
+        return "Pick the personal login first. Nothing sent."
+    if not _same_pin(pin, bound):
+        return (
+            "Attached login is "
+            + str(bound.get("login"))
+            + ", not personal "
+            + str(pin.get("login"))
+            + ". Nothing sent."
+        )
+    if not _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or "")):
+        return "This login is open in a different MetaTrader folder. Nothing sent."
+    return None
+
+
+def _bound(host: Any) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "login": None,
+        "server": "",
+        "company": None,
+        "balance": None,
+        "equity": None,
+        "terminal_path": "",
+        "folder": "",
+    }
+    if host is None:
+        return empty
+    try:
+        truth = host.runtime.core.broker_truth.get(host.runtime.worker.profile_id)
+        account = getattr(truth, "account", None)
+        path = str(host.runtime.worker.config.terminal_path or "")
+    except Exception:
+        return empty
+    if account is None:
+        return empty
+    folder = Path(path).parent.name if path else ""
+    balance = getattr(account, "balance", None)
+    equity = getattr(account, "equity", None)
+    try:
+        login = int(getattr(account, "login", 0) or 0)
+    except (TypeError, ValueError):
+        login = 0
+    return {
+        "login": login or None,
+        "server": str(getattr(account, "server", "") or ""),
+        "company": getattr(account, "company", None),
+        "balance": None if balance is None else float(balance),
+        "equity": None if equity is None else float(equity),
+        "terminal_path": path,
+        "folder": folder,
+    }
+
+
+def _book_positions(host: Any, symbol: str) -> list[dict[str, Any]]:
+    from zeus3.v19.signals_page import _broker_protected, _positions
+
+    rows = _positions(host, symbol)
+    for row in rows:
+        row["protected"] = _broker_protected(row)
+    return rows
 
 
 def stop_distance(entry: float, stop: float) -> float:
@@ -163,38 +273,3 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     return bank_price(str(row.get("side")), entry, target) is not None
 
 
-def choose(rows: list[dict[str, Any]], min_stop: float) -> dict[str, Any] | None:
-    for row in rows:
-        if row_ok(row, min_stop):
-            return row
-    return None
-
-
-def may_add(positions: list[dict[str, Any]], max_open: int) -> bool:
-    """Another lot only when every open trade is already protected, and the cap allows it."""
-    if len(positions) >= max_open:
-        return False
-    return all(bool(row.get("protected")) for row in positions)
-
-
-def _pending(cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
-    found = cfg.setdefault("pending", {})
-    rows = found.get(symbol)
-    if not isinstance(rows, list):
-        rows = []
-    found[symbol] = rows
-    return rows
-
-
-def _ticket(result: Any) -> int | None:
-    if not isinstance(result, dict):
-        return None
-    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
-    broker = execution.get("broker_result") if isinstance(execution, dict) else None
-    if not isinstance(broker, dict):
-        return None
-    raw = broker.get("order_id")
-    if raw in {None, ""}:
-        raw = broker.get("order")
-    try:
-        ticket = int(raw)
