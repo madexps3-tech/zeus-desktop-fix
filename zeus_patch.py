@@ -1430,3 +1430,101 @@ def _reconnect_dead_terminal(path: Path) -> None:
 
 _reconnect_dead_terminal(Path("src") / "zeus2" / "execution" / "commercial_trade_desk.py")
 
+
+HELPERS = 'def _send_on_connected_terminal(worker: MT5ReadWorker, request: dict[str, Any]) -> dict[str, Any]:\n    """Send on the terminal that already has the prices. A second link is refused by MetaTrader."""\n    mt5 = worker._ready()\n    symbol = str(request.get("symbol") or "")\n    if symbol:\n        info = mt5.symbol_info(symbol)\n        if info is None:\n            raise RuntimeError(symbol + " is not on this terminal.")\n        try:\n            mt5.symbol_select(symbol, True)\n        except Exception:\n            pass\n    invalid = int(getattr(mt5, "TRADE_RETCODE_INVALID_FILL", 10030))\n    deal = int(request.get("action") or 0) == int(getattr(mt5, "TRADE_ACTION_DEAL", 1))\n    modes: list[int | None] = [None]\n    if deal:\n        modes = [\n            int(getattr(mt5, "ORDER_FILLING_IOC", 1)),\n            int(getattr(mt5, "ORDER_FILLING_FOK", 0)),\n            int(getattr(mt5, "ORDER_FILLING_RETURN", 2)),\n        ]\n    last = None\n    for mode in modes:\n        trial = dict(request)\n        if mode is not None:\n            trial["type_filling"] = int(mode)\n        last = mt5.order_send(trial)\n        if last is None or int(getattr(last, "retcode", -1)) != invalid:\n            break\n    if last is None:\n        raise RuntimeError("The broker did not answer. " + str(mt5.last_error()))\n    return {\n        "retcode": int(getattr(last, "retcode", -1)),\n        "comment": str(getattr(last, "comment", "") or ""),\n        "order": int(getattr(last, "order", 0) or 0),\n        "deal": int(getattr(last, "deal", 0) or 0),\n        "volume": float(getattr(last, "volume", 0) or request.get("volume") or 0),\n    }\n\n\ndef _place_on_connected_terminal(worker: MT5ReadWorker, payload: dict[str, Any]) -> dict[str, Any]:\n    """A new order on the same link as the chart. The lot comes from that account."""\n    mt5 = worker._ready()\n    account = mt5.account_info()\n    if account is None:\n        raise RuntimeError("MT5 account_info failed: " + str(mt5.last_error()))\n    symbol = str(payload.get("symbol") or "")\n    info = mt5.symbol_info(symbol)\n    if info is None:\n        raise RuntimeError(symbol + " is not on this terminal.")\n    try:\n        mt5.symbol_select(symbol, True)\n    except Exception:\n        pass\n    side = "BUY" if "BUY" in str(payload.get("order_type") or "").upper() else "SELL"\n    kind = "LIMIT" if "LIMIT" in str(payload.get("order_type") or "").upper() else "MARKET"\n    if "STOP" in str(payload.get("order_type") or "").upper() and "LIMIT" not in str(payload.get("order_type") or "").upper():\n        raise RuntimeError("A stop entry is not sent. Nothing was sent.")\n    stop = float(payload.get("stop") or 0)\n    if stop <= 0:\n        raise RuntimeError("STOP LOSS REQUIRED")\n    tick = mt5.symbol_info_tick(symbol)\n    if tick is None:\n        raise RuntimeError("No live price. Nothing was sent.")\n    market = float(tick.ask if side == "BUY" else tick.bid)\n    entry = market if kind == "MARKET" or payload.get("entry") in {None, ""} else float(payload.get("entry"))\n    order_type = mt5.ORDER_TYPE_BUY if side == "BUY" else mt5.ORDER_TYPE_SELL\n    loss = mt5.order_calc_profit(order_type, symbol, 1.0, float(entry), float(stop))\n    if loss is None:\n        raise RuntimeError("Could not size the order. Nothing was sent.")\n    loss = abs(float(loss))\n    equity = float(getattr(account, "equity", 0) or getattr(account, "balance", 0) or 0)\n    risk_pct = float(payload.get("risk_pct") or 0)\n    step = float(getattr(info, "volume_step", 0) or 0)\n    minimum = float(getattr(info, "volume_min", 0) or 0)\n    if loss <= 0 or equity <= 0 or risk_pct <= 0 or step <= 0:\n        raise RuntimeError("Could not size the order. Nothing was sent.")\n    count = int((equity * risk_pct / 100.0) / loss / step)\n    volume = round(count * step, 8)\n    if minimum > 0 and volume + 1e-12 < minimum:\n        raise RuntimeError("The risk is below this terminal\'s minimum lot. Nothing was sent.")\n    target = float(payload.get("target") or 0)\n    if kind == "MARKET":\n        request = {\n            "action": int(getattr(mt5, "TRADE_ACTION_DEAL", 1)),\n            "symbol": symbol,\n            "volume": volume,\n            "type": int(order_type),\n            "price": market,\n            "sl": float(stop),\n            "tp": target,\n            "deviation": 100,\n            "magic": 22004021,\n            "comment": "ZEUS",\n            "type_time": int(getattr(mt5, "ORDER_TIME_GTC", 0)),\n        }\n    else:\n        pending = int(getattr(mt5, "ORDER_TYPE_BUY_LIMIT" if side == "BUY" else "ORDER_TYPE_SELL_LIMIT", 2 if side == "BUY" else 3))\n        request = {\n            "action": int(getattr(mt5, "TRADE_ACTION_PENDING", 5)),\n            "symbol": symbol,\n            "volume": volume,\n            "type": pending,\n            "price": float(entry),\n            "sl": float(stop),\n            "tp": target,\n            "magic": 22004021,\n            "comment": "ZEUS",\n            "type_time": int(getattr(mt5, "ORDER_TIME_GTC", 0)),\n            "type_filling": int(getattr(mt5, "ORDER_FILLING_RETURN", 2)),\n        }\n    sent = _send_on_connected_terminal(worker, request)\n    ok = int(sent["retcode"]) in {10009, 10010}\n    comment = sent["comment"] or ("The broker refused it (" + str(sent["retcode"]) + ").")\n    return {\n        "submitted": ok,\n        "volume": volume,\n        "broker_writes": 1 if ok else 0,\n        "broker_result": {"comment": comment, "order_id": sent["order"]},\n        "blockers": [] if ok else [comment],\n    }\n\n\n'
+METHODS = '    def order_send(self, request: dict[str, Any]) -> dict[str, Any]:\n        result = self._request("order_send", {"request": dict(request)}, timeout_seconds=8.0)\n        if not isinstance(result, dict):\n            raise MT5WorkerProcessError("invalid order response")\n        return result\n\n    def place_order(self, payload: dict[str, Any]) -> dict[str, Any]:\n        result = self._request("place_order", dict(payload), timeout_seconds=8.0)\n        if not isinstance(result, dict):\n            raise MT5WorkerProcessError("invalid order response")\n        return result\n\n'
+CHART_FN = 'def _chart_ticket(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:\n    """10%, close, and the stop go out on the chart\'s MetaTrader link. The other link is dead."""\n    worker = getattr(getattr(host, "runtime", None), "worker", None)\n    send = getattr(worker, "order_send", None)\n    if not callable(send) or not callable(getattr(worker, "positions_snapshot", None)):\n        return None\n    try:\n        rows = worker.positions_snapshot()\n    except Exception:\n        return None\n    pos = next((row for row in rows if int(getattr(row, "ticket", 0) or 0) == int(ticket)), None)\n    if pos is None:\n        return None\n    symbol = str(getattr(pos, "broker_symbol", "") or "")\n    volume = float(getattr(pos, "volume", 0) or 0)\n    buy = int(getattr(pos, "type_code", 1) or 1) == 0\n    side = "BUY" if buy else "SELL"\n    name = str(action or "").upper()\n    try:\n        quote = worker.quote(symbol)\n        bid, ask = float(quote.bid), float(quote.ask)\n    except Exception:\n        return {"management": {"ok": False, "reason": "No live price on the connected terminal. Nothing was sent."}, "broker_writes": 0}\n    if bid <= 0 or ask <= 0:\n        return {"management": {"ok": False, "reason": "No live price on the connected terminal. Nothing was sent."}, "broker_writes": 0}\n    if name in {"CLOSE", "PARTIAL"}:\n        lot = volume\n        if name == "PARTIAL":\n            try:\n                pct = float(partial)\n            except (TypeError, ValueError):\n                return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}\n            step = 0.01\n            try:\n                step = float(worker.symbol_spec(symbol).volume_step or 0.01)\n            except Exception:\n                step = 0.01\n            lot = _floor_volume(volume * pct / 100.0, step) if step > 0 else volume * pct / 100.0\n            if lot <= 0:\n                return {"management": {"ok": False, "reason": "That partial is below the broker minimum. Nothing was sent."}, "broker_writes": 0}\n            if lot > volume:\n                lot = volume\n        request = {\n            "action": 1,\n            "symbol": symbol,\n            "volume": float(lot),\n            "type": 1 if buy else 0,\n            "position": int(ticket),\n            "price": bid if buy else ask,\n            "deviation": 100,\n            "magic": 0,\n            "comment": "ZEUS CLOSE",\n            "type_time": 0,\n        }\n    elif name in {"BREAK_EVEN", "BE", "MODIFY_POSITION"}:\n        new_stop = float(getattr(pos, "stop_loss", 0) or 0)\n        new_target = float(getattr(pos, "take_profit", 0) or 0)\n        if name in {"BREAK_EVEN", "BE"}:\n            price, why = break_even_price(symbol, side, float(getattr(pos, "price_open", 0) or 0), bid, ask, new_stop)\n            if price is None:\n                return {"management": {"ok": False, "reason": why}, "broker_writes": 0}\n            new_stop = float(price)\n        elif stop not in {None, ""}:\n            new_stop = float(stop)\n        if targets:\n            new_target = float(targets[0])\n        request = {"action": 6, "symbol": symbol, "position": int(ticket), "sl": float(new_stop or 0), "tp": float(new_target or 0)}\n    else:\n        return None\n    try:\n        result = send(request)\n    except Exception as exc:\n        return {"management": {"ok": False, "reason": str(exc)}, "broker_writes": 0}\n    ret = int(result.get("retcode", -1))\n    ok = ret in {10009, 10010}\n    comment = str(result.get("comment") or "")\n    return {\n        "management": {"ok": ok, "reason": comment or ("The broker refused it (" + str(ret) + ").")},\n        "broker_writes": 1 if ok else 0,\n    }\n\n\n'
+PLACE_FN = 'def _place_with_chart(worker: Any, symbol: str, order_type: str, entry: float | None, stop: float, specs: tuple[dict[str, Any], ...], risk_pct: float) -> dict[str, Any] | None:\n    """Place on the chart\'s MetaTrader link. Starting a second link is what drops the first."""\n    send = getattr(worker, "place_order", None)\n    if not callable(send):\n        return None\n    target = 0.0\n    for spec in specs:\n        try:\n            target = float(spec.get("value") or 0)\n        except (TypeError, ValueError, AttributeError):\n            continue\n        if target > 0:\n            break\n    return send({\n        "symbol": symbol,\n        "order_type": order_type,\n        "entry": entry,\n        "stop": float(stop),\n        "target": target,\n        "risk_pct": float(risk_pct),\n    })\n\n\n'
+
+
+def _wire_live_terminal() -> None:
+    """Orders use the MetaTrader link that already feeds the chart."""
+    root = Path("src") / "zeus3"
+    worker_path = root / "broker" / "worker_process.py"
+    if not worker_path.is_file():
+        print("No chart worker file.", flush=True)
+    else:
+        text = worker_path.read_text(encoding="utf-8")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        helpers = HELPERS.replace("\n", newline)
+        methods = METHODS.replace("\n", newline)
+        if "_send_on_connected_terminal" not in text:
+            old = "    raise ValueError(f\"unsupported read-worker operation: {op}\")" + newline
+            new = (
+                "    if op == \"order_send\":" + newline
+                + "        return _send_on_connected_terminal(worker, dict(payload.get(\"request\") or {}))" + newline
+                + "    if op == \"place_order\":" + newline
+                + "        return _place_on_connected_terminal(worker, payload)" + newline
+                + old
+            )
+            close = "    def close(self) -> None:" + newline + "        with self._lock:" + newline
+            marker = "def _worker_main("
+            if old not in text or close not in text or marker not in text:
+                print("Could not find the chart worker. 10% stays blocked.", flush=True)
+            else:
+                text = text.replace(old, new, 1).replace(marker, helpers + marker, 1).replace(close, methods + close, 1)
+                worker_path.write_bytes(text.encode("utf-8"))
+                print("Orders now use the chart's MetaTrader link.", flush=True)
+        else:
+            print("The chart link already sends orders.", flush=True)
+
+    page = root / "v19" / "signals_page.py"
+    if page.is_file():
+        text = page.read_text(encoding="utf-8")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        if "def _chart_ticket" not in text:
+            old = "    if live is not None:" + newline + "        return live" + newline + "    name = str(action or \"\").upper()" + newline
+            new = (
+                "    if live is not None:" + newline
+                + "        return live" + newline
+                + "    charted = _chart_ticket(host, ticket, action, partial, stop, targets)" + newline
+                + "    if charted is not None:" + newline
+                + "        return charted" + newline
+                + "    name = str(action or \"\").upper()" + newline
+            )
+            ticket = "def _ticket_by_volume("
+            chart = CHART_FN.replace("\n", newline)
+            if old not in text or ticket not in text:
+                print("Could not find the 10% button path.", flush=True)
+            else:
+                text = text.replace(ticket, chart + ticket, 1).replace(old, new, 1)
+                page.write_bytes(text.encode("utf-8"))
+                print("The 10% button uses the chart's MetaTrader link.", flush=True)
+        else:
+            print("The 10% button already uses the chart link.", flush=True)
+
+    runtime = root / "chart" / "runtime.py"
+    if not runtime.is_file():
+        print("No order file for a new trade.", flush=True)
+        return
+    text = runtime.read_text(encoding="utf-8")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if "def _place_with_chart" not in text and "class ChartHostRuntime:" in text:
+        text = text.replace("class ChartHostRuntime:", PLACE_FN.replace("\n", newline) + "class ChartHostRuntime:", 1)
+    old_call = (
+        "        bridge = self._ensure_owner_manual_clean_bridge()" + newline
+        + "        bridge_ready = monotonic()" + newline
+        + "        result = bridge.execute(" + newline
+    )
+    new_call = (
+        "        chart_placed = _place_with_chart(self.worker, str(mapping.broker_symbol), raw_type, requested_entry, stop_f, specs, risk_pct)" + newline
+        + "        bridge_ready = monotonic()" + newline
+        + "        if chart_placed is not None:" + newline
+        + "            result = chart_placed" + newline
+        + "        else:" + newline
+        + "            bridge = self._ensure_owner_manual_clean_bridge()" + newline
+        + "            result = bridge.execute(" + newline
+    )
+    if old_call in text:
+        text = text.replace(old_call, new_call, 1)
+        runtime.write_bytes(text.encode("utf-8"))
+        print("A new order uses the chart's MetaTrader link.", flush=True)
+    elif "chart_placed = _place_with_chart" in text:
+        if "def _place_with_chart" not in runtime.read_text(encoding="utf-8"):
+            runtime.write_bytes(text.encode("utf-8"))
+        print("A new order already uses the chart link.", flush=True)
+    else:
+        print("Could not find the new-order path.", flush=True)
+
+
+_wire_live_terminal()
