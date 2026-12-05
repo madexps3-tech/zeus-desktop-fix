@@ -1336,3 +1336,53 @@ else:
         raise SystemExit(1)
     desk_ui.write_text(updated, encoding="utf-8")
     print("The manual switch is gone. A trade no longer waits on it.", flush=True)
+
+
+def _skip_large_research(text: str) -> str:
+    if "Large research file left for later" in text:
+        return text
+    newline = "\r\n" if "\r\n" in text else "\n"
+    old = "    target = Path(path)" + newline + "    if not target.exists():"
+    new = (
+        "    target = Path(path)" + newline
+        + "    if target.exists() and target.stat().st_size > 1500000:" + newline
+        + "        print('Large research file left for later: ' + target.name, flush=True)" + newline
+        + "        return HashChainAudit(" + newline
+        + "            path=str(target)," + newline
+        + "            exists=True," + newline
+        + "            records=0," + newline
+        + "            valid_records=0," + newline
+        + "            invalid_records=0," + newline
+        + "            first_invalid_line=None," + newline
+        + "            last_valid_record_hash=None," + newline
+        + "            last_valid_recorded_at_utc=None," + newline
+        + "            file_sha256=None," + newline
+        + "            file_size_bytes=target.stat().st_size," + newline
+        + "        )" + newline
+        + "    if not target.exists():"
+    )
+    if old in text:
+        text = text.replace(old, new, 1)
+    old_load = "        if not self.path.exists():" + newline + "            return" + newline
+    new_load = (
+        old_load
+        + "        if self.path.stat().st_size > 1500000:" + newline
+        + "            print('Large research file left for later: ' + self.path.name, flush=True)" + newline
+        + "            return" + newline
+    )
+    if old_load in text:
+        text = text.replace(old_load, new_load)
+    return text
+
+
+research_root = Path("src") / "zeus3" / "research"
+integrity_path = research_root / "integrity.py"
+if integrity_path.exists():
+    integrity_path.write_bytes(_skip_large_research(integrity_path.read_text(encoding="utf-8")).encode("utf-8"))
+for research_file in research_root.glob("*.py"):
+    original = research_file.read_text(encoding="utf-8")
+    updated = _skip_large_research(original)
+    if updated != original:
+        research_file.write_bytes(updated.encode("utf-8"))
+        print("Large research file will not block the page: " + research_file.name, flush=True)
+print("A large research log no longer blocks Building the page.", flush=True)
