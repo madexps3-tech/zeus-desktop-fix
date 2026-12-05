@@ -70,12 +70,13 @@ if order_path.exists():
             + '            single = max(float(controls["max_single_trade_risk_pct"]), asked)' + onl
             + '            controls["max_single_trade_risk_pct"] = single' + onl
             + '            controls["max_total_open_unprotected_risk_pct"] = max(' + onl
-            + '                float(controls["max_total_open_unprotected_risk_pct"]),'+ onl
+            + '                float(controls["max_total_open_unprotected_risk_pct"]),' + onl
             + "                single * 9.0," + onl
             + "            )" + onl
             + '            controls["max_daily_loss_pct"] = None' + onl
             + '            controls["daily_profit_stop_pct"] = None' + onl
             + '            controls["max_account_drawdown_pct"] = None' + onl
+            + '            controls["private_account"] = True' + onl
             + "        risk_pct = ("
         )
         if old_sig in order and old_controls in order:
@@ -85,5 +86,39 @@ if order_path.exists():
         else:
             print("Could not allow the private account risk. The page will still open.", flush=True)
     else:
-        print("Private account risk is already allowed.", flush=True)
+        flag = '            controls["private_account"] = True'
+        if flag not in order:
+            needle = '            controls["max_account_drawdown_pct"] = None'
+            if needle in order:
+                order = order.replace(needle, needle + onl + flag, 1)
+                order_path.write_bytes(order.encode("utf-8"))
+                print("Private orders are marked so a stop chase is refused.", flush=True)
+            else:
+                print("Could not mark private orders. The page will still open.", flush=True)
+        else:
+            print("Private account risk is already allowed.", flush=True)
+executor = root / "src" / "zeus2" / "execution" / "owner_manual_executor.py"
+if executor.exists():
+    body = executor.read_text(encoding="utf-8")
+    enl = "\r\n" if "\r\n" in body else "\n"
+    if "PRIVATE_WILL_NOT_CHASE" not in body:
+        found = (
+            "        order_type, entry = self._resolved_order_type(" + enl
+            + "            side=side," + enl
+            + "            requested_market=requested_market," + enl
+            + "            requested_entry=requested_entry," + enl
+            + "            bid=bid," + enl
+            + "            ask=ask," + enl
+            + "        )"
+        )
+        guard = (
+            found + enl
+            + "        if bool(controls.get(\"private_account\")) and order_type in {OrderType.BUY_STOP, OrderType.SELL_STOP}:" + enl
+            + "            raise ValueError(\"PRIVATE_WILL_NOT_CHASE\")"
+        )
+        if found in body:
+            executor.write_bytes(body.replace(found, guard, 1).encode("utf-8"))
+            print("A private order will not chase with a stop.", flush=True)
+        else:
+            print("Could not block a private stop chase. The page will still open.", flush=True)
 print("Private wire done.", flush=True)
