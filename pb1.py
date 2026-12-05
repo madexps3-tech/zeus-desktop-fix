@@ -43,6 +43,7 @@ def default_config() -> dict[str, Any]:
         "max_open": 7,
         "symbols": ["XAUUSD"],
         "hours": True,
+        "vps": False,
         "private_login": None,
         "challenge_login": None,
         "sent": {},
@@ -70,6 +71,7 @@ def load_config() -> dict[str, Any]:
     picked = [str(name).upper() for name in (cfg.get("symbols") or []) if str(name).upper() in SPECS]
     cfg["symbols"] = picked or ["XAUUSD"]
     cfg["hours"] = bool(cfg.get("hours", True))
+    cfg["vps"] = bool(cfg.get("vps"))
     cfg["private_login"] = _pin(cfg.get("private_login"))
     cfg["challenge_login"] = _pin(cfg.get("challenge_login"))
     if _same_pin(cfg["private_login"], cfg["challenge_login"] or {}):
@@ -237,6 +239,35 @@ def challenge_decision(cfg: dict[str, Any], bound: dict[str, Any]) -> str | None
     if on_private:
         return "This login is the private book. The challenge auto will not send here."
     return None
+
+
+def vps_block(enabled: bool, live: bool) -> str | None:
+    """On only when they say this machine stays on. A quiet Sierra file sends nothing."""
+    if not enabled or live:
+        return None
+    return "VPS is on and Sierra is not writing on this machine. Nothing sent."
+
+
+def sierra_status(symbol: str) -> dict[str, Any]:
+    try:
+        from zeus3.v19.signals_page import _read_raw
+
+        raw = _read_raw(symbol)
+    except Exception as exc:
+        return {"symbol": symbol, "live": False, "age_seconds": None, "reason": str(exc)}
+    if not isinstance(raw, dict):
+        return {"symbol": symbol, "live": False, "age_seconds": None, "reason": "No Sierra file on this machine."}
+    try:
+        age = float(raw.get("_age"))
+    except (TypeError, ValueError):
+        age = 999.0
+    live = age <= 20
+    return {
+        "symbol": symbol,
+        "live": live,
+        "age_seconds": round(age, 1),
+        "reason": "Sierra is writing." if live else "Sierra file is old. Leave Sierra open on this machine.",
+    }
 
 
 def challenge_block(host: Any) -> str | None:
