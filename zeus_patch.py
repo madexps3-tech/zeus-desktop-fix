@@ -1445,7 +1445,7 @@ def _fix_buy_side() -> None:
         print("No page to correct the buy side.", flush=True)
         return
     text = page.read_text(encoding="utf-8")
-    bad = 'buy = int(getattr(pos, "type_code", 1)) == 0'
+    bad = 'buy = int(getattr(pos, "type_code", 1) or 1) == 0'
     good = 'buy = int(getattr(pos, "type_code", 1)) == 0'
     if bad not in text:
         print("A buy is already read as a buy.", flush=True)
