@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,7 @@ from zoneinfo import ZoneInfo
 ROWS = {("RESPONSIVE", "RESPONSIVE"), ("UNFINISHED", "REVISIT")}
 BANK = 0.90
 NZ = ZoneInfo("Pacific/Auckland")
+# min stop, then the distance that protects the open lot. Gold's $2. Bitcoin's $20.
 SPECS = {
     "XAUUSD": ("GOLD", 2.0, 2.0),
     "BTCUSD": ("BITCOIN", 20.0, 20.0),
@@ -24,5 +26,774 @@ SPECS = {
     "GER40": ("DAX", 20.0, 20.0),
 }
 
-def marker():
-    return "PRIVATE_PAGE_OK"
+_GUARD = threading.Lock()
+_HOST: Any = None
+_THREAD: threading.Thread | None = None
+
+
+def _file() -> Path:
+    return Path.cwd() / "private_book.json"
+
+
+def default_config() -> dict[str, Any]:
+    return {
+        "armed": False,
+        "risk_pct": 1.0,
+        "max_open": 7,
+        "symbols": ["XAUUSD"],
+        "hours": True,
+        "private_login": None,
+        "challenge_login": None,
+        "sent": {},
+        "log": [],
+    }
+
+
+def load_config() -> dict[str, Any]:
+    cfg = default_config()
+    try:
+        found = json.loads(_file().read_text(encoding="utf-8"))
+    except Exception:
+        return cfg
+    if isinstance(found, dict):
+        cfg.update(found)
+    cfg["armed"] = bool(cfg.get("armed"))
+    try:
+        cfg["risk_pct"] = float(cfg.get("risk_pct") or 0)
+    except (TypeError, ValueError):
+        cfg["risk_pct"] = 0.0
+    try:
+        cfg["max_open"] = max(1, int(cfg.get("max_open") or 2))
+    except (TypeError, ValueError):
+        cfg["max_open"] = 2
+    picked = [str(name).upper() for name in (cfg.get("symbols") or []) if str(name).upper() in SPECS]
+    cfg["symbols"] = picked or ["XAUUSD"]
+    cfg["hours"] = bool(cfg.get("hours", True))
+    cfg["private_login"] = _pin(cfg.get("private_login"))
+    cfg["challenge_login"] = _pin(cfg.get("challenge_login"))
+    if _same_pin(cfg["private_login"], cfg["challenge_login"] or {}):
+        cfg["challenge_login"] = None
+    sent = cfg.get("sent")
+    cfg["sent"] = sent if isinstance(sent, dict) else {}
+    cfg["log"] = list(cfg.get("log") or [])[-40:]
+    return cfg
+
+
+def store_config(cfg: dict[str, Any]) -> None:
+    cfg["log"] = list(cfg.get("log") or [])[-40:]
+    _file().write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def say(cfg: dict[str, Any], line: str) -> None:
+    previous = list(cfg.get("log") or [])
+    if previous and previous[-1].endswith("  " + line):
+        return
+    stamp = datetime.now(NZ).strftime("%H:%M:%S")
+    previous.append(stamp + "  " + line)
+    cfg["log"] = previous[-40:]
+
+
+def _pin(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        login = int(raw.get("login") or 0)
+    except (TypeError, ValueError):
+        return None
+    server = str(raw.get("server") or "")
+    if login <= 0 or not server:
+        return None
+    return {
+        "login": login,
+        "server": server,
+        "terminal_path": str(raw.get("terminal_path") or ""),
+        "folder": str(raw.get("folder") or ""),
+    }
+
+
+def _same_pin(pin: dict[str, Any] | None, bound: dict[str, Any]) -> bool:
+    if not pin or not bound.get("login"):
+        return False
+    try:
+        same_login = int(pin["login"]) == int(bound["login"])
+    except (TypeError, ValueError):
+        return False
+    return same_login and str(pin.get("server") or "") == str(bound.get("server") or "")
+
+
+def _same_path(left: str, right: str) -> bool:
+    if not left or not right:
+        return True
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+def private_block(cfg: dict[str, Any], bound: dict[str, Any]) -> str | None:
+    """Private sends only on the pinned personal login. The challenge login is refused."""
+    if not bound.get("login"):
+        return "No login on the attached terminal. Nothing sent."
+    if _same_pin(cfg.get("challenge_login"), bound):
+        return "This login is the challenge account. Private will not send."
+    pin = cfg.get("private_login")
+    if not isinstance(pin, dict):
+        return "Pick the personal login first. Nothing sent."
+    if not _same_pin(pin, bound):
+        return (
+            "Attached login is "
+            + str(bound.get("login"))
+            + ", not personal "
+            + str(pin.get("login"))
+            + ". Nothing sent."
+        )
+    if not _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or "")):
+        return "This login is open in a different MetaTrader folder. Nothing sent."
+    return None
+
+
+def _bound(host: Any) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "login": None,
+        "server": "",
+        "company": None,
+        "balance": None,
+        "equity": None,
+        "terminal_path": "",
+        "folder": "",
+    }
+    if host is None:
+        return empty
+    try:
+        truth = host.runtime.core.broker_truth.get(host.runtime.worker.profile_id)
+        account = getattr(truth, "account", None)
+        path = str(host.runtime.worker.config.terminal_path or "")
+    except Exception:
+        return empty
+    if account is None:
+        return empty
+    folder = Path(path).parent.name if path else ""
+    balance = getattr(account, "balance", None)
+    equity = getattr(account, "equity", None)
+    try:
+        login = int(getattr(account, "login", 0) or 0)
+    except (TypeError, ValueError):
+        login = 0
+    return {
+        "login": login or None,
+        "server": str(getattr(account, "server", "") or ""),
+        "company": getattr(account, "company", None),
+        "balance": None if balance is None else float(balance),
+        "equity": None if equity is None else float(equity),
+        "terminal_path": path,
+        "folder": folder,
+    }
+
+
+def _book_positions(host: Any, symbol: str) -> list[dict[str, Any]]:
+    from zeus3.v19.signals_page import _broker_protected, _positions
+
+    rows = _positions(host, symbol)
+    for row in rows:
+        row["protected"] = _broker_protected(row)
+    return rows
+
+
+def stop_distance(entry: float, stop: float) -> float:
+    return abs(float(entry) - float(stop))
+
+
+def bank_price(side: str, entry: float, target: float) -> float | None:
+    """Ninety percent of the way from the entry to the first target."""
+    entry = float(entry)
+    target = float(target)
+    if side == "BUY" and target <= entry:
+        return None
+    if side == "SELL" and target >= entry:
+        return None
+    if side not in {"BUY", "SELL"}:
+        return None
+    return entry + (target - entry) * BANK
+
+
+def order_plan(
+    side: str,
+    entry: float,
+    stop: float,
+    bid: float | None,
+    ask: float | None,
+) -> tuple[str | None, float | None]:
+    """Limit at the signal while it is still there. If price is already better, take that. Never pay up."""
+    if side == "BUY" and ask is not None:
+        if float(ask) <= float(stop):
+            return None, None
+        if float(entry) < float(ask):
+            return "BUY_LIMIT", float(entry)
+        return "MARKET_BUY", None
+    if side == "SELL" and bid is not None:
+        if float(bid) >= float(stop):
+            return None, None
+        if float(entry) > float(bid):
+            return "SELL_LIMIT", float(entry)
+        return "MARKET_SELL", None
+    return None, None
+
+
+def clock_applies(symbol: str) -> bool:
+    """The 6pm to 3am window is gold's. Bitcoin made half its week outside it."""
+    return symbol != "BTCUSD"
+
+
+def in_hours(moment: datetime | None = None) -> bool:
+    """6pm to 3am, New Zealand. The gold week lived in that window."""
+    moment = moment or datetime.now(NZ)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=NZ)
+    else:
+        moment = moment.astimezone(NZ)
+    return moment.hour >= 18 or moment.hour < 3
+
+
+def row_ok(row: dict[str, Any], min_stop: float) -> bool:
+    chart = str(row.get("chart") or "")
+    reason = str(row.get("reason") or "")
+    if (chart, reason) not in ROWS:
+        return False
+    if not row.get("tradeable") or not row.get("button"):
+        return False
+    if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
+        return False
+    if str(row.get("side") or "") not in {"BUY", "SELL"}:
+        return False
+    try:
+        entry = float(row.get("entry"))
+        stop = float(row.get("risk_stop") or row.get("stop"))
+        target = float((row.get("targets") or [row.get("target")])[0])
+    except (TypeError, ValueError, IndexError):
+        return False
+    if stop_distance(entry, stop) + 1e-9 < float(min_stop):
+        return False
+    return bank_price(str(row.get("side")), entry, target) is not None
+
+
+def choose(rows: list[dict[str, Any]], min_stop: float) -> dict[str, Any] | None:
+    for row in rows:
+        if row_ok(row, min_stop):
+            return row
+    return None
+
+
+def may_add(positions: list[dict[str, Any]], max_open: int) -> bool:
+    """Another lot only when every open trade is already protected, and the cap allows it."""
+    if len(positions) >= max_open:
+        return False
+    return all(bool(row.get("protected")) for row in positions)
+
+
+def _pending(cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+    found = cfg.setdefault("pending", {})
+    rows = found.get(symbol)
+    if not isinstance(rows, list):
+        rows = []
+    found[symbol] = rows
+    return rows
+
+
+def _ticket(result: Any) -> int | None:
+    if not isinstance(result, dict):
+        return None
+    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
+    broker = execution.get("broker_result") if isinstance(execution, dict) else None
+    if not isinstance(broker, dict):
+        return None
+    raw = broker.get("order_id")
+    if raw in {None, ""}:
+        raw = broker.get("order")
+    try:
+        ticket = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return ticket if ticket > 0 else None
+
+
+def _cancel_pending(host: Any, ticket: int) -> bool:
+    from zeus3.v19.signals_page import _execution_mt5
+
+    mt5 = _execution_mt5(host)
+    if mt5 is None:
+        return False
+    try:
+        result = mt5.order_send({"action": int(getattr(mt5, "TRADE_ACTION_REMOVE", 8)), "order": int(ticket)})
+    except Exception:
+        return False
+    code = getattr(result, "retcode", None)
+    return code in {10009, 10008}
+
+
+def _still_valid(rows: list[dict[str, Any]], mark: str, min_stop: float) -> bool:
+    for row in rows:
+        if row_ok(row, min_stop) and mark_of(row) == mark:
+            return True
+    return False
+
+
+def mark_of(row: dict[str, Any]) -> str:
+    stop = float(row.get("risk_stop") or row.get("stop") or 0)
+    entry = float(row.get("entry") or 0)
+    return str(row.get("chart")) + "|" + str(row.get("side")) + "|" + format(entry, ".2f") + "|" + format(stop, ".2f")
+
+
+def _ensure(host: Any) -> None:
+    global _HOST, _THREAD
+    _HOST = host
+    with _GUARD:
+        if _THREAD is not None and _THREAD.is_alive():
+            return
+        _THREAD = threading.Thread(target=_loop, name="zeus-private", daemon=True)
+        _THREAD.start()
+
+
+def _protect(host: Any, cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]]) -> None:
+    from zeus3.v19.signals_page import _broker_quote, _ticket_by_volume
+
+    protect_at = float(SPECS[symbol][2])
+    bid, ask = _broker_quote(host, symbol)
+    if bid is None or ask is None:
+        return
+    for row in positions:
+        if row.get("protected"):
+            continue
+        try:
+            entry = float(row.get("price_open"))
+        except (TypeError, ValueError):
+            continue
+        side = str(row.get("side") or "")
+        favorable = (float(bid) - entry) if side == "BUY" else (entry - float(ask))
+        if favorable + 1e-9 < protect_at:
+            continue
+        result = _ticket_by_volume(host, int(row.get("ticket") or 0), "BREAK_EVEN", None, None, None)
+        management = result.get("management") if isinstance(result, dict) else {}
+        if isinstance(management, dict) and management.get("ok"):
+            row["protected"] = True
+            say(cfg, SPECS[symbol][0] + " stop moved to the entry.")
+        else:
+            why = ""
+            if isinstance(management, dict):
+                why = str(management.get("reason") or "")
+            say(cfg, "Could not protect " + SPECS[symbol][0] + ". " + why)
+
+
+def _sweep(host: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any]], min_stop: float) -> list[dict[str, Any]]:
+    """A resting limit is cancelled once its row is no longer valid."""
+    from zeus3.v19.signals_page import _execution_mt5
+
+    kept = []
+    mt5 = _execution_mt5(host)
+    for item in list(_pending(cfg, symbol)):
+        try:
+            ticket = int(item.get("ticket") or 0)
+        except (TypeError, ValueError):
+            ticket = 0
+        if ticket <= 0:
+            continue
+        alive = None
+        if mt5 is not None:
+            try:
+                found = mt5.orders_get(ticket=ticket)
+                alive = bool(found)
+            except Exception:
+                alive = None
+        if alive is False:
+            continue
+        if not _still_valid(rows, str(item.get("mark") or ""), min_stop):
+            if _cancel_pending(host, ticket):
+                say(cfg, SPECS[symbol][0] + " limit cancelled. The row is no longer valid.")
+                continue
+        kept.append(item)
+    cfg.setdefault("pending", {})[symbol] = kept
+    return kept
+
+
+def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
+    from zeus3.contracts.market_data import Timeframe
+    from zeus3.v19.signals_page import _payload
+
+    label, min_stop, _protect_at = SPECS[symbol]
+    positions = _book_positions(host, symbol)
+    _protect(host, cfg, symbol, positions)
+    positions = _book_positions(host, symbol)
+    if not may_add(positions, int(cfg.get("max_open") or 2)):
+        if positions and not all(bool(row.get("protected")) for row in positions):
+            say(cfg, label + " is not protected. No new lot.")
+        else:
+            say(cfg, label + " is already at the cap. No new lot.")
+        return
+    try:
+        payload = _payload(symbol, "M1", host, scan=True)
+    except Exception as exc:
+        say(cfg, label + " could not be read. " + str(exc))
+        return
+    feed = payload.get("feed") or {}
+    if feed.get("market") != "OPEN":
+        say(cfg, label + " feed is " + str(feed.get("market") or "not open") + ".")
+        return
+    rows = list(payload.get("rows") or [])
+    if _sweep(host, cfg, symbol, rows, min_stop):
+        say(cfg, label + " limit is working. No second order until it fills or the row is cancelled.")
+        return
+    from zeus3.v19.signals_page import _broker_quote
+
+    bid, ask = _broker_quote(host, symbol)
+    row = None
+    sent = cfg.setdefault("sent", {})
+    done = sent.get(symbol)
+    if isinstance(done, str):
+        done = [done]
+    elif not isinstance(done, list):
+        done = []
+    for candidate in rows:
+        if not row_ok(candidate, min_stop):
+            continue
+        if mark_of(candidate) in done:
+            continue
+        row = candidate
+        break
+    if row is None:
+        say(cfg, "Looking. No new " + label.lower() + " responsive or unfinished row.")
+        return
+    mark = mark_of(row)
+    entry = float(row.get("entry"))
+    target = float((row.get("targets") or [row.get("target")])[0])
+    bank = bank_price(str(row.get("side")), entry, target)
+    if bank is None:
+        return
+    kind, planned = order_plan(str(row.get("side")), entry, float(row.get("risk_stop") or row.get("stop")), bid, ask)
+    if kind is None:
+        say(cfg, label + " is already through the stop. Nothing sent.")
+        return
+    try:
+        result = host.runtime.execute_owner_order_clean(
+            symbol=str(payload.get("broker") or symbol),
+            timeframe=Timeframe.M1,
+            order_type=kind,
+            requested_entry=planned,
+            stop=float(row.get("risk_stop") or row.get("stop")),
+            targets=(bank,),
+            target_specs=(),
+            requested_risk_pct=risk,
+            horizon_lane="INTRADAY",
+            owner_note="ZEUS PRIVATE " + label + " " + str(row.get("chart") or ""),
+            private_account=True,
+        )
+    except Exception as exc:
+        say(cfg, label + " was not sent. " + str(exc))
+        return
+    blockers = []
+    if isinstance(result, dict):
+        blockers = [str(item) for item in (result.get("blockers") or []) if item]
+    if blockers:
+        say(cfg, label + " blocked. " + " · ".join(blockers))
+        return
+    done.append(mark)
+    sent[symbol] = done[-40:]
+    ticket = _ticket(result)
+    if ticket:
+        _pending(cfg, symbol).append({"mark": mark, "ticket": ticket})
+    word = "LIMIT" if planned is not None else "MARKET"
+    say(cfg, word + " " + label + " " + str(row.get("side")) + " at " + format(entry, ".2f") + " risk " + format(risk, ".2f") + "%")
+
+
+def _pass(host: Any, cfg: dict[str, Any]) -> None:
+    bound = _bound(host)
+    blocked = private_block(cfg, bound)
+    if blocked:
+        say(cfg, blocked)
+        return
+    balance = float(bound.get("balance") or 0)
+    if balance <= 0:
+        say(cfg, "No broker balance yet.")
+        return
+    risk = float(cfg.get("risk_pct") or 0)
+    if risk <= 0:
+        say(cfg, "Risk is not set.")
+        return
+    symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
+    if not symbols:
+        say(cfg, "No symbol is selected.")
+        return
+    outside = bool(cfg.get("hours")) and not in_hours()
+    if outside:
+        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
+    for symbol in symbols:
+        if outside and clock_applies(symbol):
+            _protect(host, cfg, symbol, _book_positions(host, symbol))
+            continue
+        _one(host, cfg, symbol, risk)
+
+
+def _loop() -> None:
+    import time
+
+    while True:
+        host = _HOST
+        cfg = load_config()
+        if host is not None and cfg.get("armed"):
+            with _GUARD:
+                fresh = load_config()
+                if fresh.get("armed"):
+                    try:
+                        _pass(host, fresh)
+                    except Exception as exc:
+                        say(fresh, "Stopped this pass. " + str(exc))
+                    store_config(fresh)
+        time.sleep(20)
+
+
+def view(host: Any) -> dict[str, Any]:
+    cfg = load_config()
+    bound = _bound(host) if host is not None else _bound(None)
+    balance = float(bound.get("balance") or 0)
+    risk = float(cfg.get("risk_pct") or 0)
+    positions = []
+    if host is not None:
+        for symbol in cfg["symbols"]:
+            for row in _book_positions(host, symbol):
+                row["name"] = SPECS[symbol][0]
+                positions.append(row)
+    return {
+        "ok": True,
+        "armed": cfg["armed"],
+        "risk_pct": risk,
+        "max_open": cfg["max_open"],
+        "symbols": cfg["symbols"],
+        "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
+        "hours": cfg["hours"],
+        "session_open": in_hours(),
+        "account": bound,
+        "private_login": cfg.get("private_login"),
+        "challenge_login": cfg.get("challenge_login"),
+        "one_loss": balance * risk / 100.0 if balance and risk else 0,
+        "positions": positions,
+        "can_add": may_add(positions, int(cfg["max_open"]) * max(1, len(cfg["symbols"]))),
+        "log": list(cfg.get("log") or [])[-12:],
+    }
+
+
+def render_page() -> str:
+    return r"""<!doctype html><html><head><meta charset="utf-8"><title>ZEUS Private</title>
+<style>
+:root{--bg:#071019;--panel:#0c1824;--line:#24384c;--text:#e7eef5;--muted:#8ea3b8;--good:#67d6a3;--bad:#ef7f88}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif}
+header{display:flex;gap:14px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+a{color:#9fb3c8;text-decoration:none;font-size:12px;font-weight:800}
+h1{font-size:16px;margin:0;letter-spacing:.08em}
+main{display:grid;grid-template-columns:380px 1fr;gap:12px;padding:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
+input,button{background:#10202e;color:var(--text);border:1px solid #34506a;border-radius:6px;padding:8px 10px;font-weight:700}
+button.on{border-color:var(--good);color:var(--good)}
+.pair{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid #1a2c3c}
+.risks{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.risks button{font-size:12px}
+.muted{color:var(--muted)} .good{color:var(--good)}
+#log{font:12px Consolas,monospace;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse;font:12px Consolas,monospace}
+td{padding:6px;border-top:1px solid #1a2c3c}
+</style></head><body>
+<header>
+  <a href="/v19/chart">CHART</a>
+  <a href="/v19/signals">SIGNALS</a>
+  <a href="/v19/auto">AUTO</a>
+  <a href="/v19/ftmo">FTMO</a>
+  <h1>PRIVATE</h1><span class="muted" id="arm">OFF</span>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
+      <p class="muted">Your own account. This page does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing. It sends only on the login you mark Private, and only while Zeus is attached to that login. A login you mark Challenge is refused. The other open terminals are shown. They are not traded until you use that login. On a VPS, these are the terminals open on the VPS.</p>
+      <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
+      <label>TERMINALS</label>
+      <div id="terms" class="muted">Looking for MetaTrader.</div>
+      <label>SYMBOLS</label>
+      <div id="pairs"></div>
+      <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
+      <label>RISK, PERCENT OF THIS ACCOUNT</label>
+      <input id="risk" value="1">
+      <div class="risks">
+        <button type="button" onclick="setRisk(0.5)">0.5%</button>
+        <button type="button" onclick="setRisk(1)">1%</button>
+        <button type="button" onclick="setRisk(2)">2%</button>
+        <button type="button" onclick="setRisk(3)">3%</button>
+        <button type="button" onclick="setRisk(5)">5%</button>
+        <button type="button" onclick="setRisk(7)">7%</button>
+      </div>
+      <label>MAX OPEN LOTS, PER SYMBOL</label>
+      <input id="max" value="7">
+      <button onclick="save()">SAVE</button>
+      <div class="muted" id="money"></div>
+    </div>
+  </section>
+  <section>
+    <div class="card">
+      <div class="muted">OPEN</div>
+      <table id="open"></table>
+    </div>
+    <div class="card">
+      <div class="muted">WHAT PRIVATE DID</div>
+      <div id="log">Quiet.</div>
+    </div>
+  </section>
+</main>
+<script>
+let state=null;
+function money(n){return n==null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:0})}
+function setRisk(n){document.getElementById("risk").value=n}
+function folderOf(path){const bits=String(path||"").replaceAll("\\","/").split("/").filter(Boolean);return bits.length>1?bits[bits.length-2]:(bits[0]||"")}
+function sameLogin(a,b){return !!(a&&b&&String(a.login)===String(b.login)&&String(a.server||"")===String(b.server||""))}
+function formBody(armed){
+  return {
+    armed: armed==null?!!(state&&state.armed):armed,
+    symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
+    hours: document.getElementById("hours").checked,
+    risk_pct: Number(document.getElementById("risk").value),
+    max_open: Number(document.getElementById("max").value)
+  };
+}
+function job(row){
+  const pin=state&&state.private_login, chal=state&&state.challenge_login, who={login:row.login,server:row.server};
+  if(row.current_runtime&&sameLogin(who,pin)) return "IN USE · PRIVATE BOOK";
+  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE. Private will not send.";
+  if(row.current_runtime) return "IN USE · not assigned";
+  if(sameLogin(who,pin)) return "PRIVATE PIN · Zeus is not on this login";
+  if(sameLogin(who,chal)) return "CHALLENGE PIN · Zeus is not on this login";
+  return "OPEN · not trading";
+}
+async function terminals(){
+  const box=document.getElementById("terms");
+  let rows=[];
+  try{
+    const r=await fetch("/api/v19/system/terminal-identities");
+    const j=await r.json();
+    rows=(j.terminal_identities||[]).filter(row=>row.probe_ok||row.current_runtime);
+  }catch(e){ rows=[]; }
+  const extra=rows.length>3?" More than three are open. Three are shown.":"";
+  rows=rows.slice(0,3);
+  if(!rows.length){box.textContent="No MetaTrader answered. Open one and log in."+extra;return}
+  box.innerHTML=rows.map(row=>{
+    const folder=folderOf(row.terminal_path);
+    const who=(row.login||"—")+" @ "+(row.server||"—");
+    const use=row.current_runtime?"":`<button type="button" data-use="${row.terminal_path||""}">USE THIS LOGIN</button>`;
+    return `<div class="pair"><div><b>${who}</b><div class="muted">${folder} · ${job(row)} · ${money(row.balance)}</div></div><div>${use}<button type="button" data-role="private" data-login="${row.login||""}" data-server="${row.server||""}" data-path="${row.terminal_path||""}">PRIVATE</button> <button type="button" data-role="challenge" data-login="${row.login||""}" data-server="${row.server||""}" data-path="${row.terminal_path||""}">CHALLENGE</button></div></div>`;
+  }).join("")+`<div class="muted">${extra}</div>`;
+  box.querySelectorAll("[data-role]").forEach(btn=>btn.onclick=()=>assign(btn.dataset.role,btn));
+  box.querySelectorAll("[data-use]").forEach(btn=>btn.onclick=()=>useLogin(btn.dataset.use));
+}
+async function assign(role, btn){
+  const body=formBody(null);
+  body.assign={role, login:Number(btn.dataset.login), server:btn.dataset.server, terminal_path:btn.dataset.path, folder:folderOf(btn.dataset.path)};
+  const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  state=await r.json();
+  await refresh();
+}
+async function useLogin(path){
+  if(!path) return;
+  if(!confirm("Zeus will use this login and leave the other one until you switch back. Stops already at the broker stay there. Private still sends only on the personal login.")) return;
+  const r=await fetch("/api/v19/system/switch-account",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,terminal_path:path})});
+  const j=await r.json();
+  if(j.ok===false){document.getElementById("terms").textContent=j.message||"The switch was refused.";return}
+  await refresh();
+}
+async function refresh(){
+  const r=await fetch("/api/v19/private");
+  state=await r.json();
+  document.getElementById("arm").textContent=state.armed?"ON":"OFF";
+  document.getElementById("arm").className=state.armed?"good":"muted";
+  const btn=document.getElementById("armbtn");
+  btn.textContent=state.armed?"PRIVATE ON":"PRIVATE OFF";
+  btn.className=state.armed?"on":"";
+  if(!document.getElementById("pairs").childElementCount){
+    document.getElementById("pairs").innerHTML=(state.choices||[]).map(p=>`<div class="pair"><b>${p.label}</b><input type="checkbox" data-symbol="${p.symbol}" ${state.symbols.includes(p.symbol)?"checked":""}></div>`).join("");
+  }
+  if(document.activeElement!==document.getElementById("risk") && document.activeElement!==document.getElementById("max")){
+    document.getElementById("risk").value=state.risk_pct;
+    document.getElementById("max").value=state.max_open;
+    document.getElementById("hours").checked=!!state.hours;
+  }
+  const acct=state.account||{};
+  const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
+  const who=acct.login?acct.login+" @ "+(acct.server||""):"no login attached";
+  document.getElementById("money").textContent=who+" · balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+clock;
+  const rows=state.positions||[];
+  document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
+  document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
+  await terminals();
+}
+async function save(armed){
+  const body=formBody(armed);
+  const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  state=await r.json();
+  await refresh();
+}
+function arm(){save(!(state&&state.armed))}
+refresh();
+setInterval(refresh, 3000);
+</script></body></html>"""
+
+
+async def private_state(host: Any, request: Any) -> Any:
+    from aiohttp import web
+
+    _ensure(host)
+    return web.json_response(view(host))
+
+
+async def private_save(host: Any, request: Any) -> Any:
+    from aiohttp import web
+
+    _ensure(host)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "message": "bad json"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"ok": False, "message": "bad json"}, status=400)
+    with _GUARD:
+        cfg = load_config()
+        assign = body.get("assign")
+        if isinstance(assign, dict):
+            role = str(assign.get("role") or "")
+            chosen = _pin(assign)
+            if chosen is None or role not in {"private", "challenge", "off"}:
+                return web.json_response({"ok": False, "message": "pick a logged-in terminal"}, status=400)
+            if role == "private":
+                cfg["private_login"] = chosen
+                if _same_pin(cfg.get("challenge_login"), chosen):
+                    cfg["challenge_login"] = None
+                say(cfg, "Personal login is " + str(chosen["login"]) + ".")
+            elif role == "challenge":
+                cfg["challenge_login"] = chosen
+                if _same_pin(cfg.get("private_login"), chosen):
+                    cfg["private_login"] = None
+                say(cfg, "Challenge login is " + str(chosen["login"]) + ". Private will not send there.")
+            else:
+                if _same_pin(cfg.get("private_login"), chosen):
+                    cfg["private_login"] = None
+                if _same_pin(cfg.get("challenge_login"), chosen):
+                    cfg["challenge_login"] = None
+                say(cfg, "Cleared " + str(chosen["login"]) + ".")
+        cfg["armed"] = bool(body.get("armed"))
+        if cfg["armed"] and not cfg.get("private_login"):
+            cfg["armed"] = False
+            say(cfg, "Pick the personal login before Private can turn on.")
+        cfg["symbols"] = [str(name).upper() for name in (body.get("symbols") or []) if str(name).upper() in SPECS]
+        cfg["hours"] = bool(body.get("hours"))
+        if not cfg["symbols"]:
+            return web.json_response({"ok": False, "message": "pick a symbol"}, status=400)
+        try:
+            cfg["risk_pct"] = float(body.get("risk_pct") or 0)
+            cfg["max_open"] = max(1, int(body.get("max_open") or 2))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "message": "risk must be a number"}, status=400)
+        if cfg["risk_pct"] < 0:
+            return web.json_response({"ok": False, "message": "risk must be a number"}, status=400)
+        say(cfg, "Saved. Private is " + ("on." if cfg["armed"] else "off."))
+        store_config(cfg)
+    return web.json_response(view(host))
