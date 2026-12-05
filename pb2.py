@@ -1,3 +1,38 @@
+def choose(rows: list[dict[str, Any]], min_stop: float) -> dict[str, Any] | None:
+    for row in rows:
+        if row_ok(row, min_stop):
+            return row
+    return None
+
+
+def may_add(positions: list[dict[str, Any]], max_open: int) -> bool:
+    """Another lot only when every open trade is already protected, and the cap allows it."""
+    if len(positions) >= max_open:
+        return False
+    return all(bool(row.get("protected")) for row in positions)
+
+
+def _pending(cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+    found = cfg.setdefault("pending", {})
+    rows = found.get(symbol)
+    if not isinstance(rows, list):
+        rows = []
+    found[symbol] = rows
+    return rows
+
+
+def _ticket(result: Any) -> int | None:
+    if not isinstance(result, dict):
+        return None
+    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
+    broker = execution.get("broker_result") if isinstance(execution, dict) else None
+    if not isinstance(broker, dict):
+        return None
+    raw = broker.get("order_id")
+    if raw in {None, ""}:
+        raw = broker.get("order")
+    try:
+        ticket = int(raw)
     except (TypeError, ValueError):
         return None
     return ticket if ticket > 0 else None
@@ -103,12 +138,12 @@ def _sweep(host: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
 
 def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
     from zeus3.contracts.market_data import Timeframe
-    from zeus3.v19.signals_page import _payload, _positions
+    from zeus3.v19.signals_page import _payload
 
     label, min_stop, _protect_at = SPECS[symbol]
-    positions = _positions(host, symbol)
+    positions = _book_positions(host, symbol)
     _protect(host, cfg, symbol, positions)
-    positions = _positions(host, symbol)
+    positions = _book_positions(host, symbol)
     if not may_add(positions, int(cfg.get("max_open") or 2)):
         if positions and not all(bool(row.get("protected")) for row in positions):
             say(cfg, label + " is not protected. No new lot.")
@@ -191,10 +226,48 @@ def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
 
 
 def _pass(host: Any, cfg: dict[str, Any]) -> None:
-    from zeus3.v19.signals_page import _account
-
-    account = _account(host)
-    balance = float(account.get("balance") or 0)
+    bound = _bound(host)
+    blocked = private_block(cfg, bound)
+    if blocked:
+        say(cfg, blocked)
+        return
+    balance = float(bound.get("balance") or 0)
     if balance <= 0:
         say(cfg, "No broker balance yet.")
         return
+    risk = float(cfg.get("risk_pct") or 0)
+    if risk <= 0:
+        say(cfg, "Risk is not set.")
+        return
+    symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
+    if not symbols:
+        say(cfg, "No symbol is selected.")
+        return
+    outside = bool(cfg.get("hours")) and not in_hours()
+    if outside:
+        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
+    for symbol in symbols:
+        if outside and clock_applies(symbol):
+            _protect(host, cfg, symbol, _book_positions(host, symbol))
+            continue
+        _one(host, cfg, symbol, risk)
+
+
+def _loop() -> None:
+    import time
+
+    while True:
+        host = _HOST
+        cfg = load_config()
+        if host is not None and cfg.get("armed"):
+            with _GUARD:
+                fresh = load_config()
+                if fresh.get("armed"):
+                    try:
+                        _pass(host, fresh)
+                    except Exception as exc:
+                        say(fresh, "Stopped this pass. " + str(exc))
+                    store_config(fresh)
+        time.sleep(20)
+
+
