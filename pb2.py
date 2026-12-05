@@ -391,6 +391,12 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float) ->
     label, min_stop, _protect_at = SPECS[symbol]
     positions = link.positions(symbol)
     _protect(link, cfg, symbol, positions)
+    if cfg.get("vps"):
+        status = sierra_status(symbol)
+        blocked = vps_block(True, bool(status.get("live")))
+        if blocked:
+            say(cfg, label + ". " + blocked)
+            return
     positions = link.positions(symbol)
     if not may_add(positions, int(cfg.get("max_open") or 2)):
         if positions and not all(bool(row.get("protected")) for row in positions):
