@@ -1,32 +1,3 @@
-def _side_close() -> None:
-    proc = _SIDE.get("proc")
-    conn = _SIDE.get("conn")
-    _SIDE["proc"] = None
-    _SIDE["conn"] = None
-    _SIDE["key"] = None
-    if conn is not None:
-        try:
-            conn.send({"op": "shutdown"})
-        except Exception:
-            pass
-        try:
-            conn.close()
-        except Exception:
-            pass
-    if proc is not None:
-        proc.join(timeout=2)
-        if proc.is_alive():
-            proc.terminate()
-
-
-def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    import multiprocessing as mp
-
-    key = (str(pin.get("terminal_path") or ""), int(pin.get("login") or 0), str(pin.get("server") or ""))
-    if not key[0] or key[1] <= 0 or not key[2]:
-        raise RuntimeError("The personal login is not pinned to a terminal.")
-    with _SIDE_LOCK:
-        proc = _SIDE.get("proc")
         if _SIDE.get("key") != key or proc is None or not proc.is_alive():
             _side_close()
             ctx = mp.get_context("spawn")
@@ -474,3 +445,58 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float) ->
     say(cfg, word + " " + label + " " + str(row.get("side")) + " at " + format(entry, ".2f") + " risk " + format(risk, ".2f") + "%")
 
 
+def _pass(host: Any, cfg: dict[str, Any]) -> None:
+    route, link, bound = _book(host, cfg)
+    if route == "block" or link is None:
+        say(cfg, private_block(cfg, bound))
+        return
+    try:
+        account = link.account()
+    except Exception as exc:
+        say(cfg, "The personal terminal did not answer. " + str(exc))
+        return
+    if route == "side":
+        if not _same_pin(cfg.get("private_login"), account):
+            say(cfg, "The personal terminal login changed. Nothing sent.")
+            return
+    balance = float(account.get("balance") or 0)
+    if balance <= 0:
+        say(cfg, "No broker balance yet.")
+        return
+    risk = float(cfg.get("risk_pct") or 0)
+    if risk <= 0:
+        say(cfg, "Risk is not set.")
+        return
+    symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
+    if not symbols:
+        say(cfg, "No symbol is selected.")
+        return
+    outside = bool(cfg.get("hours")) and not in_hours()
+    if outside:
+        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
+    for symbol in symbols:
+        if outside and clock_applies(symbol):
+            _protect(link, cfg, symbol, link.positions(symbol))
+            continue
+        _one(host, link, cfg, symbol, risk)
+
+
+def _loop() -> None:
+    import time
+
+    while True:
+        host = _HOST
+        cfg = load_config()
+        if host is not None and cfg.get("armed"):
+            with _GUARD:
+                fresh = load_config()
+                if fresh.get("armed"):
+                    try:
+                        _pass(host, fresh)
+                    except Exception as exc:
+                        say(fresh, "Stopped this pass. " + str(exc))
+                    store_config(fresh)
+        time.sleep(20)
+
+
+def view(host: Any) -> dict[str, Any]:
