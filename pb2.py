@@ -499,4 +499,3 @@ def _loop() -> None:
         time.sleep(20)
 
 
-def view(host: Any) -> dict[str, Any]:
