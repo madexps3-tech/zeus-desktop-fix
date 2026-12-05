@@ -40,6 +40,8 @@ from zeus3.v19.signals_engine import (
     session_levels,
     settle_rows,
     quiet_walk,
+    attach_speed,
+    news_row,
     swings,
     place_marks,
     _headline,
@@ -175,7 +177,8 @@ tr.gone{color:#8ea3b8}
 .gone{color:#8ea3b8;text-decoration:line-through}
 .next{font-size:16px;font-weight:800;color:#e7eef5}
 td.big{font-size:15px;font-weight:800}
-.note{display:block;color:var(--muted);font-size:11px;font-weight:500;margin-top:4px}
+.aim{color:var(--good);font-size:16px;font-weight:800}
+.rest{color:#8ea3b8;font-size:11px;font-weight:600}
 #lanes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .lane{background:#0c1824;border:1px solid #24384c;border-radius:8px;padding:8px 10px}
 .lane b{display:block;letter-spacing:.08em;margin-bottom:4px}
@@ -955,7 +958,10 @@ function moneyLine(row, account, quote){
     const pct=(isFinite(risk)&&risk>0)?round2(risk*limitR):null;
     const cash=(pct!=null&&isFinite(balance)&&balance>0)?Math.round(balance*pct/100):null;
     const cashText=cash==null?"":" $"+cash;
-    return "T"+(i+1)+" "+ratio+" to "+price+cashText;
+    const nextOne=row.next!=null&&Math.abs(Number(row.next)-Number(price))<1e-4;
+    const firstOpen=row.next==null&&!((row.hit||[]).some(hit=>Math.abs(Number(hit)-Number(price))<1e-4))&&!targets.slice(0,i).some(prior=>!((row.hit||[]).some(hit=>Math.abs(Number(hit)-Number(prior))<1e-4)));
+    const cls=(nextOne||firstOpen)?"aim":"rest";
+    return `<span class="${cls}">T${i+1} ${ratio} to ${price}${cashText}</span>`;
   }).join(" · ");
 }
 function seenBag(){
@@ -1137,12 +1143,14 @@ function targetText(r){
   const prices=(r.targets&&r.targets.length)?r.targets:(r.target!=null?[r.target]:[]);
   if(!prices.length) return "—";
   const hits=r.hit||[];
+  let first=true;
   return prices.map(price=>{
     const gone=hits.some(hit=>Math.abs(Number(hit)-Number(price))<1e-4);
     const nxt=r.next!=null&&Math.abs(Number(r.next)-Number(price))<1e-4;
     if(gone) return `<span class="gone">Hit ${price}</span>`;
-    if(nxt) return `<b class="next">${price}</b>`;
-    return String(price);
+    if(nxt||(r.next==null&&first)){ first=false; return `<b class="aim">${price}</b>`; }
+    first=false;
+    return `<span class="rest">${price}</span>`;
   }).join(" · ");
 }
 function paintLanes(){
@@ -1174,7 +1182,7 @@ function noteHtml(r, late){
 }
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
-  if(r.chart==="SWEEP"||r.chart==="DOM") return "";
+  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open") return "";
   if(r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block) return "";
   if(!r.side||r.entry==null||(r.stop==null&&r.risk_stop==null)) return "";
@@ -2423,6 +2431,16 @@ def _run_manage(
             magnet_open=magnet_open,
         )
         saved["line"] = decision.get("line") or ""
+        speed_line = str(match.get("speed_line") or "") if match is not None else ""
+        if match is not None and match.get("speed_bank"):
+            decision["bank"] = True
+            decision["stop"] = None
+            if speed_line:
+                decision["line"] = speed_line
+                saved["line"] = speed_line
+        elif speed_line and speed_line not in str(saved["line"]):
+            saved["line"] = (str(saved["line"]) + " " + speed_line).strip()
+            decision["line"] = saved["line"]
         saved["risk"] = decision.get("risk")
         saved["dip"] = decision.get("dip")
         acting = managing and close
@@ -2999,6 +3017,7 @@ def _news(symbol: str) -> dict[str, Any]:
             "name": str(row.get("name") or "event"),
             "impact": str(row.get("impact") or "UNKNOWN").upper(),
             "when": ("ago " if row_seconds < 0 else "in ") + row_clock,
+            "seconds": row_seconds,
         })
     line = f"NEXT {name} {impact} {when}"
     holiday_name = str(holiday.get("name") or "HOLIDAY") if holiday else ""
@@ -3018,6 +3037,15 @@ def _news(symbol: str) -> dict[str, Any]:
         "seconds": seconds,
         "holiday": holiday_name,
         "events": events,
+        "upcoming": [
+            {
+                "name": str(row.get("name") or "event"),
+                "impact": str(row.get("impact") or "").upper(),
+                "seconds": float(row.get("seconds_from_now") or 0),
+            }
+            for row in upcoming
+            if abs(float(row.get("seconds_from_now") or 0)) <= 24 * 3600
+        ],
         "warn": warn,
         "after": _released_line(upcoming),
     }
@@ -3967,6 +3995,37 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         dom_day["idle"] = dom_reason["text"]
     _broker_protection(rows, positions)
     _present_rows(symbol, rows, positions, bid, ask, book, bars_by_chart)
+    news = _news(symbol)
+    try:
+        news_seconds = float(news.get("seconds"))
+    except (TypeError, ValueError):
+        news_seconds = None
+    spike = (
+        news_seconds is not None
+        and -60 <= news_seconds <= 0
+        and str(news.get("impact") or "").upper() == "HIGH"
+    )
+    attach_speed(symbol, rows, bars_by_chart.get("M1") or [], book, bid, ask, spread, spike)
+    bands: list[float] = []
+    for key in ("vah", "val", "poc", "unfinished_high", "unfinished_low"):
+        try:
+            price = float(book.get(key))
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            bands.append(price)
+    for row in rows:
+        for price in row.get("targets") or []:
+            try:
+                value = float(price)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                bands.append(value)
+    made = news_row(symbol, bars_by_chart.get("M1") or [], book, spread, bid, ask, news.get("upcoming"), bands)
+    if made is not None:
+        made["market"] = next((str(item.get("market") or "") for item in rows if item.get("market")), "")
+        rows.append(made)
     _run_manage(host, symbol, rows, positions, bars_by_chart, book, bid, ask)
     hot = any(
         isinstance(row, dict) and row.get("tradeable") and row.get("side") and row.get("entry") is not None
