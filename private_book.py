@@ -1055,9 +1055,14 @@ def render_page() -> str:
 <style>
 :root{--bg:#071019;--panel:#0c1824;--line:#24384c;--text:#e7eef5;--muted:#8ea3b8;--good:#67d6a3;--bad:#ef7f88}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,sans-serif}
-header{display:flex;gap:14px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
-a{color:#9fb3c8;text-decoration:none;font-size:12px;font-weight:800}
-h1{font-size:16px;margin:0;letter-spacing:.08em}
+header,h1{font-size:16px;margin:0;letter-spacing:.08em}
+.appbar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:#071019;position:sticky;top:0}
+.brand{font-weight:900;letter-spacing:.16em;margin-right:10px}
+.tab{background:#10202e;color:#c5d4e2;border:1px solid #34506a;border-radius:6px;padding:8px 16px;font-weight:800}
+.tab.on{color:#fff;border-color:var(--good)}
+#frame{display:none;border:0;background:#071019;width:100%;height:calc(100vh - 49px)}
+body.framed main{display:none}
+body.framed #frame{display:block}
 main{display:grid;grid-template-columns:380px 1fr;gap:12px;padding:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
 label{display:block;color:var(--muted);font-size:12px;margin:10px 0 4px}
@@ -1071,21 +1076,25 @@ button.on{border-color:var(--good);color:var(--good)}
 table{width:100%;border-collapse:collapse;font:12px Consolas,monospace}
 td{padding:6px;border-top:1px solid #1a2c3c}
 </style></head><body>
-<header>
-  <a href="/v19/chart">CHART</a>
-  <a href="/v19/signals">SIGNALS</a>
-  <a href="/v19/auto">AUTO</a>
-  <a href="/v19/ftmo">FTMO</a>
-  <h1>PRIVATE</h1><span class="muted" id="arm">OFF</span>
+<header class="appbar">
+  <span class="brand">ZEUS</span>
+  <button type="button" class="tab on" id="tab-private" onclick="showTab('private')">Private</button>
+  <button type="button" class="tab" id="tab-desk" onclick="showTab('desk')">Desk</button>
+  <button type="button" class="tab" id="tab-ftmo" onclick="showTab('ftmo')">FTMO</button>
+  <span class="muted" id="arm">OFF</span>
 </header>
+<iframe id="frame" title="ZEUS"></iframe>
 <main>
   <section>
     <div class="card">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
-      <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
+      <details>
+        <summary>How this book trades</summary>
+        <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
+        <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
+      </details>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
@@ -1121,6 +1130,24 @@ td{padding:6px;border-top:1px solid #1a2c3c}
 </main>
 <script>
 let state=null;
+function showTab(name){
+  document.querySelectorAll(".tab").forEach(btn=>btn.classList.toggle("on", btn.id==="tab-"+name));
+  const frame=document.getElementById("frame");
+  if(name==="private"){
+    document.body.classList.remove("framed");
+    return;
+  }
+  document.body.classList.add("framed");
+  const src=name==="desk"?"/v19/signals":"/v19/ftmo";
+  if(frame.getAttribute("src")!==src) frame.src=src;
+  frame.onload=function(){
+    try{
+      const doc=frame.contentDocument;
+      if(!doc) return;
+      doc.querySelectorAll("header").forEach(el=>{el.style.display="none"});
+    }catch(e){}
+  };
+}
 function money(n){return n==null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:0})}
 function setRisk(n){document.getElementById("risk").value=n}
 function folderOf(path){const bits=String(path||"").replaceAll("\\","/").split("/").filter(Boolean);return bits.length>1?bits[bits.length-2]:(bits[0]||"")}
