@@ -1445,12 +1445,19 @@ def _fix_buy_side() -> None:
         print("No page to correct the buy side.", flush=True)
         return
     text = page.read_text(encoding="utf-8")
-    bad = 'buy = int(getattr(pos, "type_code", 1) or 1) == 0'
-    good = 'buy = int(getattr(pos, "type_code", 1)) == 0'
-    if bad not in text:
+    swaps = (
+        ('buy = int(getattr(pos, "type", 1) or 1) == 0', 'buy = int(getattr(pos, "type", 1)) == 0'),
+        ('buy = int(getattr(pos, "type_code", 1) or 1) == 0', 'buy = int(getattr(pos, "type_code", 1)) == 0'),
+    )
+    changed = False
+    for bad, good in swaps:
+        if bad in text:
+            text = text.replace(bad, good)
+            changed = True
+    if not changed:
         print("A buy is already read as a buy.", flush=True)
         return
-    page.write_text(text.replace(bad, good), encoding="utf-8")
+    page.write_text(text, encoding="utf-8")
     print("A bitcoin buy is no longer treated as a sell.", flush=True)
 
 
