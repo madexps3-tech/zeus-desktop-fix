@@ -204,9 +204,12 @@ def book_route(cfg: dict[str, Any], bound: dict[str, Any]) -> str:
     pin = cfg.get("private_login")
     if not isinstance(pin, dict):
         return "block"
-    same = _same_pin(pin, bound) and _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or ""))
+    same_path = _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or ""))
+    same = _same_pin(pin, bound) and same_path
     if same:
         return "host"
+    if same_path:
+        return "block"
     if str(pin.get("terminal_path") or ""):
         return "side"
     return "block"
