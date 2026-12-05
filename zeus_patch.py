@@ -1439,6 +1439,70 @@ PLACE_FN = 'def _place_with_chart(worker: Any, symbol: str, order_type: str, ent
 
 NEW_SEND = 'def _send_on_connected_terminal(worker: MT5ReadWorker, request: dict[str, Any]) -> dict[str, Any]:\n    """Send on the terminal that already has the prices. A second link is refused by MetaTrader."""\n    mt5 = worker._ready()\n    symbol = str(request.get("symbol") or "")\n    info = mt5.symbol_info(symbol) if symbol else None\n    if symbol and info is None:\n        raise RuntimeError(symbol + " is not on this terminal.")\n    if symbol:\n        try:\n            mt5.symbol_select(symbol, True)\n        except Exception:\n            pass\n        digits = int(getattr(info, "digits", 2) or 2)\n        point = float(getattr(info, "point", 0) or 0)\n        for key in ("price", "sl", "tp"):\n            if request.get(key) not in {None, ""}:\n                request[key] = round(float(request[key]), digits)\n        if float(request.get("tp") or 0) <= 0:\n            request.pop("tp", None)\n        if float(request.get("sl") or 0) <= 0:\n            request.pop("sl", None)\n        tick = mt5.symbol_info_tick(symbol)\n        if tick is not None and point > 0 and "deviation" in request:\n            spread = abs(float(getattr(tick, "ask", 0) or 0) - float(getattr(tick, "bid", 0) or 0))\n            request["deviation"] = max(int(request.get("deviation") or 0), int(spread / point * 3), 100)\n    invalid_fill = int(getattr(mt5, "TRADE_RETCODE_INVALID_FILL", 10030))\n    invalid_request = int(getattr(mt5, "TRADE_RETCODE_INVALID", 10013))\n    done = {\n        int(getattr(mt5, "TRADE_RETCODE_DONE", 10009)),\n        int(getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010)),\n        int(getattr(mt5, "TRADE_RETCODE_PLACED", 10008)),\n    }\n    deal = int(request.get("action") or 0) == int(getattr(mt5, "TRADE_ACTION_DEAL", 1))\n    modes: list[int | None] = [None]\n    if deal:\n        fok = int(getattr(mt5, "ORDER_FILLING_FOK", 0))\n        ioc = int(getattr(mt5, "ORDER_FILLING_IOC", 1))\n        ret = int(getattr(mt5, "ORDER_FILLING_RETURN", 2))\n        flags = int(getattr(info, "filling_mode", 0) or 0) if info is not None else 0\n        execution = int(getattr(info, "trade_exemode", -1) or -1) if info is not None else -1\n        market = int(getattr(mt5, "SYMBOL_TRADE_EXECUTION_MARKET", -99991))\n        if execution == market:\n            modes = []\n            if flags & int(getattr(mt5, "SYMBOL_FILLING_IOC", 2)):\n                modes.append(ioc)\n            if flags & int(getattr(mt5, "SYMBOL_FILLING_FOK", 1)):\n                modes.append(fok)\n            modes.extend([ioc, fok])\n        else:\n            modes = [ret, ioc, fok]\n        unique: list[int | None] = []\n        for mode in modes:\n            if mode not in unique:\n                unique.append(mode)\n        modes = unique or [ioc, fok, ret]\n    last = None\n    for mode in modes:\n        trial = dict(request)\n        if mode is not None:\n            trial["type_filling"] = int(mode)\n        last = mt5.order_send(trial)\n        if last is None:\n            continue\n        code = int(getattr(last, "retcode", -1))\n        if code in done or code not in {invalid_fill, invalid_request}:\n            break\n    if last is None:\n        raise RuntimeError("The broker did not answer. " + str(mt5.last_error()))\n    return {\n        "retcode": int(getattr(last, "retcode", -1)),\n        "comment": str(getattr(last, "comment", "") or ""),\n        "order": int(getattr(last, "order", 0) or 0),\n        "deal": int(getattr(last, "deal", 0) or 0),\n        "volume": float(getattr(last, "volume", 0) or request.get("volume") or 0),\n    }\n\n\n'
 
+def _accept_private_flag() -> None:
+    path = Path("src") / "zeus3" / "chart" / "runtime.py"
+    if not path.is_file():
+        print("No order file for the private flag.", flush=True)
+        return
+    text = path.read_text(encoding="utf-8")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    start = text.find("    def execute_owner_order_clean(")
+    if start < 0:
+        print("Could not find the private order function.", flush=True)
+        return
+    end = text.find(newline + "    def ", start + 10)
+    if end < 0:
+        end = len(text)
+    body = text[start:end]
+    changed = False
+    if "private_account" not in body:
+        signed = "        owner_note: str = \"\"," + newline
+        bare = "        owner_note: str = \"\"" + newline
+        if signed in body:
+            body = body.replace(
+                signed,
+                signed + "        private_account: bool = False," + newline,
+                1,
+            )
+            changed = True
+        elif bare in body:
+            body = body.replace(
+                bare,
+                "        owner_note: str = \"\"," + newline + "        private_account: bool = False," + newline,
+                1,
+            )
+            changed = True
+        else:
+            print("Could not add the private flag.", flush=True)
+            return
+    anchor = "        controls = self._owner_manual_controls_snapshot()" + newline
+    if "if private_account:" not in body and anchor in body:
+        body = body.replace(
+            anchor,
+            anchor
+            + "        if private_account:" + newline
+            + "            controls = dict(controls)" + newline
+            + "            asked = float(requested_risk_pct or 0.0)" + newline
+            + "            single = max(float(controls[\"max_single_trade_risk_pct\"]), asked)" + newline
+            + "            controls[\"max_single_trade_risk_pct\"] = single" + newline
+            + "            controls[\"max_total_open_unprotected_risk_pct\"] = max(" + newline
+            + "                float(controls[\"max_total_open_unprotected_risk_pct\"])," + newline
+            + "                single * 9.0," + newline
+            + "            )" + newline
+            + "            controls[\"max_daily_loss_pct\"] = None" + newline
+            + "            controls[\"daily_profit_stop_pct\"] = None" + newline
+            + "            controls[\"max_account_drawdown_pct\"] = None" + newline
+            + "            controls[\"private_account\"] = True" + newline,
+            1,
+        )
+        changed = True
+    if not changed:
+        print("The private book can already send.", flush=True)
+        return
+    path.write_bytes((text[:start] + body + text[end:]).encode("utf-8"))
+    print("The private book can send on the personal account.", flush=True)
+
+
 def _wire_live_terminal() -> None:
     """Orders use the MetaTrader link that already feeds the chart."""
     root = Path("src") / "zeus3"
@@ -1539,4 +1603,5 @@ def _wire_live_terminal() -> None:
         print("Could not find the new-order path.", flush=True)
 
 
+_accept_private_flag()
 _wire_live_terminal()
