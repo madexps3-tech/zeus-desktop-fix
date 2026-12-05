@@ -958,6 +958,8 @@ function moneyLine(row, account, quote){
     const pct=(isFinite(risk)&&risk>0)?round2(risk*limitR):null;
     const cash=(pct!=null&&isFinite(balance)&&balance>0)?Math.round(balance*pct/100):null;
     const cashText=cash==null?"":" $"+cash;
+    const gone=(row.hit||[]).some(hit=>Math.abs(Number(hit)-Number(price))<1e-4);
+    if(gone) return `<span class="gone">T${i+1} ${ratio} to ${price}${cashText}</span>`;
     const nextOne=row.next!=null&&Math.abs(Number(row.next)-Number(price))<1e-4;
     const firstOpen=row.next==null&&!((row.hit||[]).some(hit=>Math.abs(Number(hit)-Number(price))<1e-4))&&!targets.slice(0,i).some(prior=>!((row.hit||[]).some(hit=>Math.abs(Number(hit)-Number(prior))<1e-4)));
     const cls=(nextOne||firstOpen)?"aim":"rest";
@@ -2353,6 +2355,7 @@ def _run_manage(
     book: dict[str, Any],
     bid: float,
     ask: float,
+    spike: bool = False,
 ) -> None:
     """Move the stop when manage is on. The close warning is sent either way."""
     if not positions:
@@ -2370,6 +2373,8 @@ def _run_manage(
         match = None
         nearest = None
         for row in rows:
+            if str(row.get("chart") or "") == "NEWS":
+                continue
             if str(row.get("side") or "") != side or row.get("entry") is None:
                 continue
             try:
@@ -2441,6 +2446,11 @@ def _run_manage(
         elif speed_line and speed_line not in str(saved["line"]):
             saved["line"] = (str(saved["line"]) + " " + speed_line).strip()
             decision["line"] = saved["line"]
+        if spike and decision.get("stop") is not None:
+            decision["stop"] = None
+            if str(decision.get("line") or "").startswith("Move to break even"):
+                decision["line"] = "The spike is not a trade. The stop stays."
+                saved["line"] = decision["line"]
         saved["risk"] = decision.get("risk")
         saved["dip"] = decision.get("dip")
         acting = managing and close
@@ -3996,15 +4006,17 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     _broker_protection(rows, positions)
     _present_rows(symbol, rows, positions, bid, ask, book, bars_by_chart)
     news = _news(symbol)
-    try:
-        news_seconds = float(news.get("seconds"))
-    except (TypeError, ValueError):
-        news_seconds = None
-    spike = (
-        news_seconds is not None
-        and -60 <= news_seconds <= 0
-        and str(news.get("impact") or "").upper() == "HIGH"
-    )
+    spike = False
+    for item in news.get("upcoming") or []:
+        if str(item.get("impact") or "").upper() != "HIGH":
+            continue
+        try:
+            item_seconds = float(item.get("seconds"))
+        except (TypeError, ValueError):
+            continue
+        if -60 <= item_seconds <= 0:
+            spike = True
+            break
     attach_speed(symbol, rows, bars_by_chart.get("M1") or [], book, bid, ask, spread, spike)
     bands: list[float] = []
     for key in ("vah", "val", "poc", "unfinished_high", "unfinished_low"):
@@ -4026,7 +4038,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if made is not None:
         made["market"] = next((str(item.get("market") or "") for item in rows if item.get("market")), "")
         rows.append(made)
-    _run_manage(host, symbol, rows, positions, bars_by_chart, book, bid, ask)
+    _run_manage(host, symbol, rows, positions, bars_by_chart, book, bid, ask, spike)
     hot = any(
         isinstance(row, dict) and row.get("tradeable") and row.get("side") and row.get("entry") is not None
         for row in rows

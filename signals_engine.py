@@ -3286,23 +3286,23 @@ def speed_read(
     at_least_1r = risk > 0 and traveled + 1e-9 >= risk
     book_against = isinstance(longer, float) and abs(longer) >= 10 and ((side == "BUY" and longer < 0) or (side == "SELL" and longer > 0))
     five_against = isinstance(short, float) and abs(short) >= 10 and ((side == "BUY" and short < 0) or (side == "SELL" and short > 0))
-    forming_against = forming_net is not None and forming_net < 0 and abs(forming_net) + 1e-9 < floor
     leaving = five_against and forming_net is not None and forming_net < 0 and against + 1e-9 < fast
     gap_text = f" The target is {_px(gap)} away." if gap is not None else ""
+    stop_words = " The stop is still the exit." if risk > 0 else ""
     if untrusted:
         return f"The last minute moved {_px(moved)}.{gap_text} The book is not trusted.", False
     if chart != "SWING" and at_least_1r and book_against and against + 1e-9 >= fast:
         return f"The last minute moved {_px(against)} against it. Bank.", True
     if against + 1e-9 >= fast:
-        return f"The last minute moved {_px(against)} against it. The stop is still the exit.", False
-    if favor + 1e-9 >= fast and gap is not None and favor > gap:
-        return "It is pushing into the target. Hold.", False
+        return f"The last minute moved {_px(against)} against it.{stop_words}", False
     if forming_net is not None and abs(forming_net) + 1e-9 < floor and book_against:
         return "The book is hitting and the price has not left.", False
     if leaving:
         return "It is leaving.", False
+    if favor + 1e-9 >= fast and gap is not None and favor > gap:
+        return "It is pushing into the target. Hold.", False
     if favor + 1e-9 < floor and against + 1e-9 < floor:
-        return "This minute is a grind. Hold. The stop is still the exit.", False
+        return ("This minute is a grind. Hold." + stop_words, False)
     return f"The last minute moved {_px(moved)}.{gap_text}", False
 
 
@@ -3324,12 +3324,19 @@ def attach_speed(
         row["speed_line"] = sentence
         if not sentence:
             continue
+        old = str(row.get("guide") or "").strip()
         note = str(row.get("note") or "").strip()
+        if bank:
+            row["guide"] = sentence
+            if old and note.endswith(old):
+                note = note[: -len(old)].rstrip()
         if sentence not in note:
-            row["note"] = (note + " " + sentence).strip()
-        guide = str(row.get("guide") or "").strip()
-        if sentence not in guide:
-            row["guide"] = (guide + " " + sentence).strip()
+            note = (note + " " + sentence).strip()
+        row["note"] = note
+        if not bank:
+            guide = str(row.get("guide") or "").strip()
+            if sentence not in guide:
+                row["guide"] = (guide + " " + sentence).strip()
 
 
 def news_row(
@@ -3412,9 +3419,6 @@ def news_row(
     spike_low = min((_num(bar, "low") for bar in spike_bars), default=box_low)
     broke_high = spike_high > box_high + 1e-9
     broke_low = spike_low < box_low - 1e-9
-    latest = after[-1]
-    close = _num(latest, "close")
-    inside = box_low - 1e-9 <= close <= box_high + 1e-9
     floor = float(BE_MOVE.get(symbol) or 0.0)
     short, longer = _clocks(book)
     untrusted = (short is None or short == 0.0) and (longer is None or longer == 0.0)
@@ -3447,38 +3451,56 @@ def news_row(
         elif not agrees:
             reason = "The book does not agree."
         if reason:
-            base["note"] = f"{chosen['name']}. {kind}. Entry {_px(entry)}. Stop {_px(stop)}. Target {_px(target)}. {reason} Not a trade."
+            extra = " The book is not trusted." if untrusted and reason != "The book is not trusted." else ""
+            base["note"] = f"{chosen['name']}. {kind}. Entry {_px(entry)}. Stop {_px(stop)}. Target {_px(target)}. {reason}{extra} Not a trade."
             return base
         base["note"] = f"{chosen['name']}. {kind}. Entry {_px(entry)}. Stop {_px(stop)}. Target {_px(target)}. The book agrees. Not a button."
         return base
 
-    if inside and broke_high != broke_low:
-        if broke_high:
-            return finish("SELL", close, spike_high, box_low, "The close is back inside")
-        return finish("BUY", close, spike_low, box_high, "The close is back inside")
-    outside: list[tuple[str, float]] = []
-    for bar in after:
-        price = _num(bar, "close")
-        if price > box_high:
-            outside.append(("BUY", price))
-        elif price < box_low:
-            outside.append(("SELL", price))
-        else:
-            outside.append(("", price))
-    for index in range(len(outside) - 1):
-        side, first = outside[index]
-        nxt, second = outside[index + 1]
-        if side and side == nxt:
-            if side == "BUY":
-                target = min((price for price in (bands or []) if price > second), default=None)
+    def placed(price: float) -> str:
+        if price > box_high + 1e-9:
+            return "BUY"
+        if price < box_low - 1e-9:
+            return "SELL"
+        return ""
+
+    tagged = [(placed(_num(bar, "close")), _num(bar, "close")) for bar in after]
+    latest_side = tagged[-1][0]
+    if latest_side:
+        start = len(tagged) - 1
+        while start > 0 and tagged[start - 1][0] == latest_side:
+            start -= 1
+        if len(tagged) - start >= 2:
+            entry = tagged[start + 1][1]
+            if latest_side == "BUY":
+                target = min((price for price in (bands or []) if price > entry), default=None)
                 stop = box_low
             else:
-                target = max((price for price in (bands or []) if price < second), default=None)
+                target = max((price for price in (bands or []) if price < entry), default=None)
                 stop = box_high
-            return finish(side, second, stop, target, "Two closes are still outside")
+            return finish(latest_side, entry, stop, target, "Two closes are still outside")
+        base["note"] = (
+            f"{chosen['name']}. The box is {_px(box_low)} to {_px(box_high)}. "
+            "The second close is not there yet. Not an order."
+        )
+        return base
+    if broke_high != broke_low:
+        start = len(tagged) - 1
+        while start > 0 and tagged[start - 1][0] == "":
+            start -= 1
+        entry = tagged[start][1]
+        if broke_high:
+            return finish("SELL", entry, spike_high, box_low, "The close is back inside")
+        return finish("BUY", entry, spike_low, box_high, "The close is back inside")
+    if broke_high and broke_low:
+        base["note"] = (
+            f"{chosen['name']}. The box is {_px(box_low)} to {_px(box_high)}. "
+            "Both sides of the box broke. Not a trade."
+        )
+        return base
     base["note"] = (
         f"{chosen['name']}. The box is {_px(box_low)} to {_px(box_high)}. "
-        "The second close is not there yet. Not an order."
+        "No side of the box broke. Not an order."
     )
     return base
 
