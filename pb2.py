@@ -75,20 +75,27 @@ class _HostBook:
 
     def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0) -> dict[str, Any]:
         from zeus3.contracts.market_data import Timeframe
+        import inspect
 
-        return self.host.runtime.execute_owner_order_clean(
-            symbol=broker or symbol,
-            timeframe=Timeframe.M1,
-            order_type=kind,
-            requested_entry=planned,
-            stop=float(stop),
-            targets=(float(target),),
-            target_specs=(),
-            requested_risk_pct=float(risk),
-            horizon_lane="INTRADAY",
-            owner_note="ZEUS PRIVATE " + symbol,
-            private_account=True,
-        )
+        kwargs = {
+            "symbol": broker or symbol,
+            "timeframe": Timeframe.M1,
+            "order_type": kind,
+            "requested_entry": planned,
+            "stop": float(stop),
+            "targets": (float(target),),
+            "target_specs": (),
+            "requested_risk_pct": float(risk),
+            "horizon_lane": "INTRADAY",
+            "owner_note": "ZEUS PRIVATE " + symbol,
+        }
+        fn = self.host.runtime.execute_owner_order_clean
+        try:
+            if "private_account" in inspect.signature(fn).parameters:
+                kwargs["private_account"] = True
+        except (TypeError, ValueError):
+            pass
+        return fn(**kwargs)
 
 
 class _SideBook:
