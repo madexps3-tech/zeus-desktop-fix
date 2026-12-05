@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from datetime import datetime
@@ -196,80 +197,239 @@ def _book_positions(host: Any, symbol: str) -> list[dict[str, Any]]:
     return rows
 
 
-def stop_distance(entry: float, stop: float) -> float:
-    return abs(float(entry) - float(stop))
+def book_route(cfg: dict[str, Any], bound: dict[str, Any]) -> str:
+    """Host when this window is the personal login. Side when that login is another terminal."""
+    pin = cfg.get("private_login")
+    if not isinstance(pin, dict):
+        return "block"
+    same = _same_pin(pin, bound) and _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or ""))
+    if same:
+        return "host"
+    if str(pin.get("terminal_path") or ""):
+        return "side"
+    return "block"
 
 
-def bank_price(side: str, entry: float, target: float) -> float | None:
-    """Ninety percent of the way from the entry to the first target."""
-    entry = float(entry)
-    target = float(target)
-    if side == "BUY" and target <= entry:
-        return None
-    if side == "SELL" and target >= entry:
-        return None
-    if side not in {"BUY", "SELL"}:
-        return None
-    return entry + (target - entry) * BANK
+def challenge_decision(cfg: dict[str, Any], bound: dict[str, Any]) -> str | None:
+    """The challenge auto stays on its own login. It never sends on the private one."""
+    private = cfg.get("private_login")
+    pin = cfg.get("challenge_login")
+    on_private = _same_pin(private, bound) and _same_path(
+        str(private.get("terminal_path") or "") if isinstance(private, dict) else "",
+        str(bound.get("terminal_path") or ""),
+    )
+    if isinstance(pin, dict):
+        on_challenge = _same_pin(pin, bound) and _same_path(
+            str(pin.get("terminal_path") or ""),
+            str(bound.get("terminal_path") or ""),
+        )
+        if on_challenge:
+            return None
+        if on_private:
+            return "This login is the private book. The challenge auto will not send here."
+        return (
+            "Challenge auto is pinned to "
+            + str(pin.get("login"))
+            + ". This window is on "
+            + str(bound.get("login") or "no login")
+            + ". Nothing sent."
+        )
+    if on_private:
+        return "This login is the private book. The challenge auto will not send here."
+    return None
 
 
-def order_plan(
-    side: str,
-    entry: float,
-    stop: float,
-    bid: float | None,
-    ask: float | None,
-) -> tuple[str | None, float | None]:
-    """Limit at the signal while it is still there. If price is already better, take that. Never pay up."""
-    if side == "BUY" and ask is not None:
-        if float(ask) <= float(stop):
-            return None, None
-        if float(entry) < float(ask):
-            return "BUY_LIMIT", float(entry)
-        return "MARKET_BUY", None
-    if side == "SELL" and bid is not None:
-        if float(bid) >= float(stop):
-            return None, None
-        if float(entry) > float(bid):
-            return "SELL_LIMIT", float(entry)
-        return "MARKET_SELL", None
-    return None, None
+def challenge_block(host: Any) -> str | None:
+    return challenge_decision(load_config(), _bound(host))
 
 
-def clock_applies(symbol: str) -> bool:
-    """The 6pm to 3am window is gold's. Bitcoin made half its week outside it."""
-    return symbol != "BTCUSD"
-
-
-def in_hours(moment: datetime | None = None) -> bool:
-    """6pm to 3am, New Zealand. The gold week lived in that window."""
-    moment = moment or datetime.now(NZ)
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=NZ)
-    else:
-        moment = moment.astimezone(NZ)
-    return moment.hour >= 18 or moment.hour < 3
-
-
-def row_ok(row: dict[str, Any], min_stop: float) -> bool:
-    chart = str(row.get("chart") or "")
-    reason = str(row.get("reason") or "")
-    if (chart, reason) not in ROWS:
-        return False
-    if not row.get("tradeable") or not row.get("button"):
-        return False
-    if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
-        return False
-    if str(row.get("side") or "") not in {"BUY", "SELL"}:
-        return False
+def _challenge_risk() -> dict[str, Any]:
     try:
-        entry = float(row.get("entry"))
-        stop = float(row.get("risk_stop") or row.get("stop"))
-        target = float((row.get("targets") or [row.get("target")])[0])
-    except (TypeError, ValueError, IndexError):
-        return False
-    if stop_distance(entry, stop) + 1e-9 < float(min_stop):
-        return False
-    return bank_price(str(row.get("side")), entry, target) is not None
+        raw = json.loads((Path.cwd() / "zeus_auto.json").read_text(encoding="utf-8"))
+    except Exception:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    unit = "pct" if str(raw.get("unit")) == "pct" else "usd"
+    try:
+        risk = float(raw.get("risk") or 0)
+    except (TypeError, ValueError):
+        risk = 0.0
+    try:
+        cap = float(raw.get("max_risk") or 0)
+    except (TypeError, ValueError):
+        cap = 0.0
+    return {"armed": bool(raw.get("armed")), "unit": unit, "risk": risk, "max_risk": cap}
+
+
+def _floor_step(volume: float, step: float) -> float:
+    if step <= 0:
+        return float(volume)
+    count = math.floor((float(volume) + 1e-12) / float(step))
+    return round(count * float(step), 8)
+
+
+def _terminal_main(conn: Any, terminal_path: str, login: int, server: str) -> None:
+    """One MetaTrader terminal in this process. The window keeps the other."""
+    try:
+        from zeus2.execution.mt5_native import MetaTrader5Native
+        from zeus2.execution.orders import OrderRecord, OrderType
+    except Exception as exc:
+        conn.send({"ok": False, "error": str(exc)})
+        return
+    native = MetaTrader5Native()
+    if not native.initialize(path=str(terminal_path)):
+        conn.send({"ok": False, "error": "Could not open that MetaTrader."})
+        return
+    try:
+        identity = native.account_identity()
+        if int(identity.login) != int(login) or str(identity.server) != str(server):
+            conn.send({"ok": False, "error": "That terminal is " + str(identity.login) + ", not " + str(login) + "."})
+            return
+        conn.send({"ok": True})
+        while True:
+            request = conn.recv()
+            if not isinstance(request, dict) or request.get("op") == "shutdown":
+                conn.send({"ok": True, "result": {"closed": True}})
+                break
+            try:
+                conn.send({"ok": True, "result": _terminal_op(native, str(request.get("op") or ""), dict(request.get("payload") or {}), OrderRecord, OrderType)})
+            except Exception as exc:
+                conn.send({"ok": False, "error": str(exc)})
+    except EOFError:
+        pass
+    finally:
+        try:
+            native.shutdown()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _terminal_symbol(native: Any, symbol: str) -> str:
+    name = str(symbol or "").upper()
+    info = native.mt5.symbol_info(name)
+    if info is not None:
+        if not getattr(info, "visible", True):
+            native.mt5.symbol_select(name, True)
+        return name
+    rows = native.mt5.symbols_get() or ()
+    for row in rows:
+        broker = str(getattr(row, "name", "") or "")
+        if broker.upper().startswith(name):
+            native.mt5.symbol_select(broker, True)
+            return broker
+    raise RuntimeError(name + " is not on this terminal.")
+
+
+def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: Any, order_type: Any) -> dict[str, Any]:
+    mt5 = native.mt5
+    if op == "account":
+        info = mt5.account_info()
+        if info is None:
+            raise RuntimeError("No account on that terminal.")
+        return {
+            "login": int(info.login),
+            "server": str(info.server),
+            "company": str(getattr(info, "company", "") or ""),
+            "balance": float(info.balance),
+            "equity": float(info.equity),
+        }
+    symbol = str(payload.get("symbol") or "")
+    if op == "quote":
+        broker = _terminal_symbol(native, symbol)
+        quote = native.quote(broker)
+        return {"bid": float(quote.bid), "ask": float(quote.ask), "broker": broker}
+    if op == "positions":
+        broker = _terminal_symbol(native, symbol)
+        found = []
+        for row in mt5.positions_get(symbol=broker) or ():
+            side = "BUY" if int(getattr(row, "type", 1)) == 0 else "SELL"
+            entry = float(getattr(row, "price_open", 0) or 0)
+            stop = float(getattr(row, "sl", 0) or 0)
+            protected = stop > 0 and entry > 0 and (stop <= entry if side == "SELL" else stop >= entry)
+            found.append({
+                "ticket": int(row.ticket),
+                "side": side,
+                "volume": float(row.volume),
+                "price_open": entry,
+                "stop_loss": stop,
+                "profit": float(getattr(row, "profit", 0) or 0),
+                "symbol": symbol,
+                "protected": protected,
+            })
+        return {"rows": found}
+    if op == "alive":
+        found = mt5.orders_get(ticket=int(payload.get("ticket") or 0))
+        return {"alive": bool(found)}
+    if op == "cancel":
+        result = native.cancel_pending(int(payload.get("ticket") or 0))
+        return {"ok": bool(result.success), "reason": str(result.comment or "")}
+    if op == "protect":
+        result = native.modify_position(int(payload.get("ticket") or 0), stop_loss=float(payload.get("stop")), take_profit=None)
+        return {"ok": bool(result.success), "reason": str(result.comment or "")}
+    if op != "send":
+        raise RuntimeError("Unknown terminal request.")
+    broker = _terminal_symbol(native, symbol)
+    quote = native.quote(broker)
+    bid, ask = float(quote.bid), float(quote.ask)
+    side = str(payload.get("side") or "")
+    kind, planned = order_plan(side, float(payload.get("entry")), float(payload.get("stop")), bid, ask)
+    if kind is None or planned is None and kind not in {"MARKET_BUY", "MARKET_SELL"}:
+        raise RuntimeError("Price is through the stop. Nothing sent.")
+    if kind in {"BUY_STOP", "SELL_STOP"}:
+        raise RuntimeError("PRIVATE_WILL_NOT_CHASE")
+    info = mt5.symbol_info(broker)
+    digits = int(getattr(info, "digits", 2) or 2)
+    entry = ask if kind == "MARKET_BUY" else bid if kind == "MARKET_SELL" else round(float(planned), digits)
+    stop = round(float(payload.get("stop")), digits)
+    target = round(float(payload.get("target")), digits)
+    account = mt5.account_info()
+    equity = float(getattr(account, "equity", 0) or 0)
+    risk_pct = float(payload.get("risk_pct") or 0)
+    loss = native.order_calc_loss_per_lot(broker, side, float(entry), float(stop))
+    if loss <= 0 or equity <= 0 or risk_pct <= 0:
+        raise RuntimeError("Could not size the order on that account.")
+    limits = native.volume_limits(broker)
+    volume = _floor_step((equity * risk_pct / 100.0) / loss, float(limits.step))
+    if volume < float(limits.minimum):
+        raise RuntimeError("The risk is below this terminal's minimum lot.")
+    if volume > float(limits.maximum):
+        volume = float(limits.maximum)
+    chosen = {
+        "MARKET_BUY": order_type.MARKET_BUY,
+        "MARKET_SELL": order_type.MARKET_SELL,
+        "BUY_LIMIT": order_type.BUY_LIMIT,
+        "SELL_LIMIT": order_type.SELL_LIMIT,
+    }.get(kind)
+    if chosen is None:
+        raise RuntimeError("PRIVATE_WILL_NOT_CHASE")
+    order = order_record(
+        order_id="private",
+        lane_id="PRIVATE",
+        provider_id="PRIVATE",
+        source_message_id="private",
+        symbol=symbol,
+        order_type=chosen,
+        volume=float(volume),
+        entry_price=float(entry),
+        stop_loss=float(stop),
+        take_profits=(float(target),),
+    )
+    result = native.send_new_order(order, broker, magic=22004021, comment="ZEUS PRIVATE", take_profit=float(target))
+    ticket = int(result.order_id or 0)
+    return {
+        "submitted": bool(result.success),
+        "blockers": [] if result.success else [str(result.comment or "the broker did not accept")],
+        "execution": {"broker_result": {"order_id": ticket}},
+        "word": "LIMIT" if planned is not None else "MARKET",
+    }
+
+
+_SIDE_LOCK = threading.Lock()
+_SIDE: dict[str, Any] = {"proc": None, "conn": None, "key": None}
 
 
