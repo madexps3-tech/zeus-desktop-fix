@@ -90,6 +90,8 @@ def view(host: Any) -> dict[str, Any]:
         "symbols": cfg["symbols"],
         "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
         "hours": cfg["hours"],
+        "vps": cfg["vps"],
+        "sierra": [sierra_status(symbol) for symbol in cfg["symbols"]],
         "session_open": in_hours(),
         "account": account,
         "attached": bound,
@@ -138,6 +140,8 @@ td{padding:6px;border-top:1px solid #1a2c3c}
   <section>
     <div class="card">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
+      <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
+      <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
       <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
       <label>TERMINALS</label>
@@ -145,6 +149,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <label>SYMBOLS</label>
       <div id="pairs"></div>
       <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
+      <input id="vps" type="checkbox" hidden>
       <label>RISK, PERCENT OF THE PERSONAL ACCOUNT</label>
       <input id="risk" value="1">
       <div class="risks">
@@ -183,6 +188,7 @@ function formBody(armed){
     armed: armed==null?!!(state&&state.armed):armed,
     symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
     hours: document.getElementById("hours").checked,
+    vps: document.getElementById("vps").checked,
     risk_pct: Number(document.getElementById("risk").value),
     max_open: Number(document.getElementById("max").value)
   };
@@ -239,6 +245,13 @@ async function refresh(){
   const btn=document.getElementById("armbtn");
   btn.textContent=state.armed?"PRIVATE ON":"PRIVATE OFF";
   btn.className=state.armed?"on":"";
+  const vps=document.getElementById("vpsbtn");
+  vps.textContent=state.vps?"VPS ON":"VPS OFF";
+  vps.className=state.vps?"on":"";
+  const feed=(state.sierra||[]).map(row=>row.symbol+" "+(row.live?"live":"not writing")).join(" · ");
+  document.getElementById("sierra").textContent=state.vps
+    ?(feed?("This machine stays on. "+feed+". Private sends only while that file is live."):"This machine stays on. No Sierra file yet.")
+    :"VPS is off. Turn it on only on the computer that stays on with Sierra. It does not rent a computer.";
   if(!document.getElementById("pairs").childElementCount){
     document.getElementById("pairs").innerHTML=(state.choices||[]).map(p=>`<div class="pair"><b>${p.label}</b><input type="checkbox" data-symbol="${p.symbol}" ${state.symbols.includes(p.symbol)?"checked":""}></div>`).join("");
   }
@@ -246,6 +259,7 @@ async function refresh(){
     document.getElementById("risk").value=state.risk_pct;
     document.getElementById("max").value=state.max_open;
     document.getElementById("hours").checked=!!state.hours;
+    document.getElementById("vps").checked=!!state.vps;
   }
   const acct=state.account||{};
   const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
@@ -267,6 +281,10 @@ async function save(armed){
   await refresh();
 }
 function arm(){save(!(state&&state.armed))}
+function toggleVps(){
+  document.getElementById("vps").checked=!(state&&state.vps);
+  save(state&&state.armed);
+}
 refresh();
 setInterval(refresh, 3000);
 </script></body></html>"""
@@ -319,6 +337,10 @@ async def private_save(host: Any, request: Any) -> Any:
             say(cfg, "Pick the personal login before Private can turn on.")
         cfg["symbols"] = [str(name).upper() for name in (body.get("symbols") or []) if str(name).upper() in SPECS]
         cfg["hours"] = bool(body.get("hours"))
+        was_vps = bool(cfg.get("vps"))
+        cfg["vps"] = bool(body.get("vps"))
+        if cfg["vps"] != was_vps:
+            say(cfg, "VPS is " + ("on. Sierra must stay open on this machine." if cfg["vps"] else "off."))
         if not cfg["symbols"]:
             return web.json_response({"ok": False, "message": "pick a symbol"}, status=400)
         try:
