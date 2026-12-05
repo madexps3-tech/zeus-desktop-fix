@@ -1386,3 +1386,47 @@ for research_file in research_root.glob("*.py"):
         research_file.write_bytes(updated.encode("utf-8"))
         print("Large research file will not block the page: " + research_file.name, flush=True)
 print("A large research log no longer blocks Building the page.", flush=True)
+
+
+def _reconnect_dead_terminal(path: Path) -> None:
+    if not path.is_file():
+        print("No trade desk file to reconnect.", flush=True)
+        return
+    text = path.read_text(encoding="utf-8")
+    if "the terminal is open but the link died" in text:
+        print("A dead MetaTrader link already reconnects.", flush=True)
+        return
+    newline = "\r\n" if "\r\n" in text else "\n"
+    old = (
+        "        try:" + newline
+        + "            info = native.mt5.account_info()" + newline
+        + "        except Exception:" + newline
+        + "            info = None" + newline
+        + "        if info is None and not native.initialize():" + newline
+        + "            raise RuntimeError(\"MetaTrader5.initialize() failed; open/log into MT5 and use Refresh MT5\")" + newline
+        + "        return native"
+    )
+    new = (
+        "        try:" + newline
+        + "            info = native.mt5.account_info()" + newline
+        + "        except Exception:" + newline
+        + "            info = None" + newline
+        + "        if info is not None:" + newline
+        + "            return native" + newline
+        + "        try:" + newline
+        + "            native.shutdown()" + newline
+        + "        except Exception:" + newline
+        + "            pass" + newline
+        + "        if not native.initialize():" + newline
+        + "            raise RuntimeError(\"MetaTrader5.initialize() failed; the terminal is open but the link died\")" + newline
+        + "        return native"
+    )
+    if old not in text:
+        print("Could not find the dead-link check.", flush=True)
+        return
+    path.write_bytes(text.replace(old, new, 1).encode("utf-8"))
+    print("A dead MetaTrader link now reconnects before 10% or close.", flush=True)
+
+
+_reconnect_dead_terminal(Path("src") / "zeus2" / "execution" / "commercial_trade_desk.py")
+
