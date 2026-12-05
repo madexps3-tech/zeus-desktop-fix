@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 from datetime import datetime
@@ -196,6 +197,429 @@ def _book_positions(host: Any, symbol: str) -> list[dict[str, Any]]:
     return rows
 
 
+def book_route(cfg: dict[str, Any], bound: dict[str, Any]) -> str:
+    """Host when this window is the personal login. Side when that login is another terminal."""
+    pin = cfg.get("private_login")
+    if not isinstance(pin, dict):
+        return "block"
+    same = _same_pin(pin, bound) and _same_path(str(pin.get("terminal_path") or ""), str(bound.get("terminal_path") or ""))
+    if same:
+        return "host"
+    if str(pin.get("terminal_path") or ""):
+        return "side"
+    return "block"
+
+
+def challenge_decision(cfg: dict[str, Any], bound: dict[str, Any]) -> str | None:
+    """The challenge auto stays on its own login. It never sends on the private one."""
+    private = cfg.get("private_login")
+    pin = cfg.get("challenge_login")
+    on_private = _same_pin(private, bound) and _same_path(
+        str(private.get("terminal_path") or "") if isinstance(private, dict) else "",
+        str(bound.get("terminal_path") or ""),
+    )
+    if isinstance(pin, dict):
+        on_challenge = _same_pin(pin, bound) and _same_path(
+            str(pin.get("terminal_path") or ""),
+            str(bound.get("terminal_path") or ""),
+        )
+        if on_challenge:
+            return None
+        if on_private:
+            return "This login is the private book. The challenge auto will not send here."
+        return (
+            "Challenge auto is pinned to "
+            + str(pin.get("login"))
+            + ". This window is on "
+            + str(bound.get("login") or "no login")
+            + ". Nothing sent."
+        )
+    if on_private:
+        return "This login is the private book. The challenge auto will not send here."
+    return None
+
+
+def challenge_block(host: Any) -> str | None:
+    return challenge_decision(load_config(), _bound(host))
+
+
+def _challenge_risk() -> dict[str, Any]:
+    try:
+        raw = json.loads((Path.cwd() / "zeus_auto.json").read_text(encoding="utf-8"))
+    except Exception:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    unit = "pct" if str(raw.get("unit")) == "pct" else "usd"
+    try:
+        risk = float(raw.get("risk") or 0)
+    except (TypeError, ValueError):
+        risk = 0.0
+    try:
+        cap = float(raw.get("max_risk") or 0)
+    except (TypeError, ValueError):
+        cap = 0.0
+    return {"armed": bool(raw.get("armed")), "unit": unit, "risk": risk, "max_risk": cap}
+
+
+def _floor_step(volume: float, step: float) -> float:
+    if step <= 0:
+        return float(volume)
+    count = math.floor((float(volume) + 1e-12) / float(step))
+    return round(count * float(step), 8)
+
+
+def _terminal_main(conn: Any, terminal_path: str, login: int, server: str) -> None:
+    """One MetaTrader terminal in this process. The window keeps the other."""
+    try:
+        from zeus2.execution.mt5_native import MetaTrader5Native
+        from zeus2.execution.orders import OrderRecord, OrderType
+    except Exception as exc:
+        conn.send({"ok": False, "error": str(exc)})
+        return
+    native = MetaTrader5Native()
+    if not native.initialize(path=str(terminal_path)):
+        conn.send({"ok": False, "error": "Could not open that MetaTrader."})
+        return
+    try:
+        identity = native.account_identity()
+        if int(identity.login) != int(login) or str(identity.server) != str(server):
+            conn.send({"ok": False, "error": "That terminal is " + str(identity.login) + ", not " + str(login) + "."})
+            return
+        conn.send({"ok": True})
+        while True:
+            request = conn.recv()
+            if not isinstance(request, dict) or request.get("op") == "shutdown":
+                conn.send({"ok": True, "result": {"closed": True}})
+                break
+            try:
+                conn.send({"ok": True, "result": _terminal_op(native, str(request.get("op") or ""), dict(request.get("payload") or {}), OrderRecord, OrderType)})
+            except Exception as exc:
+                conn.send({"ok": False, "error": str(exc)})
+    except EOFError:
+        pass
+    finally:
+        try:
+            native.shutdown()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _terminal_symbol(native: Any, symbol: str) -> str:
+    name = str(symbol or "").upper()
+    info = native.mt5.symbol_info(name)
+    if info is not None:
+        if not getattr(info, "visible", True):
+            native.mt5.symbol_select(name, True)
+        return name
+    rows = native.mt5.symbols_get() or ()
+    for row in rows:
+        broker = str(getattr(row, "name", "") or "")
+        if broker.upper().startswith(name):
+            native.mt5.symbol_select(broker, True)
+            return broker
+    raise RuntimeError(name + " is not on this terminal.")
+
+
+def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: Any, order_type: Any) -> dict[str, Any]:
+    mt5 = native.mt5
+    if op == "account":
+        info = mt5.account_info()
+        if info is None:
+            raise RuntimeError("No account on that terminal.")
+        return {
+            "login": int(info.login),
+            "server": str(info.server),
+            "company": str(getattr(info, "company", "") or ""),
+            "balance": float(info.balance),
+            "equity": float(info.equity),
+        }
+    symbol = str(payload.get("symbol") or "")
+    if op == "quote":
+        broker = _terminal_symbol(native, symbol)
+        quote = native.quote(broker)
+        return {"bid": float(quote.bid), "ask": float(quote.ask), "broker": broker}
+    if op == "positions":
+        broker = _terminal_symbol(native, symbol)
+        found = []
+        for row in mt5.positions_get(symbol=broker) or ():
+            side = "BUY" if int(getattr(row, "type", 1)) == 0 else "SELL"
+            entry = float(getattr(row, "price_open", 0) or 0)
+            stop = float(getattr(row, "sl", 0) or 0)
+            protected = stop > 0 and entry > 0 and (stop <= entry if side == "SELL" else stop >= entry)
+            found.append({
+                "ticket": int(row.ticket),
+                "side": side,
+                "volume": float(row.volume),
+                "price_open": entry,
+                "stop_loss": stop,
+                "profit": float(getattr(row, "profit", 0) or 0),
+                "symbol": symbol,
+                "protected": protected,
+            })
+        return {"rows": found}
+    if op == "alive":
+        found = mt5.orders_get(ticket=int(payload.get("ticket") or 0))
+        return {"alive": bool(found)}
+    if op == "cancel":
+        result = native.cancel_pending(int(payload.get("ticket") or 0))
+        return {"ok": bool(result.success), "reason": str(result.comment or "")}
+    if op == "protect":
+        result = native.modify_position(int(payload.get("ticket") or 0), stop_loss=float(payload.get("stop")), take_profit=None)
+        return {"ok": bool(result.success), "reason": str(result.comment or "")}
+    if op != "send":
+        raise RuntimeError("Unknown terminal request.")
+    broker = _terminal_symbol(native, symbol)
+    quote = native.quote(broker)
+    bid, ask = float(quote.bid), float(quote.ask)
+    side = str(payload.get("side") or "")
+    kind, planned = order_plan(side, float(payload.get("entry")), float(payload.get("stop")), bid, ask)
+    if kind is None or planned is None and kind not in {"MARKET_BUY", "MARKET_SELL"}:
+        raise RuntimeError("Price is through the stop. Nothing sent.")
+    if kind in {"BUY_STOP", "SELL_STOP"}:
+        raise RuntimeError("PRIVATE_WILL_NOT_CHASE")
+    info = mt5.symbol_info(broker)
+    digits = int(getattr(info, "digits", 2) or 2)
+    entry = ask if kind == "MARKET_BUY" else bid if kind == "MARKET_SELL" else round(float(planned), digits)
+    stop = round(float(payload.get("stop")), digits)
+    target = round(float(payload.get("target")), digits)
+    account = mt5.account_info()
+    equity = float(getattr(account, "equity", 0) or 0)
+    risk_pct = float(payload.get("risk_pct") or 0)
+    loss = native.order_calc_loss_per_lot(broker, side, float(entry), float(stop))
+    if loss <= 0 or equity <= 0 or risk_pct <= 0:
+        raise RuntimeError("Could not size the order on that account.")
+    limits = native.volume_limits(broker)
+    volume = _floor_step((equity * risk_pct / 100.0) / loss, float(limits.step))
+    if volume < float(limits.minimum):
+        raise RuntimeError("The risk is below this terminal's minimum lot.")
+    if volume > float(limits.maximum):
+        volume = float(limits.maximum)
+    chosen = {
+        "MARKET_BUY": order_type.MARKET_BUY,
+        "MARKET_SELL": order_type.MARKET_SELL,
+        "BUY_LIMIT": order_type.BUY_LIMIT,
+        "SELL_LIMIT": order_type.SELL_LIMIT,
+    }.get(kind)
+    if chosen is None:
+        raise RuntimeError("PRIVATE_WILL_NOT_CHASE")
+    order = order_record(
+        order_id="private",
+        lane_id="PRIVATE",
+        provider_id="PRIVATE",
+        source_message_id="private",
+        symbol=symbol,
+        order_type=chosen,
+        volume=float(volume),
+        entry_price=float(entry),
+        stop_loss=float(stop),
+        take_profits=(float(target),),
+    )
+    result = native.send_new_order(order, broker, magic=22004021, comment="ZEUS PRIVATE", take_profit=float(target))
+    ticket = int(result.order_id or 0)
+    return {
+        "submitted": bool(result.success),
+        "blockers": [] if result.success else [str(result.comment or "the broker did not accept")],
+        "execution": {"broker_result": {"order_id": ticket}},
+        "word": "LIMIT" if planned is not None else "MARKET",
+    }
+
+
+_SIDE_LOCK = threading.Lock()
+_SIDE: dict[str, Any] = {"proc": None, "conn": None, "key": None}
+
+
+def _side_close() -> None:
+    proc = _SIDE.get("proc")
+    conn = _SIDE.get("conn")
+    _SIDE["proc"] = None
+    _SIDE["conn"] = None
+    _SIDE["key"] = None
+    if conn is not None:
+        try:
+            conn.send({"op": "shutdown"})
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if proc is not None:
+        proc.join(timeout=2)
+        if proc.is_alive():
+            proc.terminate()
+
+
+def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    import multiprocessing as mp
+
+    key = (str(pin.get("terminal_path") or ""), int(pin.get("login") or 0), str(pin.get("server") or ""))
+    if not key[0] or key[1] <= 0 or not key[2]:
+        raise RuntimeError("The personal login is not pinned to a terminal.")
+    with _SIDE_LOCK:
+        proc = _SIDE.get("proc")
+        if _SIDE.get("key") != key or proc is None or not proc.is_alive():
+            _side_close()
+            ctx = mp.get_context("spawn")
+            parent, child = ctx.Pipe(duplex=True)
+            proc = ctx.Process(
+                target=_terminal_main,
+                args=(child, key[0], key[1], key[2]),
+                name="zeus-private-terminal",
+                daemon=True,
+            )
+            proc.start()
+            child.close()
+            if not parent.poll(60):
+                proc.terminate()
+                parent.close()
+                raise RuntimeError("The personal terminal did not answer.")
+            ready = parent.recv()
+            if not ready.get("ok"):
+                proc.terminate()
+                parent.close()
+                raise RuntimeError(str(ready.get("error") or "The personal terminal refused the login."))
+            _SIDE["proc"] = proc
+            _SIDE["conn"] = parent
+            _SIDE["key"] = key
+        conn = _SIDE["conn"]
+        conn.send({"op": op, "payload": payload or {}})
+        if not conn.poll(30):
+            _side_close()
+            raise RuntimeError("The personal terminal stopped answering.")
+        reply = conn.recv()
+    if not reply.get("ok"):
+        raise RuntimeError(str(reply.get("error") or "The personal terminal refused the order."))
+    result = reply.get("result")
+    return result if isinstance(result, dict) else {}
+
+
+class _HostBook:
+    def __init__(self, host: Any) -> None:
+        self.host = host
+
+    def account(self) -> dict[str, Any]:
+        return _bound(self.host)
+
+    def quote(self, symbol: str) -> tuple[float | None, float | None]:
+        from zeus3.v19.signals_page import _broker_quote
+
+        return _broker_quote(self.host, symbol)
+
+    def positions(self, symbol: str) -> list[dict[str, Any]]:
+        return _book_positions(self.host, symbol)
+
+    def order_open(self, ticket: int) -> bool | None:
+        from zeus3.v19.signals_page import _execution_mt5
+
+        mt5 = _execution_mt5(self.host)
+        if mt5 is None:
+            return None
+        try:
+            return bool(mt5.orders_get(ticket=int(ticket)))
+        except Exception:
+            return None
+
+    def cancel(self, ticket: int) -> bool:
+        return _cancel_pending(self.host, int(ticket))
+
+    def protect(self, symbol: str, row: dict[str, Any]) -> tuple[bool, str]:
+        from zeus3.v19.signals_page import _ticket_by_volume
+
+        result = _ticket_by_volume(self.host, int(row.get("ticket") or 0), "BREAK_EVEN", None, None, None)
+        management = result.get("management") if isinstance(result, dict) else {}
+        if isinstance(management, dict) and management.get("ok"):
+            return True, ""
+        why = str(management.get("reason") or "") if isinstance(management, dict) else ""
+        return False, why
+
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0) -> dict[str, Any]:
+        from zeus3.contracts.market_data import Timeframe
+
+        return self.host.runtime.execute_owner_order_clean(
+            symbol=broker or symbol,
+            timeframe=Timeframe.M1,
+            order_type=kind,
+            requested_entry=planned,
+            stop=float(stop),
+            targets=(float(target),),
+            target_specs=(),
+            requested_risk_pct=float(risk),
+            horizon_lane="INTRADAY",
+            owner_note="ZEUS PRIVATE " + symbol,
+            private_account=True,
+        )
+
+
+class _SideBook:
+    def __init__(self, pin: dict[str, Any]) -> None:
+        self.pin = pin
+
+    def account(self) -> dict[str, Any]:
+        live = _side_rpc(self.pin, "account")
+        live["terminal_path"] = self.pin.get("terminal_path")
+        live["folder"] = self.pin.get("folder")
+        return live
+
+    def quote(self, symbol: str) -> tuple[float | None, float | None]:
+        live = _side_rpc(self.pin, "quote", {"symbol": symbol})
+        return live.get("bid"), live.get("ask")
+
+    def positions(self, symbol: str) -> list[dict[str, Any]]:
+        live = _side_rpc(self.pin, "positions", {"symbol": symbol})
+        rows = live.get("rows")
+        return rows if isinstance(rows, list) else []
+
+    def order_open(self, ticket: int) -> bool | None:
+        try:
+            live = _side_rpc(self.pin, "alive", {"ticket": int(ticket)})
+        except Exception:
+            return None
+        return bool(live.get("alive"))
+
+    def cancel(self, ticket: int) -> bool:
+        live = _side_rpc(self.pin, "cancel", {"ticket": int(ticket)})
+        return bool(live.get("ok"))
+
+    def protect(self, symbol: str, row: dict[str, Any]) -> tuple[bool, str]:
+        from zeus3.v19.signals_engine import break_even_price
+
+        bid, ask = self.quote(symbol)
+        try:
+            entry = float(row.get("price_open"))
+        except (TypeError, ValueError):
+            return False, "No entry on that ticket."
+        price, why = break_even_price(symbol, str(row.get("side") or ""), entry, bid, ask, row.get("stop_loss"))
+        if price is None:
+            return False, why
+        live = _side_rpc(self.pin, "protect", {"ticket": int(row.get("ticket") or 0), "stop": float(price)})
+        return bool(live.get("ok")), str(live.get("reason") or "")
+
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0) -> dict[str, Any]:
+        return _side_rpc(self.pin, "send", {
+            "symbol": symbol,
+            "entry": float(signal_entry),
+            "stop": float(stop),
+            "target": float(target),
+            "side": "BUY" if "BUY" in str(kind) else "SELL",
+            "risk_pct": float(risk),
+        })
+
+
+def _book(host: Any, cfg: dict[str, Any]) -> tuple[str, Any, dict[str, Any]]:
+    bound = _bound(host) if host is not None else _bound(None)
+    route = book_route(cfg, bound)
+    if route == "side":
+        return route, _SideBook(cfg["private_login"]), bound
+    if route == "host":
+        return route, _HostBook(host), bound
+    return route, None, bound
+
+
 def stop_distance(entry: float, stop: float) -> float:
     return abs(float(entry) - float(stop))
 
@@ -350,11 +774,9 @@ def _ensure(host: Any) -> None:
         _THREAD.start()
 
 
-def _protect(host: Any, cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]]) -> None:
-    from zeus3.v19.signals_page import _broker_quote, _ticket_by_volume
-
+def _protect(link: Any, cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]]) -> None:
     protect_at = float(SPECS[symbol][2])
-    bid, ask = _broker_quote(host, symbol)
+    bid, ask = link.quote(symbol)
     if bid is None or ask is None:
         return
     for row in positions:
@@ -368,24 +790,17 @@ def _protect(host: Any, cfg: dict[str, Any], symbol: str, positions: list[dict[s
         favorable = (float(bid) - entry) if side == "BUY" else (entry - float(ask))
         if favorable + 1e-9 < protect_at:
             continue
-        result = _ticket_by_volume(host, int(row.get("ticket") or 0), "BREAK_EVEN", None, None, None)
-        management = result.get("management") if isinstance(result, dict) else {}
-        if isinstance(management, dict) and management.get("ok"):
+        ok, why = link.protect(symbol, row)
+        if ok:
             row["protected"] = True
             say(cfg, SPECS[symbol][0] + " stop moved to the entry.")
         else:
-            why = ""
-            if isinstance(management, dict):
-                why = str(management.get("reason") or "")
             say(cfg, "Could not protect " + SPECS[symbol][0] + ". " + why)
 
 
-def _sweep(host: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any]], min_stop: float) -> list[dict[str, Any]]:
+def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any]], min_stop: float) -> list[dict[str, Any]]:
     """A resting limit is cancelled once its row is no longer valid."""
-    from zeus3.v19.signals_page import _execution_mt5
-
     kept = []
-    mt5 = _execution_mt5(host)
     for item in list(_pending(cfg, symbol)):
         try:
             ticket = int(item.get("ticket") or 0)
@@ -393,17 +808,11 @@ def _sweep(host: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
             ticket = 0
         if ticket <= 0:
             continue
-        alive = None
-        if mt5 is not None:
-            try:
-                found = mt5.orders_get(ticket=ticket)
-                alive = bool(found)
-            except Exception:
-                alive = None
+        alive = link.order_open(ticket)
         if alive is False:
             continue
         if not _still_valid(rows, str(item.get("mark") or ""), min_stop):
-            if _cancel_pending(host, ticket):
+            if link.cancel(ticket):
                 say(cfg, SPECS[symbol][0] + " limit cancelled. The row is no longer valid.")
                 continue
         kept.append(item)
@@ -411,14 +820,13 @@ def _sweep(host: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
     return kept
 
 
-def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
-    from zeus3.contracts.market_data import Timeframe
+def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
     from zeus3.v19.signals_page import _payload
 
     label, min_stop, _protect_at = SPECS[symbol]
-    positions = _book_positions(host, symbol)
-    _protect(host, cfg, symbol, positions)
-    positions = _book_positions(host, symbol)
+    positions = link.positions(symbol)
+    _protect(link, cfg, symbol, positions)
+    positions = link.positions(symbol)
     if not may_add(positions, int(cfg.get("max_open") or 2)):
         if positions and not all(bool(row.get("protected")) for row in positions):
             say(cfg, label + " is not protected. No new lot.")
@@ -435,12 +843,10 @@ def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
         say(cfg, label + " feed is " + str(feed.get("market") or "not open") + ".")
         return
     rows = list(payload.get("rows") or [])
-    if _sweep(host, cfg, symbol, rows, min_stop):
+    if _sweep(link, cfg, symbol, rows, min_stop):
         say(cfg, label + " limit is working. No second order until it fills or the row is cancelled.")
         return
-    from zeus3.v19.signals_page import _broker_quote
-
-    bid, ask = _broker_quote(host, symbol)
+    bid, ask = link.quote(symbol)
     row = None
     sent = cfg.setdefault("sent", {})
     done = sent.get(symbol)
@@ -469,18 +875,15 @@ def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
         say(cfg, label + " is already through the stop. Nothing sent.")
         return
     try:
-        result = host.runtime.execute_owner_order_clean(
-            symbol=str(payload.get("broker") or symbol),
-            timeframe=Timeframe.M1,
-            order_type=kind,
-            requested_entry=planned,
-            stop=float(row.get("risk_stop") or row.get("stop")),
-            targets=(bank,),
-            target_specs=(),
-            requested_risk_pct=risk,
-            horizon_lane="INTRADAY",
-            owner_note="ZEUS PRIVATE " + label + " " + str(row.get("chart") or ""),
-            private_account=True,
+        result = link.send(
+            symbol,
+            str(payload.get("broker") or symbol),
+            kind,
+            planned,
+            float(row.get("risk_stop") or row.get("stop")),
+            bank,
+            risk,
+            entry,
         )
     except Exception as exc:
         say(cfg, label + " was not sent. " + str(exc))
@@ -501,12 +904,20 @@ def _one(host: Any, cfg: dict[str, Any], symbol: str, risk: float) -> None:
 
 
 def _pass(host: Any, cfg: dict[str, Any]) -> None:
-    bound = _bound(host)
-    blocked = private_block(cfg, bound)
-    if blocked:
-        say(cfg, blocked)
+    route, link, bound = _book(host, cfg)
+    if route == "block" or link is None:
+        say(cfg, private_block(cfg, bound))
         return
-    balance = float(bound.get("balance") or 0)
+    try:
+        account = link.account()
+    except Exception as exc:
+        say(cfg, "The personal terminal did not answer. " + str(exc))
+        return
+    if route == "side":
+        if not _same_pin(cfg.get("private_login"), account):
+            say(cfg, "The personal terminal login changed. Nothing sent.")
+            return
+    balance = float(account.get("balance") or 0)
     if balance <= 0:
         say(cfg, "No broker balance yet.")
         return
@@ -523,9 +934,9 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
         say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
     for symbol in symbols:
         if outside and clock_applies(symbol):
-            _protect(host, cfg, symbol, _book_positions(host, symbol))
+            _protect(link, cfg, symbol, link.positions(symbol))
             continue
-        _one(host, cfg, symbol, risk)
+        _one(host, link, cfg, symbol, risk)
 
 
 def _loop() -> None:
@@ -548,15 +959,34 @@ def _loop() -> None:
 
 def view(host: Any) -> dict[str, Any]:
     cfg = load_config()
-    bound = _bound(host) if host is not None else _bound(None)
-    balance = float(bound.get("balance") or 0)
+    route, link, bound = _book(host, cfg)
+    account = dict(bound)
+    route_error = ""
+    if link is not None and route == "side":
+        try:
+            account = link.account()
+        except Exception as exc:
+            route_error = str(exc)
+            pin = cfg.get("private_login") or {}
+            account = {
+                "login": pin.get("login"),
+                "server": pin.get("server"),
+                "balance": None,
+                "folder": pin.get("folder"),
+                "terminal_path": pin.get("terminal_path"),
+            }
+    balance = float(account.get("balance") or 0)
     risk = float(cfg.get("risk_pct") or 0)
     positions = []
-    if host is not None:
-        for symbol in cfg["symbols"]:
-            for row in _book_positions(host, symbol):
-                row["name"] = SPECS[symbol][0]
-                positions.append(row)
+    if link is not None:
+        try:
+            for symbol in cfg["symbols"]:
+                for row in link.positions(symbol):
+                    row["name"] = SPECS[symbol][0]
+                    positions.append(row)
+        except Exception as exc:
+            route_error = route_error or str(exc)
+    challenge = challenge_decision(cfg, bound)
     return {
         "ok": True,
         "armed": cfg["armed"],
@@ -566,7 +996,12 @@ def view(host: Any) -> dict[str, Any]:
         "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
         "hours": cfg["hours"],
         "session_open": in_hours(),
-        "account": bound,
+        "account": account,
+        "attached": bound,
+        "route": route,
+        "route_error": route_error,
+        "challenge_risk": _challenge_risk(),
+        "challenge_clear": challenge is None and bool(cfg.get("challenge_login")),
         "private_login": cfg.get("private_login"),
         "challenge_login": cfg.get("challenge_login"),
         "one_loss": balance * risk / 100.0 if balance and risk else 0,
@@ -608,14 +1043,14 @@ td{padding:6px;border-top:1px solid #1a2c3c}
   <section>
     <div class="card">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
-      <p class="muted">Your own account. This page does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing. It sends only on the login you mark Private, and only while Zeus is attached to that login. A login you mark Challenge is refused. The other open terminals are shown. They are not traded until you use that login. On a VPS, these are the terminals open on the VPS.</p>
+      <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
       <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
       <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
-      <label>RISK, PERCENT OF THIS ACCOUNT</label>
+      <label>RISK, PERCENT OF THE PERSONAL ACCOUNT</label>
       <input id="risk" value="1">
       <div class="risks">
         <button type="button" onclick="setRisk(0.5)">0.5%</button>
@@ -659,11 +1094,11 @@ function formBody(armed){
 }
 function job(row){
   const pin=state&&state.private_login, chal=state&&state.challenge_login, who={login:row.login,server:row.server};
+  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE AUTO";
   if(row.current_runtime&&sameLogin(who,pin)) return "IN USE · PRIVATE BOOK";
-  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE. Private will not send.";
+  if(!row.current_runtime&&sameLogin(who,pin)) return "PRIVATE BOOK · own connection";
+  if(!row.current_runtime&&sameLogin(who,chal)) return "CHALLENGE PIN · use this login for the challenge auto";
   if(row.current_runtime) return "IN USE · not assigned";
-  if(sameLogin(who,pin)) return "PRIVATE PIN · Zeus is not on this login";
-  if(sameLogin(who,chal)) return "CHALLENGE PIN · Zeus is not on this login";
   return "OPEN · not trading";
 }
 async function terminals(){
@@ -719,8 +1154,12 @@ async function refresh(){
   }
   const acct=state.account||{};
   const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
-  const who=acct.login?acct.login+" @ "+(acct.server||""):"no login attached";
-  document.getElementById("money").textContent=who+" · balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+clock;
+  const who=acct.login?acct.login+" @ "+(acct.server||""):"no personal login";
+  const chal=state.challenge_risk||{};
+  const chalText=chal.unit==="pct"?chal.risk+"% of the challenge account":"$"+money(chal.risk)+" on the challenge account, max $"+money(chal.max_risk);
+  const both=!state.challenge_login?"Mark the FTMO login as Challenge if it should run beside this book.":(state.challenge_clear?"Challenge auto can run in this window. Private uses the other terminal.":"Use the challenge login in this window if you want both. Private will not send on it.");
+  const err=state.route_error?(" "+state.route_error):"";
+  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · private risk "+state.risk_pct+"% · challenge risk "+chalText+" · "+both+err+" · "+clock;
   const rows=state.positions||[];
   document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
