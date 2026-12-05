@@ -464,3 +464,32 @@ _SIDE_LOCK = threading.Lock()
 _SIDE: dict[str, Any] = {"proc": None, "conn": None, "key": None}
 
 
+def _side_close() -> None:
+    proc = _SIDE.get("proc")
+    conn = _SIDE.get("conn")
+    _SIDE["proc"] = None
+    _SIDE["conn"] = None
+    _SIDE["key"] = None
+    if conn is not None:
+        try:
+            conn.send({"op": "shutdown"})
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if proc is not None:
+        proc.join(timeout=2)
+        if proc.is_alive():
+            proc.terminate()
+
+
+def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    import multiprocessing as mp
+
+    key = (str(pin.get("terminal_path") or ""), int(pin.get("login") or 0), str(pin.get("server") or ""))
+    if not key[0] or key[1] <= 0 or not key[2]:
+        raise RuntimeError("The personal login is not pinned to a terminal.")
+    with _SIDE_LOCK:
+        proc = _SIDE.get("proc")
