@@ -1,52 +1,12 @@
-    risk = float(cfg.get("risk_pct") or 0)
-    if risk <= 0:
-        say(cfg, "Risk is not set.")
-        return
-    symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
-    if not symbols:
-        say(cfg, "No symbol is selected.")
-        return
-    outside = bool(cfg.get("hours")) and not in_hours()
-    if outside:
-        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
-    for symbol in symbols:
-        if outside and clock_applies(symbol):
-            from zeus3.v19.signals_page import _positions
-
-            _protect(host, cfg, symbol, _positions(host, symbol))
-            continue
-        _one(host, cfg, symbol, risk)
-
-
-def _loop() -> None:
-    import time
-
-    while True:
-        host = _HOST
-        cfg = load_config()
-        if host is not None and cfg.get("armed"):
-            with _GUARD:
-                fresh = load_config()
-                if fresh.get("armed"):
-                    try:
-                        _pass(host, fresh)
-                    except Exception as exc:
-                        say(fresh, "Stopped this pass. " + str(exc))
-                    store_config(fresh)
-        time.sleep(20)
-
-
 def view(host: Any) -> dict[str, Any]:
-    from zeus3.v19.signals_page import _account, _positions
-
     cfg = load_config()
-    account = _account(host) if host is not None else {}
-    balance = float(account.get("balance") or 0)
+    bound = _bound(host) if host is not None else _bound(None)
+    balance = float(bound.get("balance") or 0)
     risk = float(cfg.get("risk_pct") or 0)
     positions = []
     if host is not None:
         for symbol in cfg["symbols"]:
-            for row in _positions(host, symbol):
+            for row in _book_positions(host, symbol):
                 row["name"] = SPECS[symbol][0]
                 positions.append(row)
     return {
@@ -58,7 +18,9 @@ def view(host: Any) -> dict[str, Any]:
         "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
         "hours": cfg["hours"],
         "session_open": in_hours(),
-        "account": account,
+        "account": bound,
+        "private_login": cfg.get("private_login"),
+        "challenge_login": cfg.get("challenge_login"),
         "one_loss": balance * risk / 100.0 if balance and risk else 0,
         "positions": positions,
         "can_add": may_add(positions, int(cfg["max_open"]) * max(1, len(cfg["symbols"]))),
@@ -98,11 +60,13 @@ td{padding:6px;border-top:1px solid #1a2c3c}
   <section>
     <div class="card">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
-      <p class="muted">Your own account. This page does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing. It trades the MetaTrader account that is logged in on this machine. On a VPS, that machine is the VPS.</p>
-      <p class="muted">A responsive row, or an unfinished revisit. The entry is a limit at the signal price, so a worse fill cannot increase the risk. If that row is no longer valid, the limit is cancelled. It is not chased with a stop or a market order. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
+      <p class="muted">Your own account. This page does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing. It sends only on the login you mark Private, and only while Zeus is attached to that login. A login you mark Challenge is refused. The other open terminals are shown. They are not traded until you use that login. On a VPS, these are the terminals open on the VPS.</p>
+      <p class="muted">A responsive row, or an unfinished revisit. A limit is used while the signal price is still there. If price is already better, it is a market order sized from that price, so the percent risk does not grow. A stop order is refused. If that row is no longer valid, a resting limit is cancelled. The target is 90% of the first target. Another lot is allowed only after the open one is protected. Gold protects at $2 and will not take a stop under $2. Bitcoin protects at $20 and will not take a stop under $20.</p>
+      <label>TERMINALS</label>
+      <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
-      <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold only. Bitcoin is not on this clock.</label>
+      <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
       <label>RISK, PERCENT OF THIS ACCOUNT</label>
       <input id="risk" value="1">
       <div class="risks">
@@ -134,6 +98,61 @@ td{padding:6px;border-top:1px solid #1a2c3c}
 let state=null;
 function money(n){return n==null?"—":Number(n).toLocaleString(undefined,{maximumFractionDigits:0})}
 function setRisk(n){document.getElementById("risk").value=n}
+function folderOf(path){const bits=String(path||"").replaceAll("\\","/").split("/").filter(Boolean);return bits.length>1?bits[bits.length-2]:(bits[0]||"")}
+function sameLogin(a,b){return !!(a&&b&&String(a.login)===String(b.login)&&String(a.server||"")===String(b.server||""))}
+function formBody(armed){
+  return {
+    armed: armed==null?!!(state&&state.armed):armed,
+    symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
+    hours: document.getElementById("hours").checked,
+    risk_pct: Number(document.getElementById("risk").value),
+    max_open: Number(document.getElementById("max").value)
+  };
+}
+function job(row){
+  const pin=state&&state.private_login, chal=state&&state.challenge_login, who={login:row.login,server:row.server};
+  if(row.current_runtime&&sameLogin(who,pin)) return "IN USE · PRIVATE BOOK";
+  if(row.current_runtime&&sameLogin(who,chal)) return "IN USE · CHALLENGE. Private will not send.";
+  if(row.current_runtime) return "IN USE · not assigned";
+  if(sameLogin(who,pin)) return "PRIVATE PIN · Zeus is not on this login";
+  if(sameLogin(who,chal)) return "CHALLENGE PIN · Zeus is not on this login";
+  return "OPEN · not trading";
+}
+async function terminals(){
+  const box=document.getElementById("terms");
+  let rows=[];
+  try{
+    const r=await fetch("/api/v19/system/terminal-identities");
+    const j=await r.json();
+    rows=(j.terminal_identities||[]).filter(row=>row.probe_ok||row.current_runtime);
+  }catch(e){ rows=[]; }
+  const extra=rows.length>3?" More than three are open. Three are shown.":"";
+  rows=rows.slice(0,3);
+  if(!rows.length){box.textContent="No MetaTrader answered. Open one and log in."+extra;return}
+  box.innerHTML=rows.map(row=>{
+    const folder=folderOf(row.terminal_path);
+    const who=(row.login||"—")+" @ "+(row.server||"—");
+    const use=row.current_runtime?"":`<button type="button" data-use="${row.terminal_path||""}">USE THIS LOGIN</button>`;
+    return `<div class="pair"><div><b>${who}</b><div class="muted">${folder} · ${job(row)} · ${money(row.balance)}</div></div><div>${use}<button type="button" data-role="private" data-login="${row.login||""}" data-server="${row.server||""}" data-path="${row.terminal_path||""}">PRIVATE</button> <button type="button" data-role="challenge" data-login="${row.login||""}" data-server="${row.server||""}" data-path="${row.terminal_path||""}">CHALLENGE</button></div></div>`;
+  }).join("")+`<div class="muted">${extra}</div>`;
+  box.querySelectorAll("[data-role]").forEach(btn=>btn.onclick=()=>assign(btn.dataset.role,btn));
+  box.querySelectorAll("[data-use]").forEach(btn=>btn.onclick=()=>useLogin(btn.dataset.use));
+}
+async function assign(role, btn){
+  const body=formBody(null);
+  body.assign={role, login:Number(btn.dataset.login), server:btn.dataset.server, terminal_path:btn.dataset.path, folder:folderOf(btn.dataset.path)};
+  const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  state=await r.json();
+  await refresh();
+}
+async function useLogin(path){
+  if(!path) return;
+  if(!confirm("Zeus will use this login and leave the other one until you switch back. Stops already at the broker stay there. Private still sends only on the personal login.")) return;
+  const r=await fetch("/api/v19/system/switch-account",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,terminal_path:path})});
+  const j=await r.json();
+  if(j.ok===false){document.getElementById("terms").textContent=j.message||"The switch was refused.";return}
+  await refresh();
+}
 async function refresh(){
   const r=await fetch("/api/v19/private");
   state=await r.json();
@@ -152,20 +171,15 @@ async function refresh(){
   }
   const acct=state.account||{};
   const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
-  document.getElementById("money").textContent="Balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+clock;
+  const who=acct.login?acct.login+" @ "+(acct.server||""):"no login attached";
+  document.getElementById("money").textContent=who+" · balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+clock;
   const rows=state.positions||[];
   document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
+  await terminals();
 }
 async function save(armed){
-  const symbols=[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol);
-  const body={
-    armed: armed==null?!!(state&&state.armed):armed,
-    symbols,
-    hours: document.getElementById("hours").checked,
-    risk_pct: Number(document.getElementById("risk").value),
-    max_open: Number(document.getElementById("max").value)
-  };
+  const body=formBody(armed);
   const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
   state=await r.json();
   await refresh();
@@ -195,7 +209,32 @@ async def private_save(host: Any, request: Any) -> Any:
         return web.json_response({"ok": False, "message": "bad json"}, status=400)
     with _GUARD:
         cfg = load_config()
+        assign = body.get("assign")
+        if isinstance(assign, dict):
+            role = str(assign.get("role") or "")
+            chosen = _pin(assign)
+            if chosen is None or role not in {"private", "challenge", "off"}:
+                return web.json_response({"ok": False, "message": "pick a logged-in terminal"}, status=400)
+            if role == "private":
+                cfg["private_login"] = chosen
+                if _same_pin(cfg.get("challenge_login"), chosen):
+                    cfg["challenge_login"] = None
+                say(cfg, "Personal login is " + str(chosen["login"]) + ".")
+            elif role == "challenge":
+                cfg["challenge_login"] = chosen
+                if _same_pin(cfg.get("private_login"), chosen):
+                    cfg["private_login"] = None
+                say(cfg, "Challenge login is " + str(chosen["login"]) + ". Private will not send there.")
+            else:
+                if _same_pin(cfg.get("private_login"), chosen):
+                    cfg["private_login"] = None
+                if _same_pin(cfg.get("challenge_login"), chosen):
+                    cfg["challenge_login"] = None
+                say(cfg, "Cleared " + str(chosen["login"]) + ".")
         cfg["armed"] = bool(body.get("armed"))
+        if cfg["armed"] and not cfg.get("private_login"):
+            cfg["armed"] = False
+            say(cfg, "Pick the personal login before Private can turn on.")
         cfg["symbols"] = [str(name).upper() for name in (body.get("symbols") or []) if str(name).upper() in SPECS]
         cfg["hours"] = bool(body.get("hours"))
         if not cfg["symbols"]:
