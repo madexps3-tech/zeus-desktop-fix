@@ -121,4 +121,24 @@ if executor.exists():
             print("A private order will not chase with a stop.", flush=True)
         else:
             print("Could not block a private stop chase. The page will still open.", flush=True)
+auto = root / "src" / "zeus3" / "v19" / "signals_page.py"
+if auto.exists():
+    body = auto.read_text(encoding="utf-8")
+    anl = "\r\n" if "\r\n" in body else "\n"
+    if "challenge_block(host)" not in body:
+        needle = "def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:" + anl + "    account = _account(host)"
+        guard = (
+            "def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:" + anl
+            + "    from zeus3.v19.private_book import challenge_block" + anl
+            + "    _challenge_blocked = challenge_block(host)" + anl
+            + "    if _challenge_blocked:" + anl
+            + "        _auto_say(cfg, _challenge_blocked)" + anl
+            + "        return" + anl
+            + "    account = _account(host)"
+        )
+        if needle in body:
+            auto.write_bytes(body.replace(needle, guard, 1).encode("utf-8"))
+            print("Challenge auto will not send on the private login.", flush=True)
+        else:
+            print("Could not separate the challenge auto. The private page will still open.", flush=True)
 print("Private wire done.", flush=True)
