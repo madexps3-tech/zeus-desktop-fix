@@ -37,9 +37,13 @@ powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https:/
 if errorlevel 1 goto fail
 "%PY%" "%CD%\apply_dip.py" "%CD%\src\zeus3\v19\signals_engine.py"
 if errorlevel 1 goto fail
-powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/d77930df58684ed1ce3877c228d9da1a7999eeab/show_private.py' -OutFile '%CD%\show_private.py'"
+powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/3bd27d1070b9bce6c4c3bd0b72185d5d172c0118/show_private.py' -OutFile '%CD%\show_private.py'"
 if errorlevel 1 goto fail
 "%PY%" "%CD%\show_private.py" "%CD%\src\zeus3\v19\signals_page.py"
+if errorlevel 1 goto fail
+powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/3bd27d1070b9bce6c4c3bd0b72185d5d172c0118/ensure_private_route.py' -OutFile '%CD%\ensure_private_route.py'"
+if errorlevel 1 goto fail
+"%PY%" "%CD%\ensure_private_route.py" "%CD%\src\zeus3\v19\web.py"
 if errorlevel 1 goto fail
 > "%CD%\private_book.b64" echo IiIiUHJpdmF0ZSBhY2NvdW50LiBOb3QgYW4gRlRNTyBib29rLiBHb2xkIGlzIHRoZSBtZWFzdXJl
 >> "%CD%\private_book.b64" echo ZCBib29rLiBCaXRjb2luIGlzIHRoZSB3ZWVrZW5kIHRlc3QuIiIiCgpmcm9tIF9fZnV0dXJlX18g
