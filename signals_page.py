@@ -4238,7 +4238,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "pools": pools,
         "m5": m5_bands(symbol, bars_by_chart, bid),
         "reaction": reaction(bars_by_chart.get(chart) or [], pools),
-        "rows": rows,
+        "rows": [row for row in rows if str(row.get("chart") or "") not in {"INTRADAY", "INTERDAY", "UNFINISHED", "PRIOR", "BALANCE"}],
         "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),

@@ -7,7 +7,7 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG"}
 AUTO_CHARTS = {"EXTREME", "RESPONSIVE", "SCALP", "SWING", "ICEBERG"}
-RETIRED_CHARTS = {"INTRADAY", "INTERDAY", "UNFINISHED"}
+RETIRED_CHARTS = {"INTRADAY", "INTERDAY", "UNFINISHED", "PRIOR", "BALANCE"}
 
 
 def _engine():
@@ -430,6 +430,7 @@ def enforce_desk(
     if isinstance(extreme, dict) and extreme.get("button") and extreme.get("entry") is not None:
         if already_sent(symbol, "EXTREME", str(extreme.get("side") or ""), float(extreme["entry"])):
             _refuse(extreme, "The same signal was already sent.")
+    rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
 
 def log_desk(
