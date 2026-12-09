@@ -1271,9 +1271,9 @@ def _range_book(market: str, bid: Any, vah: Any, val: Any, delta: Any) -> str:
     price = float(bid)
     buyers = float(delta) > 0
     if price > float(vah):
-        return "Buyers are still hitting. This is not a sell-off." if buyers else "Sellers are hitting. This can leave the high."
+        return "Buyers are still hitting above the value high." if buyers else "Sellers are hitting above the value high."
     if price < float(val):
-        return "Sellers are still hitting. This is not a buy-off." if not buyers else "Buyers are hitting. This can leave the low."
+        return "Sellers are hitting under the value low." if not buyers else "Buyers are hitting under the value low."
     return ""
 
 
@@ -2645,6 +2645,22 @@ def _failed_test(
 ) -> dict[str, Any]:
     """A 1-minute close back through an excess. The button is only on that candle, and only while value is still ahead."""
     if area is None:
+        raw_val = _price_field(book, "val")
+        raw_poc = _price_field(book, "poc")
+        raw_vah = _price_field(book, "vah")
+        if (
+            raw_val is not None
+            and raw_poc is not None
+            and raw_vah is not None
+            and raw_val <= raw_poc <= raw_vah
+        ):
+            return _wait(
+                "RESPONSIVE",
+                "The value area is on the chart. The point of control is "
+                + format(float(raw_poc), ".2f")
+                + ". It is too far from this price. Not a trade.",
+                "",
+            )
         return _wait("RESPONSIVE", "Value area is not on this chart yet. Not a trade.", "")
     val, poc, vah = area
     minute = _closed(m1)

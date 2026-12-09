@@ -274,7 +274,6 @@ def _extreme(
         if high is not None and high > mid and line in {
             "Sell coming. Not an order yet.",
             "Price is pushing down.",
-            "Wall below. Not a sell.",
         }:
             row = engine._wait("EXTREME", "Sell coming. Not an order yet.", market)
             row["book_line"] = "Sell coming. Not an order yet."
@@ -282,7 +281,6 @@ def _extreme(
         if low is not None and low < mid and line in {
             "Buy coming. Not an order yet.",
             "Price is pushing up.",
-            "Wall above. Not a buy.",
         }:
             row = engine._wait("EXTREME", "Buy coming. Not an order yet.", market)
             row["book_line"] = "Buy coming. Not an order yet."
