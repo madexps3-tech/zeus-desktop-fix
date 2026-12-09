@@ -596,15 +596,146 @@ def align_ladder(symbol: str, book: dict[str, Any] | None, bid: float, ask: floa
             })
         except (TypeError, ValueError):
             continue
-    mid = (bid + ask) / 2.0
-    moved_levels.sort(key=lambda level: abs(float(level["price"]) - mid))
+    moved_levels.sort(key=lambda level: float(level["price"]))
     return {
         "shown": bool(moved_levels or moved_ice),
         "reason": "ALIGNED",
         "shift": round(shift, 5),
-        "levels": moved_levels[:40],
+        "levels": moved_levels,
         "icebergs": moved_ice[:8],
     }
+
+
+_DEPTH_PREV: dict[str, dict[float, tuple[float, float]]] = {}
+
+
+def depth_state(symbol: str, book: dict[str, Any] | None, bid: float | None, ask: float | None) -> dict[str, Any]:
+    """The resting book at this quote. A wall is size that is still there. A flip is size that gave way."""
+    empty: dict[str, Any] = {
+        "have": False,
+        "kind": "missing",
+        "hit": "",
+        "hit_price": None,
+        "thick_bid": None,
+        "thick_ask": None,
+        "thick_bid_size": None,
+        "thick_ask_size": None,
+        "rows": [],
+    }
+    if isinstance(bid, bool) or isinstance(ask, bool):
+        return empty
+    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or float(bid) <= 0 or float(ask) <= 0:
+        return empty
+    ladder = align_ladder(symbol, book, float(bid), float(ask))
+    rows: list[tuple[float, float, float]] = []
+    for level in ladder.get("levels") or []:
+        if not isinstance(level, dict):
+            continue
+        try:
+            price = float(level.get("price"))
+            bid_size = float(level.get("bid_contracts") or 0)
+            ask_size = float(level.get("ask_contracts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if price <= 0:
+            continue
+        rows.append((price, bid_size, ask_size))
+    if not rows:
+        return empty
+    mid = (float(bid) + float(ask)) / 2.0
+    max_bid = max(row[1] for row in rows)
+    max_ask = max(row[2] for row in rows)
+    below = [row for row in rows if row[0] < mid and row[1] > 0 and row[1] >= max_bid * 0.5]
+    above = [row for row in rows if row[0] > mid and row[2] > 0 and row[2] >= max_ask * 0.5]
+    thick_bid = max(below, key=lambda row: row[0]) if below else None
+    thick_ask = min(above, key=lambda row: row[0]) if above else None
+    delta = (book or {}).get("delta_60s") if isinstance(book, dict) else None
+    hit = ""
+    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
+        hit = "BUYERS" if float(delta) > 0 else "SELLERS"
+    hit_price = None
+    if hit == "BUYERS":
+        offers = [row for row in rows if row[0] >= mid and row[2] > 0]
+        hit_price = min(offers, key=lambda row: row[0])[0] if offers else None
+    elif hit == "SELLERS":
+        bids = [row for row in rows if row[0] <= mid and row[1] > 0]
+        hit_price = max(bids, key=lambda row: row[0])[0] if bids else None
+    prev = _DEPTH_PREV.get(symbol) or {}
+
+    def gave_way(price: float, size: float, index: int) -> bool:
+        old = prev.get(round(price, 5))
+        if not old or old[index] <= 0:
+            return bool(isinstance(book, dict) and book.get("size_pulled"))
+        return size + 1e-9 < old[index] * 0.7
+
+    offer_gave = bool(thick_ask and gave_way(thick_ask[0], thick_ask[2], 1))
+    bid_gave = bool(thick_bid and gave_way(thick_bid[0], thick_bid[1], 0))
+    size_below = sum(row[1] for row in rows if row[0] < mid)
+    size_above = sum(row[2] for row in rows if row[0] > mid)
+    kind = "quiet"
+    if hit == "BUYERS":
+        if thick_ask and not offer_gave:
+            kind = "wall"
+        elif offer_gave and size_above < size_below:
+            kind = "flip_up"
+        else:
+            kind = "hitting"
+    elif hit == "SELLERS":
+        if thick_bid and not bid_gave:
+            kind = "wall"
+        elif bid_gave and size_below < size_above:
+            kind = "flip_down"
+        else:
+            kind = "hitting"
+    _DEPTH_PREV[symbol] = {round(row[0], 5): (row[1], row[2]) for row in rows}
+    return {
+        "have": True,
+        "kind": kind,
+        "hit": hit,
+        "hit_price": None if hit_price is None else round(hit_price, 5),
+        "thick_bid": None if thick_bid is None else round(thick_bid[0], 5),
+        "thick_ask": None if thick_ask is None else round(thick_ask[0], 5),
+        "thick_bid_size": None if thick_bid is None else thick_bid[1],
+        "thick_ask_size": None if thick_ask is None else thick_ask[2],
+        "rows": rows,
+    }
+
+
+def _path_thin(view: dict[str, Any], side: str, mark: float, target: float) -> bool:
+    """Little resting size between the price and the target. Unknown is not thin."""
+    rows = view.get("rows") or []
+    if not rows:
+        return False
+    if side == "BUY":
+        if target <= mark:
+            return False
+        between = sum(row[2] for row in rows if mark < row[0] < target)
+        behind = float(view.get("thick_bid_size") or 0)
+    else:
+        if target >= mark:
+            return False
+        between = sum(row[1] for row in rows if target < row[0] < mark)
+        behind = float(view.get("thick_ask_size") or 0)
+    if between <= 0:
+        return True
+    if behind <= 0:
+        return False
+    return between < behind * 0.5
+
+
+def _book_side(side: str, view: dict[str, Any]) -> str:
+    """Against, with, or neither. A wall is not a flip."""
+    kind = str(view.get("kind") or "")
+    hit = str(view.get("hit") or "")
+    if side == "SELL" and kind == "flip_up":
+        return "against"
+    if side == "BUY" and kind == "flip_down":
+        return "against"
+    if side == "SELL" and (kind == "flip_down" or (hit == "SELLERS" and kind != "wall")):
+        return "with"
+    if side == "BUY" and (kind == "flip_up" or (hit == "BUYERS" and kind != "wall")):
+        return "with"
+    return ""
 
 
 def _closed(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -4503,21 +4634,41 @@ def _open_guide(
         near = abs(mark - aim) <= band
     else:
         near = False
-    against = _both_against(side, book)
-    with_it = _hold_full(side, book)
-    result = {"line": "", "bank": False, "take_profit": None, "risk": risk or None, "stop": None}
-    if against and near:
-        result["line"] = "Bank. Both clocks are against the trade and the price is near the target."
+    view = book.get("depth_view") if isinstance(book, dict) else None
+    if not isinstance(view, dict):
+        view = depth_state(symbol, book, bid, ask)
+    have = bool(view.get("have"))
+    stance = _book_side(side, view) if have else ""
+    thin = _path_thin(view, side, mark, aim) if have else False
+    clocks_against = _both_against(side, book)
+    at_price = near or bool(passed)
+    result = {
+        "line": "",
+        "bank": False,
+        "take_profit": None,
+        "risk": risk or None,
+        "stop": None,
+        "book_view": {key: view.get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")},
+    }
+    if at_price and ((have and stance == "against") or (not have and clocks_against and near)):
+        if have:
+            result["line"] = "Bank. The book flipped against the trade at the target."
+        else:
+            result["line"] = "Bank. Both clocks are against the trade and the price is near the target."
         result["bank"] = True
         return result
-    if passed and with_it and remaining:
-        result["line"] = f"Hold the rest for {round(aim, 5)}."
+    if passed and have and stance == "with" and thin and remaining:
+        result["line"] = f"Hold the rest for {round(aim, 5)}. The path is thin."
         result["take_profit"] = aim
         return result
-    if risk > 0 and traveled + 1e-9 >= risk and not against:
-        result["line"] = "Move to break even."
-        price, _why = break_even_price(symbol, side, entry, bid, ask, stop if protective else None)
-        result["stop"] = price
+    if have and str(view.get("kind") or "") == "wall":
+        result["line"] = f"The stop stays. {named} Orders are being hit and the size is still there."
+        return result
+    if have and str(view.get("kind") or "").startswith("flip") and not at_price:
+        result["line"] = f"The stop stays. {named} The book flipped, and the target is not reached."
+        return result
+    if passed and remaining:
+        result["line"] = f"The stop stays. The next target {round(aim, 5)} is not held."
         return result
     result["line"] = f"{place} {named} The stop is still the exit."
     return result
@@ -4597,6 +4748,7 @@ def manage_decision(
         "line": decision.get("line") or "",
         "risk": decision.get("risk") if decision.get("risk") is not None else risk,
         "dip": dip,
+        "book_view": decision.get("book_view") or {},
     }
 
 
@@ -5015,6 +5167,27 @@ def _save_state(state: dict[str, Any]) -> None:
     STATE.write_text(json.dumps(state), encoding="utf-8")
 
 
+def note_placed(row: dict[str, Any]) -> None:
+    """A real send. who is manual when a person clicked, machine when Zeus sent it."""
+    who = str(row.get("who") or "")
+    if who not in {"manual", "machine"}:
+        return
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    _append({
+        "event": "PLACED",
+        "who": who,
+        "symbol": str(row.get("symbol") or "").upper(),
+        "at": now,
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "reason": row.get("reason"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "target": row.get("target"),
+        "note": str(row.get("note") or ""),
+    })
+
+
 def _append(row: dict[str, Any]) -> None:
     with LOG.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
@@ -5022,6 +5195,85 @@ def _append(row: dict[str, Any]) -> None:
 
 def _empty_bucket() -> dict[str, int]:
     return {"wins": 0, "losses": 0, "expired": 0, "open": 0, "be_wins": 0, "be_scratches": 0, "be_losses": 0}
+
+
+def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
+    """How far a trade went for it, against it, and how far it fell back from the best price."""
+    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
+    try:
+        entry = float(row["entry"])
+        stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
+    except (TypeError, ValueError, KeyError):
+        return {}
+    risk = abs(entry - stop)
+    buy = row.get("side") == "BUY"
+    peak = 0.0
+    mfe = 0.0
+    mae = 0.0
+    dip = 0.0
+    back = False
+    for bar in later:
+        high = _num(bar, "high")
+        low = _num(bar, "low")
+        favorable = (high - entry) if buy else (entry - low)
+        adverse = (entry - low) if buy else (high - entry)
+        worst = (low - entry) if buy else (entry - high)
+        if peak > 0:
+            dip = max(dip, peak - worst)
+            if worst <= 0:
+                back = True
+        mfe = max(mfe, favorable)
+        mae = max(mae, adverse)
+        peak = max(peak, favorable)
+    # The live peak is merged after the bars. Using it first would score an old low as a dip from a high that had not happened yet.
+    mfe = max(mfe, float(row.get("mfe") or 0.0))
+    mae = max(mae, float(row.get("mae") or 0.0))
+    dip = max(dip, float(row.get("dip") or 0.0))
+    back = back or bool(row.get("back_to_entry"))
+    def as_r(move: float) -> float | None:
+        if risk <= 0:
+            return None
+        return round(move / risk, 3)
+
+    return {
+        "mfe": round(mfe, 5),
+        "mae": round(mae, 5),
+        "dip": round(max(dip, 0.0), 5),
+        "mfe_r": as_r(mfe),
+        "mae_r": as_r(mae),
+        "dip_r": as_r(max(dip, 0.0)),
+        "back_to_entry": back,
+        "reached_1r": bool(as_r(mfe) is not None and as_r(mfe) >= 1.0),
+        "reached_2r": bool(as_r(mfe) is not None and as_r(mfe) >= 2.0),
+        "through_half_r": bool(as_r(mae) is not None and as_r(mae) >= 0.5),
+    }
+
+
+def _track_dip(state: dict[str, Any], symbol: str, bid: float | None, ask: float | None) -> None:
+    """The live price, so a dip is kept even if the old bars roll off the chart."""
+    if not isinstance(bid, (int, float)) or isinstance(bid, bool):
+        return
+    if not isinstance(ask, (int, float)) or isinstance(ask, bool):
+        return
+    for row in (state.get("if_open") or {}).values():
+        if str(row.get("symbol")) != symbol or row.get("entry") is None:
+            continue
+        try:
+            entry = float(row["entry"])
+        except (TypeError, ValueError):
+            continue
+        buy = row.get("side") == "BUY"
+        favorable = (float(bid) - entry) if buy else (entry - float(ask))
+        adverse = (entry - float(bid)) if buy else (float(ask) - entry)
+        now_fav = favorable
+        peak = float(row.get("peak") or 0.0)
+        if peak > now_fav:
+            row["dip"] = round(max(float(row.get("dip") or 0.0), peak - now_fav), 5)
+            if now_fav <= 0:
+                row["back_to_entry"] = True
+        row["mfe"] = round(max(float(row.get("mfe") or 0.0), favorable), 5)
+        row["mae"] = round(max(float(row.get("mae") or 0.0), adverse), 5)
+        row["peak"] = round(max(peak, favorable), 5)
 
 
 def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
@@ -5133,11 +5385,17 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
         elif result == "LOSS":
             align["losses"] = int(align.get("losses") or 0) + 1
         market = str(row.get("market") or "").strip() or "not read"
+        extremes = _path_extremes(row, _bars_for(row, bars_by_chart))
         _append({
             "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
             "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
             "entry": row.get("entry"), "stop": row.get("stop"), "target": row.get("target"),
-            "targets": row.get("targets"), "r": row.get("r"), "be": be_result, "mfe": mfe,
+            "targets": row.get("targets"), "r": row.get("r"), "be": be_result, "mfe": extremes.get("mfe", mfe),
+            "mae": extremes.get("mae"), "dip": extremes.get("dip"),
+            "mfe_r": extremes.get("mfe_r"), "mae_r": extremes.get("mae_r"), "dip_r": extremes.get("dip_r"),
+            "back_to_entry": extremes.get("back_to_entry"),
+            "reached_1r": extremes.get("reached_1r"), "reached_2r": extremes.get("reached_2r"),
+            "through_half_r": extremes.get("through_half_r"),
             "market": market, "next_vote": vote,
         })
         done.append(key)
@@ -5819,6 +6077,7 @@ def record(
                 ("sent", "no"),
             ])
         scan_take(state, symbol, row, bid, ask, book, now)
+    _track_dip(state, symbol, bid, ask)
     _finish(state, "if_open", "if_taken", bars_by_chart, symbol, now)
     _finish(state, "taken_open", "taken", bars_by_chart, symbol, now)
     _bank_watch(state, symbol, book, now)
@@ -5871,7 +6130,31 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
     }
     bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
     bucket["open"] = int(bucket.get("open") or 0) + 1
-    _append({"event": "TAKEN", "order": "yes", "symbol": symbol, "at": now, "chart": row.get("chart"), "side": row.get("side"), "reason": row.get("reason"), "market": str(row.get("market") or "").strip() or "not read"})
+    _append({
+        "event": "TAKEN",
+        "order": "yes",
+        "who": "manual",
+        "symbol": symbol,
+        "at": now,
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "reason": row.get("reason"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "target": row.get("target"),
+        "market": str(row.get("market") or "").strip() or "not read",
+    })
+    note_placed({
+        "who": "manual",
+        "symbol": symbol,
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "reason": row.get("reason"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "target": row.get("target"),
+        "note": "PAGE",
+    })
     _save_state(state)
     return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
 

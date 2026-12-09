@@ -22,6 +22,7 @@ from zeus3.v19.signals_engine import (
     POSITION_NAMES,
     _session_name,
     align_ladder,
+    depth_state,
     build_rows,
     liquidity,
     m5_bands,
@@ -206,19 +207,17 @@ td.big{font-size:15px;font-weight:800}
 .pairq{padding:7px 0;border-top:1px solid #1a2c3c;cursor:pointer}
 .pairq b{display:block;font-size:12px;letter-spacing:.04em}
 .pairq .sub{display:block;color:var(--muted);font:11px Consolas,monospace}
+header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.here{border-color:#67d6a3;color:#67d6a3}
 </style></head><body>
 <header>
-  <a href="/v19/auto">AUTO</a>
-  <a href="/v19/bank">BANK</a>
-  <a href="/v19/scan">SCAN</a>
-  <a href="/v19/plan">PLAN</a>
-  <a href="/v19/compare">COMPARE</a>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
-  <a href="/v19/run">RUN</a>
-  <a href="/v19/map">MAP</a>
-  <h1>SIGNALS</h1>
+  <a id="bookon" href="/v19/private">ON</a>
   <span class="muted" id="clock"></span>
 </header>
+<script>fetch("/api/v19/private").then(function(r){return r.json()}).then(function(s){var n=document.getElementById("bookon");if(!n||!s)return;n.textContent=s.armed?"ON":"OFF";if(s.armed)n.className="here";}).catch(function(){});</script>
 <div id="sessions" class="muted" style="padding:6px 14px 0;font:12px Consolas,monospace"></div>
 <div class="row" style="padding:10px">
   <span id="pairs"></span>
@@ -783,13 +782,31 @@ function draw(){
     ctx.setLineDash([]);
   }
   const ladder=(data.ladder&&data.ladder.shown)?data.ladder:{levels:[],icebergs:[]};
-  ladder.levels.forEach(level=>{
+  const ladderLevels=ladder.levels||[];
+  let ladderMax=1;
+  ladderLevels.forEach(level=>{
+    ladderMax=Math.max(ladderMax, Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
+  });
+  const hitPrice=Number(ladder.hit_price);
+  ladderLevels.forEach(level=>{
     if(level.price<lo||level.price>hi)return;
     const yy=y(level.price);
-    const bid=Number(level.bid_contracts)||0, ask=Number(level.ask_contracts)||0;
-    ctx.fillStyle="#35597a"; ctx.fillRect(plotR+4, yy-1, Math.min(28, bid), 2);
-    ctx.fillStyle="#7a3b46"; ctx.fillRect(plotR+34, yy-1, Math.min(28, ask), 2);
+    const bidSize=Number(level.bid_contracts)||0, askSize=Number(level.ask_contracts)||0;
+    const hot=isFinite(hitPrice)&&Math.abs(level.price-hitPrice)<=Math.max((hi-lo)/500, 0.05);
+    ctx.fillStyle=hot?"#9ec9ff":"#35597a";
+    ctx.fillRect(plotR+4, yy-(hot?2:1), Math.max(1, 72*bidSize/ladderMax), hot?4:2);
+    ctx.fillStyle=hot?"#ffb0b6":"#7a3b46";
+    ctx.fillRect(plotR+80, yy-(hot?2:1), Math.max(1, 72*askSize/ladderMax), hot?4:2);
   });
+  function markBook(price, name, color){
+    const level=Number(price);
+    if(!isFinite(level)||level<=0||level<lo||level>hi) return;
+    ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(plotL, y(level)); ctx.lineTo(plotR, y(level)); ctx.stroke();
+    ctx.fillStyle=color; ctx.fillText(name+" "+level, plotR-150, y(level)-4);
+  }
+  markBook(ladder.thick_bid, "THICK BID", "#c084fc");
+  markBook(ladder.thick_ask, "THICK OFFER", "#56a8ff");
   ladder.icebergs.forEach(item=>{
     if(item.price<lo||item.price>hi)return;
     ctx.fillStyle=item.side==="BUY"?"#67d6a3":"#ef7f88";
@@ -1242,7 +1259,7 @@ function paint(){
     <div>ICEBERG</div><b>${f.iceberg_price!=null?("YES · "+f.iceberg_side+" "+f.iceberg_price):(f.iceberg?"YES · no price":"no")}</b>
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
-    <div class="muted">${ladder.shown?"Ladder shifted by "+ladder.shift+". Not an entry.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))}</div>
+    <div class="muted">${ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.kind?" · "+ladder.kind:"")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+". Not an entry.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))}</div>
     <div class="muted">${f.note||""}</div>`;
   const row=(data.rows||[]).find(r=>r.chart===pickedRow);
   const news=data.news||{};
@@ -1988,8 +2005,10 @@ def _read_raw(symbol: str) -> dict[str, Any] | None:
 
 
 def _ladder_levels(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    """The study writes bid and ask as ladder p/b/a. Older files used levels."""
-    rows = raw.get("ladder")
+    """The resting book is depth. The volume ladder is the fallback. Neither is cut."""
+    rows = raw.get("depth")
+    if not isinstance(rows, list) or not rows:
+        rows = raw.get("ladder")
     if not isinstance(rows, list) or not rows:
         rows = raw.get("levels") or []
     levels = []
@@ -2495,7 +2514,15 @@ def _run_manage(
                 "ticket": int(pos["ticket"]),
                 "side": side,
                 "entry": entry,
+                "bid": bid,
+                "ask": ask,
                 "line": warn,
+                "kind": (decision.get("book_view") or {}).get("kind"),
+                "hit": (decision.get("book_view") or {}).get("hit"),
+                "hit_price": (decision.get("book_view") or {}).get("hit_price"),
+                "thick_bid": (decision.get("book_view") or {}).get("thick_bid"),
+                "thick_ask": (decision.get("book_view") or {}).get("thick_ask"),
+                "depth": bool((decision.get("book_view") or {}).get("have")),
             })
         trades[key] = saved
         if saved["line"] and close:
@@ -2522,9 +2549,10 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
 #status{font:13px Consolas,monospace;white-space:pre-wrap;padding:0 12px 12px;color:var(--muted)}
 </style></head><body>
 <header>
-  <a href="/v19/signals">SIGNALS</a>
-  <h1>MAP</h1>
-  <span id="clock" style="color:#8ea3b8"></span>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
+  <a href="/v19/ftmo">FTMO</a>
 </header>
 <div class="row">
   <span id="pairs"></span>
@@ -3431,7 +3459,12 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:
 p{line-height:1.45}
 .muted{color:var(--muted);font-size:12px}
 </style></head><body>
-<header><a href="/v19/signals">SIGNALS</a><h1>PLAN</h1><span class="muted">A snapshot. It changes when a close changes the plan, or when a session ends. No order is sent.</span></header>
+<header>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
+  <a href="/v19/ftmo">FTMO</a>
+</header>
 <main id="board"></main>
 <script>
 function paint(plans){
@@ -4038,6 +4071,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if made is not None:
         made["market"] = next((str(item.get("market") or "") for item in rows if item.get("market")), "")
         rows.append(made)
+    book["depth_view"] = depth_state(symbol, book, bid, ask)
     _run_manage(host, symbol, rows, positions, bars_by_chart, book, bid, ask, spike)
     hot = any(
         isinstance(row, dict) and row.get("tradeable") and row.get("side") and row.get("entry") is not None
@@ -4100,7 +4134,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             book.get("val"),
             book.get("delta_60s"),
         ),
-        "ladder": align_ladder(symbol, book, bid, ask),
+        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}},
         "flow": {
             "fresh": bool(book.get("fresh")),
             "absorption": bool(book.get("absorption")),
@@ -4288,7 +4322,7 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
             return
         _SCALP_SENT.add(key)
     try:
-        host.runtime.execute_owner_order_clean(
+        result = host.runtime.execute_owner_order_clean(
             symbol=broker,
             timeframe=Timeframe.M1,
             order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
@@ -4303,6 +4337,27 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
     except Exception:
         with _SCALP_LOCK:
             _SCALP_SENT.discard(key)
+        return
+    if not isinstance(result, dict) or not result.get("submitted"):
+        with _SCALP_LOCK:
+            _SCALP_SENT.discard(key)
+        return
+    try:
+        from zeus3.v19.signals_engine import note_placed
+
+        note_placed({
+            "who": "machine",
+            "symbol": symbol,
+            "chart": "SCALP",
+            "side": side,
+            "reason": row.get("reason"),
+            "entry": entry,
+            "stop": stop,
+            "target": target,
+            "note": "ZEUS SCALP AUTO",
+        })
+    except Exception:
+        pass
 
 
 async def signals_scalp(host: Any, request: web.Request) -> web.Response:
@@ -4903,11 +4958,10 @@ th{color:var(--muted);text-align:left;font-size:11px;padding:8px}
 td{padding:8px;border-top:1px solid #1a2c3c}
 </style></head><body>
 <header>
-  <a href="/v19/signals">SIGNALS</a>
-  <a href="/v19/auto">AUTO</a>
-  <a href="/v19/bank">BANK</a>
-  <h1 style="font-size:16px;margin:0">SCAN</h1>
-  <span class="warn">Paper only. This page does not send an order.</span>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
+  <a href="/v19/ftmo">FTMO</a>
 </header>
 <main>
   <h1>Oil, euro, dollar-yen</h1>
@@ -4995,11 +5049,10 @@ th{color:var(--muted);text-align:left;font-size:11px;padding:8px}
 td{padding:8px;border-top:1px solid #1a2c3c}
 </style></head><body>
 <header>
-  <a href="/v19/signals">SIGNALS</a>
-  <a href="/v19/auto">AUTO</a>
-  <a href="/v19/scan">SCAN</a>
-  <h1 style="font-size:16px;margin:0">BANK</h1>
-  <span class="warn">Demo only. This page does not send an order.</span>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
+  <a href="/v19/ftmo">FTMO</a>
 </header>
 <main>
   <h1>Gold bank</h1>
@@ -5047,10 +5100,10 @@ table{width:100%;border-collapse:collapse;font:12px Consolas,monospace}
 td{padding:6px;border-top:1px solid #1a2c3c}
 </style></head><body>
 <header>
-  <a href="/v19/signals">SIGNALS</a>
-  <a href="/v19/bank">BANK</a>
-  <a href="/v19/scan">SCAN</a>
-  <h1>AUTO</h1><span class="muted" id="arm">OFF</span>
+  <span class="brand">ZEUS</span>
+  <a href="/v19/private">Private</a>
+  <a class="here" href="/v19/signals">Desk</a>
+  <a href="/v19/ftmo">FTMO</a>
 </header>
 <main>
   <section>
@@ -5306,7 +5359,7 @@ def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, t
     entry = float(getattr(pos, "price_open", 0) or 0)
     current_stop = float(getattr(pos, "sl", 0) or 0)
     current_target = float(getattr(pos, "tp", 0) or 0)
-    buy = int(getattr(pos, "type", 1) or 1) == 0
+    buy = int(getattr(pos, "type", 1)) == 0
     side = "BUY" if buy else "SELL"
     pair = symbol
     for name in PAIRS:
@@ -5415,11 +5468,96 @@ def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, t
     return None
 
 
+def _chart_ticket(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
+    """10%, close, and the stop go out on the chart's MetaTrader link. The other link is dead."""
+    worker = getattr(getattr(host, "runtime", None), "worker", None)
+    send = getattr(worker, "order_send", None)
+    if not callable(send) or not callable(getattr(worker, "positions_snapshot", None)):
+        return None
+    try:
+        rows = worker.positions_snapshot()
+    except Exception:
+        return None
+    pos = next((row for row in rows if int(getattr(row, "ticket", 0) or 0) == int(ticket)), None)
+    if pos is None:
+        return None
+    symbol = str(getattr(pos, "broker_symbol", "") or "")
+    volume = float(getattr(pos, "volume", 0) or 0)
+    buy = int(getattr(pos, "type_code", 1)) == 0
+    side = "BUY" if buy else "SELL"
+    name = str(action or "").upper()
+    try:
+        quote = worker.quote(symbol)
+        bid, ask = float(quote.bid), float(quote.ask)
+    except Exception:
+        return {"management": {"ok": False, "reason": "No live price on the connected terminal. Nothing was sent."}, "broker_writes": 0}
+    if bid <= 0 or ask <= 0:
+        return {"management": {"ok": False, "reason": "No live price on the connected terminal. Nothing was sent."}, "broker_writes": 0}
+    if name in {"CLOSE", "PARTIAL"}:
+        lot = volume
+        if name == "PARTIAL":
+            try:
+                pct = float(partial)
+            except (TypeError, ValueError):
+                return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+            step = 0.01
+            try:
+                step = float(worker.symbol_spec(symbol).volume_step or 0.01)
+            except Exception:
+                step = 0.01
+            lot = _floor_volume(volume * pct / 100.0, step) if step > 0 else volume * pct / 100.0
+            if lot <= 0:
+                return {"management": {"ok": False, "reason": "That partial is below the broker minimum. Nothing was sent."}, "broker_writes": 0}
+            if lot > volume:
+                lot = volume
+        request = {
+            "action": 1,
+            "symbol": symbol,
+            "volume": float(lot),
+            "type": 1 if buy else 0,
+            "position": int(ticket),
+            "price": bid if buy else ask,
+            "deviation": 100,
+            "magic": 0,
+            "comment": "ZEUS CLOSE",
+            "type_time": 0,
+        }
+    elif name in {"BREAK_EVEN", "BE", "MODIFY_POSITION"}:
+        new_stop = float(getattr(pos, "stop_loss", 0) or 0)
+        new_target = float(getattr(pos, "take_profit", 0) or 0)
+        if name in {"BREAK_EVEN", "BE"}:
+            price, why = break_even_price(symbol, side, float(getattr(pos, "price_open", 0) or 0), bid, ask, new_stop)
+            if price is None:
+                return {"management": {"ok": False, "reason": why}, "broker_writes": 0}
+            new_stop = float(price)
+        elif stop not in {None, ""}:
+            new_stop = float(stop)
+        if targets:
+            new_target = float(targets[0])
+        request = {"action": 6, "symbol": symbol, "position": int(ticket), "sl": float(new_stop or 0), "tp": float(new_target or 0)}
+    else:
+        return None
+    try:
+        result = send(request)
+    except Exception as exc:
+        return {"management": {"ok": False, "reason": str(exc)}, "broker_writes": 0}
+    ret = int(result.get("retcode", -1))
+    ok = ret in {10009, 10010}
+    comment = str(result.get("comment") or "")
+    return {
+        "management": {"ok": ok, "reason": comment or ("The broker refused it (" + str(ret) + ").")},
+        "broker_writes": 1 if ok else 0,
+    }
+
+
 def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
     """Close, partial, and stop edits go out on the account that is logged in."""
     live = _manage_live(host, ticket, action, partial, stop, targets)
     if live is not None:
         return live
+    charted = _chart_ticket(host, ticket, action, partial, stop, targets)
+    if charted is not None:
+        return charted
     name = str(action or "").upper()
     mapped = {
         "CLOSE": "CLOSE",
@@ -5624,6 +5762,23 @@ async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
     except Exception as exc:
         return web.json_response({"ok": False, "submitted": False, "message": str(exc) + " Nothing was confirmed."}, status=400)
     status = 200 if payload.get("submitted") else 400
+    if payload.get("submitted"):
+        try:
+            from zeus3.v19.signals_engine import note_placed
+
+            note_placed({
+                "who": "manual",
+                "symbol": symbol,
+                "chart": "FAST",
+                "side": side,
+                "reason": "FAST LOT",
+                "entry": None,
+                "stop": None,
+                "target": None,
+                "note": "ZEUS FAST LOT",
+            })
+        except Exception:
+            pass
     return web.json_response(payload, status=status)
 
 

@@ -139,6 +139,40 @@ static bool LadderRoot(const char* root)
     return std::strcmp(root, "GC") == 0 || std::strcmp(root, "CL") == 0 || std::strcmp(root, "NQ") == 0;
 }
 
+static void WriteDepth(FILE* file, SCStudyInterfaceRef sc)
+{
+    std::map<int, std::pair<double, double>> book;
+    const double tick = sc.TickSize > 0.0 ? sc.TickSize : 0.01;
+    const int bidLevels = sc.GetBidMarketDepthNumberOfLevels();
+    for (int level = 0; level < bidLevels; ++level)
+    {
+        s_MarketDepthEntry entry;
+        sc.GetBidMarketDepthEntryAtLevel(entry, level);
+        if (entry.AdjustedPrice <= 0.0 || entry.Quantity <= 0.0) continue;
+        const int key = sc.Round(entry.AdjustedPrice / tick);
+        book[key].first += entry.Quantity;
+    }
+    const int askLevels = sc.GetAskMarketDepthNumberOfLevels();
+    for (int level = 0; level < askLevels; ++level)
+    {
+        s_MarketDepthEntry entry;
+        sc.GetAskMarketDepthEntryAtLevel(entry, level);
+        if (entry.AdjustedPrice <= 0.0 || entry.Quantity <= 0.0) continue;
+        const int key = sc.Round(entry.AdjustedPrice / tick);
+        book[key].second += entry.Quantity;
+    }
+    std::fprintf(file, "\"depth\":[");
+    int written = 0;
+    for (const auto& item : book)
+    {
+        if (written > 0) std::fprintf(file, ",");
+        const double price = static_cast<double>(item.first) * tick;
+        std::fprintf(file, "{\"p\":%.10g,\"b\":%.10g,\"a\":%.10g}", price, item.second.first, item.second.second);
+        ++written;
+    }
+    std::fprintf(file, "],");
+}
+
 static void WriteMarks(FILE* file, SCStudyInterfaceRef sc, const char* root, double tradePrice)
 {
     if (!LadderRoot(root) || sc.VolumeAtPriceForBars == nullptr || sc.TickSize <= 0.0 || sc.ArraySize < 1)
@@ -226,28 +260,8 @@ static void WriteMarks(FILE* file, SCStudyInterfaceRef sc, const char* root, dou
     }
     std::fprintf(file, "\"ladder\":[");
     const int count = static_cast<int>(rows.size());
-    int start = 0;
-    int stop = count;
-    if (count > 800)
-    {
-        int center = 0;
-        int best = rows[0].first - tradeTick;
-        if (best < 0) best = -best;
-        for (int index = 1; index < count; ++index)
-        {
-            int distance = rows[index].first - tradeTick;
-            if (distance < 0) distance = -distance;
-            if (distance < best)
-            {
-                best = distance;
-                center = index;
-            }
-        }
-        start = center - 400;
-        if (start < 0) start = 0;
-        if (start > count - 800) start = count - 800;
-        stop = start + 800;
-    }
+    const int start = 0;
+    const int stop = count;
     for (int index = start; index < stop; ++index)
     {
         if (index > start) std::fprintf(file, ",");
@@ -603,6 +617,7 @@ SCSFExport scsf_ZeusMboFlags(SCStudyInterfaceRef sc)
         std::fprintf(file, "{\"price\":%.10g,\"side\":\"%s\",\"shown\":%.10g}", iceBook->out[i].price, iceBook->out[i].bid ? "BUY" : "SELL", iceBook->out[i].qty);
     }
     std::fprintf(file, "],");
+    WriteDepth(file, sc);
     WriteMarks(file, sc, root, tradePrice);
     if (area.have)
         std::fprintf(file, "\"poc\":%.10g,\"vah\":%.10g,\"val\":%.10g,\"last\":%.10g,\"delta_5s\":%.10g,\"delta_60s\":%.10g,\"ts_records\":%d,\"ts_used\":%d}\n", area.poc, area.vah, area.val, tradePrice, delta5, delta60, tsSeen, tsUsed);
