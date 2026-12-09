@@ -227,14 +227,22 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   <button onclick="fit()">FIT</button>
   <button id="zones" onclick="toggleZones()">ZONES ON</button>
   <button id="m5" onclick="toggleM5()">M5 OFF</button>
-  <label>RISK % <input id="risk" value="2" style="width:72px" oninput="saveRisk();if(data)paint()"></label>
-  <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk();if(data)paint()"></label>
+  <label>A % <input id="risk" value="0.25" style="width:52px" oninput="saveRisk();if(data)paint()"></label>
+  <label>A $ <input id="cash" value="" placeholder="100" style="width:64px" oninput="saveRisk();if(data)paint()"></label>
+  <select id="broker" onchange="saveRisk();useBroker(this.value)" style="max-width:220px"></select>
+  <label>B % <input id="riskB" value="1" style="width:52px" oninput="saveRisk()"></label>
+  <label>B $ <input id="cashB" value="" placeholder="100" style="width:64px" oninput="saveRisk()"></label>
+  <select id="brokerB" onchange="saveRisk()" style="max-width:220px"></select>
+  <select id="sendto" onchange="saveRisk()" title="Where a click sends">
+    <option value="a">SEND A</option>
+    <option value="b">SEND B</option>
+    <option value="both">SEND BOTH</option>
+  </select>
   <span id="riskread" class="muted"></span>
   <button id="manage" data-on="0" onclick="toggleManage()">MANAGE OFF</button>
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
-  <select id="broker" onchange="useBroker(this.value)" style="max-width:240px"></select>
-  <span class="muted">MARKET sends now while the stop is still valid. LIMIT stays at the row price. SCALP AUTO sends only this symbol, only the scalp, at 1.5R or better, inside that symbol's stop band.</span>
+  <span class="muted">A click uses the send box. Each account uses its own percent, unless that account's dollar box is filled. SCALP AUTO stays on A.</span>
 </div>
 <main>
   <section class="card">
@@ -432,23 +440,81 @@ async function useBroker(path){
 }
 async function brokers(){
   const box=$("broker");
+  const other=$("brokerB");
   if(!box) return;
   try{
     const r=await fetch("/api/v19/system/terminal-identities");
     const j=await r.json();
-    box.innerHTML="";
-    const blank=document.createElement("option");
-    blank.value="";
-    blank.textContent="Broker";
-    box.appendChild(blank);
-    (j.terminal_identities||[]).forEach(row=>{
-      const o=document.createElement("option");
-      o.value=row.terminal_path||"";
-      o.textContent=(row.company||row.server||"MetaTrader")+" · "+(row.login||"");
-      if(row.current_runtime) o.selected=true;
-      box.appendChild(o);
-    });
+    window._terms=j.terminal_identities||[];
+    function fill(select, saved){
+      if(!select) return;
+      const keep=saved||select.value;
+      select.innerHTML="";
+      const blank=document.createElement("option");
+      blank.value="";
+      blank.textContent="Terminal";
+      select.appendChild(blank);
+      window._terms.forEach(row=>{
+        const o=document.createElement("option");
+        o.value=row.terminal_path||"";
+        o.textContent=(row.company||row.server||"MetaTrader")+" · "+(row.login||"");
+        select.appendChild(o);
+      });
+      if(keep && [...select.options].some(o=>o.value===keep)) select.value=keep;
+      else{
+        const live=window._terms.find(row=>row.current_runtime);
+        if(select===box && live) select.value=live.terminal_path||"";
+      }
+    }
+    fill(box, localStorage.getItem("sig_broker_a")||"");
+    fill(other, localStorage.getItem("sig_broker_b")||"");
+    paintRisk();
   }catch(e){}
+}
+function sendTargets(){
+  const mode=($("sendto")&&$("sendto").value)||"a";
+  if(mode==="both") return ["a","b"];
+  if(mode==="b") return ["b"];
+  return ["a"];
+}
+function accountPlan(which){
+  const pctEl=$(which==="b"?"riskB":"risk");
+  const cashEl=$(which==="b"?"cashB":"cash");
+  const pathEl=$(which==="b"?"brokerB":"broker");
+  const path=pathEl?pathEl.value:"";
+  const row=(window._terms||[]).find(item=>item.terminal_path===path);
+  const name=row?((row.company||row.server||"Terminal")+" "+(row.login||"")):(which.toUpperCase());
+  const equity=Number(row&&(row.equity||row.balance));
+  const typed=String((cashEl&&cashEl.value)||"").trim();
+  if(!path) return {error:name+" has no terminal."};
+  if(typed!==""){
+    const cash=Number(typed);
+    if(!isFinite(cash)||cash<=0) return {error:name+" needs a dollar risk above 0."};
+    if(!(equity>0)) return {error:name+" balance is not known, so the dollar risk cannot be sized."};
+    return {pct:cash/equity*100, label:"$"+cash, path:path, name:name};
+  }
+  const risk=Number(pctEl&&pctEl.value);
+  if(!isFinite(risk)||risk<=0) return {error:name+" needs a percent or a dollar amount."};
+  return {pct:risk, label:risk+"%", path:path, name:name};
+}
+async function usePath(path){
+  if(!path) return "No terminal.";
+  const live=(window._terms||[]).find(row=>row.current_runtime);
+  if(live&&live.terminal_path===path) return "";
+  const r=await fetch("/api/v19/system/switch-account",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,terminal_path:path})});
+  const j=await r.json();
+  if(!r.ok||j.ok===false) return j.message||"The switch was refused.";
+  (window._terms||[]).forEach(row=>{row.current_runtime=row.terminal_path===path;});
+  return "";
+}
+async function submitOrder(body){
+  const r=await fetch("/api/v19/owner-order/submit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json();
+  const ex=j.execution||j;
+  const broker=ex.broker_result||{};
+  const reason=((ex.blockers||j.blockers||[]).filter(Boolean).join(" · "))||broker.comment||ex.message||j.message||"the broker did not accept";
+  const ok=r.ok&&j.ok!==false&&ex.submitted!==false&&j.submitted!==false;
+  return {ok:ok, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
 }
 async function toggleIce(){
   const button=$("ice");
@@ -920,13 +986,24 @@ function orderRisk(){
 function saveRisk(){
   if($("risk")) localStorage.setItem("sig_risk", $("risk").value);
   if($("cash")) localStorage.setItem("sig_cash", $("cash").value);
+  if($("riskB")) localStorage.setItem("sig_risk_b", $("riskB").value);
+  if($("cashB")) localStorage.setItem("sig_cash_b", $("cashB").value);
+  if($("broker")) localStorage.setItem("sig_broker_a", $("broker").value);
+  if($("brokerB")) localStorage.setItem("sig_broker_b", $("brokerB").value);
+  if($("sendto")) localStorage.setItem("sig_send", $("sendto").value);
   paintRisk();
 }
 function loadRisk(){
   const pct=localStorage.getItem("sig_risk");
   const cash=localStorage.getItem("sig_cash");
+  const pctB=localStorage.getItem("sig_risk_b");
+  const cashB=localStorage.getItem("sig_cash_b");
+  const send=localStorage.getItem("sig_send");
   if($("risk")&&pct) $("risk").value=pct;
   if($("cash")&&cash!=null) $("cash").value=cash;
+  if($("riskB")&&pctB) $("riskB").value=pctB;
+  if($("cashB")&&cashB!=null) $("cashB").value=cashB;
+  if($("sendto")&&send) $("sendto").value=send;
 }
 function nzTime(hour, minute){
   const now=new Date();
@@ -952,13 +1029,11 @@ function paintSessions(){
 function paintRisk(){
   const box=$("riskread");
   if(!box||!$("risk")) return;
-  const plan=orderRisk();
-  const acct=(data&&data.account)||{};
-  const equity=Number(acct.equity||acct.balance);
-  const cash=String(($("cash")&&$("cash").value)||"").trim();
-  if(plan.error){box.textContent=plan.error.replace("NOT SENT · ",""); return}
-  if(cash!==""&&equity>0) box.textContent="$"+Number(cash)+" is "+plan.pct.toFixed(2)+"% of $"+Math.round(equity)+". Market and limit use this. The stop sets the lot.";
-  else box.textContent="Risk "+plan.label+". A dollar amount replaces this. Market and limit use whichever is filled. The stop sets the lot.";
+  const mode=($("sendto")&&$("sendto").value)||"a";
+  const word=mode==="both"?"both accounts":mode==="b"?"B only":"A only";
+  const a=accountPlan("a");
+  const b=accountPlan("b");
+  box.textContent="A "+(a.error||a.label)+" · B "+(b.error||b.label)+" · "+word+". A filled dollar box replaces that account's percent.";
 }
 function moneyLine(row, account, quote){
   if(row&&row.target_passed&&row.play!=="open") return "The targets are done.";
@@ -1321,31 +1396,32 @@ async function trade(chartName, mode){
     if(row.side==="SELL" && !(stop>entryPx && target<entryPx)){setStatus("NOT SENT · a sell limit needs the stop above the entry and the target below it.", 12000); return}
     if(row.side==="BUY" && !(stop<entryPx && target>entryPx)){setStatus("NOT SENT · a buy limit needs the stop below the entry and the target above it.", 12000); return}
   }
-  const plan=orderRisk();
-  if(plan.error){setStatus(plan.error, 8000);return}
+  const targets=sendTargets();
+  const plans=targets.map(accountPlan);
+  const bad=plans.find(plan=>plan.error);
+  if(bad){setStatus("NOT SENT · "+bad.error, 8000);return}
+  if(plans.length===2 && plans[0].path===plans[1].path){setStatus("NOT SENT · A and B are the same terminal.", 8000);return}
+  const home=((window._terms||[]).find(row=>row.current_runtime)||{}).terminal_path||"";
   setStatus("SENDING...", 20000);
   const started=performance.now();
+  const lines=[];
   try{
     await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
-    const r=await fetch("/api/v19/owner-order/submit",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
-      owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:row.chart==="SWING"?"H4":"M1",
-      order_type:limit?(row.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(row.side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
-      entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
-      owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
-    })});
-    const j=await r.json();
-    const ms=Math.round((j.timings_ms&&j.timings_ms.total)||(performance.now()-started));
-    const ex=j.execution||j;
-    const broker=ex.broker_result||{};
-    const reason=((ex.blockers||j.blockers||[]).filter(Boolean).join(" · "))||broker.comment||ex.message||j.message||"the broker did not accept";
-    if(!r.ok||j.ok===false||ex.submitted===false||j.submitted===false){
-      const text="NOT SENT · "+reason+" · "+ms+" ms";
-      setStatus(text, 20000);
-      return;
+    for(const plan of plans){
+      const switched=await usePath(plan.path);
+      if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
+      const sent=await submitOrder({
+        owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:row.chart==="SWING"?"H4":"M1",
+        order_type:limit?(row.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(row.side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
+        entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
+        owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
+      });
+      lines.push(plan.name+" · "+plan.label+" · "+sent.text);
+      if(sent.ok) fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:row.side,reason:row.reason,entry:row.entry,stop:row.stop,target:row.target,r:row.r,time:row.time})}).catch(()=>{});
     }
-    fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:row.side,reason:row.reason,entry:row.entry,stop:row.stop,target:row.target,r:row.r,time:row.time})}).catch(()=>{});
-    const text="SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")+" · "+ms+" ms";
-    setStatus(text, 20000);
+    if(home) await usePath(home);
+    const ms=Math.round(performance.now()-started);
+    setStatus(lines.join("  ·  ")+" · "+ms+" ms", 20000);
     load();
   }catch(e){setStatus("NOT SENT · "+e.message, 20000)}
   finally{
