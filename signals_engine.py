@@ -2645,13 +2645,13 @@ def _failed_test(
 ) -> dict[str, Any]:
     """A 1-minute close back through an excess. The button is only on that candle, and only while value is still ahead."""
     if area is None:
-        return _wait("RESPONSIVE", "TESTING. Value area is not on this chart yet. Not a trade.", "")
+        return _wait("RESPONSIVE", "Value area is not on this chart yet. Not a trade.", "")
     val, poc, vah = area
     minute = _closed(m1)
     probe = _probe(minute, val, vah) if len(minute) >= 5 else None
     source = "1-minute"
     if probe is None or probe.get("close_at") is None:
-        return _wait("RESPONSIVE", "TESTING. No close back through a low under value or a high over value. Not a trade.", "")
+        return _wait("RESPONSIVE", "No close back through a low under value or a high over value. Not a trade.", "")
     show = int(probe["close_at"]) >= len(probe["bars"]) - 1
     side = str(probe["side"])
     series: list[dict[str, Any]] = probe["bars"]
@@ -2659,9 +2659,9 @@ def _failed_test(
     close_at = int(probe["close_at"])
     entry = _num(series[close_at], "close")
     if side == "BUY" and not entry < val:
-        return _wait("RESPONSIVE", "TESTING. The close is already through the value low. Not a trade.", "")
+        return _wait("RESPONSIVE", "The close is already through the value low. Not a trade.", "")
     if side == "SELL" and not entry > vah:
-        return _wait("RESPONSIVE", "TESTING. The close is already through the value high. Not a trade.", "")
+        return _wait("RESPONSIVE", "The close is already through the value high. Not a trade.", "")
     pad = max(float(spread), _band(symbol))
     natural = extreme - pad if side == "BUY" else extreme + pad
     if symbol == "XAGUSD" and abs(entry - natural) + 1e-9 < float(BE_MOVE["XAGUSD"]):
@@ -2674,7 +2674,7 @@ def _failed_test(
         stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
     risk = abs(entry - stop)
     if risk <= 0:
-        return _wait("RESPONSIVE", "TESTING. The stop is not beyond the extreme. Not a trade.", "")
+        return _wait("RESPONSIVE", "The stop is not beyond the extreme. Not a trade.", "")
     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
     if room > 0 and risk + 1e-9 < room:
         if symbol == "BTCUSD":
@@ -2690,14 +2690,14 @@ def _failed_test(
     ladder = [val, poc, vah] if side == "BUY" else [vah, poc, val]
     targets = [price for price in ladder if (price > entry if side == "BUY" else price < entry)]
     if not targets:
-        return _wait("RESPONSIVE", "TESTING. Price is already through the value low, the point of control, and the value high. Not a new entry.", "")
+        return _wait("RESPONSIVE", "Price is already through the value low, the point of control, and the value high. Not a new entry.", "")
     far = vah if side == "BUY" else val
     deciding = [
         price for price in (poc, far)
         if (price > entry if side == "BUY" else price < entry) and abs(float(price) - entry) > risk
     ]
     if not deciding:
-        return _wait("RESPONSIVE", "TESTING. The point of control and the far side are not further than the stop. Not a trade.", "")
+        return _wait("RESPONSIVE", "The point of control and the far side are not further than the stop. Not a trade.", "")
     if ranging and symbol == "XAUUSD":
         held = _range_gold_targets(entry, stop, targets)
         if not held:

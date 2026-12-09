@@ -946,7 +946,7 @@ function draw(){
   ctx.fillText(where, 12, 88);
   const bookLine=headline==="RANGE"?String((data&&data.range_book)||""):"";
   ctx.fillText(bookLine, 12, 108);
-  const spoken=String((data&&data.ladder&&data.ladder.line)||"");
+  const spoken=String((data&&data.ladder&&(data.ladder.place||data.ladder.line))||"");
   ctx.font="13px Consolas,monospace";
   ctx.fillStyle="#d5deea";
   ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 128);
@@ -1377,7 +1377,7 @@ function paint(){
     <div>ICEBERG</div><b>${f.iceberg_price!=null?("YES · "+f.iceberg_side+" "+f.iceberg_price):(f.iceberg?"YES · no price":"no")}</b>
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
-    <div class="muted">${ladder.line?ladder.line:(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||"")))}</div>
+    <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||"")))}</div>
     <div class="muted">${f.note||""}</div>`;
   const row=(data.rows||[]).find(r=>r.chart===pickedRow);
   const news=data.news||{};
@@ -4231,7 +4231,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
     lanes = _build_lanes(rows, book, bid, ask, daily_highs, daily_lows)
     _remember_guides(symbol, positions, rows, lanes)
-    from zeus3.v19.desk_rules import book_line as _book_line
+    from zeus3.v19.desk_rules import book_line as _book_line, book_place as _book_place
     payload = {
         "ok": True,
         "symbol": symbol,
@@ -4257,7 +4257,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             book.get("val"),
             book.get("delta_60s"),
         ),
-        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "act": str(book.get("_held_line") or "")},
+        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "place": _book_place(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "act": str(book.get("_held_line") or "")},
         "depth_book": {
             "levels": book.get("levels") if isinstance(book.get("levels"), list) else [],
             "futures_bid": book.get("futures_bid"),

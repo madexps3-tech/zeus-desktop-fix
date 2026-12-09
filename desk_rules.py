@@ -37,6 +37,25 @@ def book_line(view: dict[str, Any] | None) -> str:
     return "Price is chopping. Not a trade."
 
 
+def book_place(view: dict[str, Any] | None) -> str:
+    """The same sentence, plus the wall price. The button still uses the short sentence."""
+    line = book_line(view)
+    if not line or not isinstance(view, dict):
+        return line
+    above = line in {"Wall above. Not a buy.", "Price is pushing up.", "Buy coming. Not an order yet."}
+    below = line in {"Wall below. Not a sell.", "Price is pushing down.", "Sell coming. Not an order yet."}
+    price = view.get("thick_ask") if above else view.get("thick_bid") if below else None
+    size = view.get("thick_ask_size") if above else view.get("thick_bid_size") if below else None
+    if not isinstance(price, (int, float)) or isinstance(price, bool):
+        return line
+    shown = format(float(price), ".2f")
+    name = "offer" if above else "bid"
+    if isinstance(size, (int, float)) and not isinstance(size, bool) and float(size) > 0:
+        amount = format(float(size), ".0f") if float(size) >= 10 else format(float(size), ".1f")
+        return line + " The " + name + " is " + shown + ", " + amount + " resting."
+    return line + " The " + name + " is " + shown + "."
+
+
 _BUY_BLOCK = {
     "Price is pushing down.",
     "Wall above. Not a buy.",
