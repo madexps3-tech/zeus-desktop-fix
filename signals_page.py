@@ -674,6 +674,17 @@ function draw(){
   const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
   const step=(plotR-plotL)/Math.max(1,rows.length);
   chartBox={lo,hi,plotL,plotR,plotT,plotB,y};
+  const usedLabels=[];
+  function placeText(text, x, yy, color){
+    let next=yy;
+    for(let n=0;n<8;n++){
+      if(!usedLabels.some(old=>Math.abs(old-next)<14)) break;
+      next+=14;
+    }
+    usedLabels.push(next);
+    ctx.fillStyle=color||"#e7eef5";
+    ctx.fillText(text, x, next);
+  }
   ctx.strokeStyle="#13202c"; ctx.lineWidth=1;
   for(let i=0;i<=4;i++){
     const gy=y(hi-(hi-lo)*i/4);
@@ -699,8 +710,7 @@ function draw(){
     ctx.fillRect(x0, boxTop, Math.max(8, plotR-x0), boxH);
     ctx.globalAlpha=1; ctx.strokeStyle=color;
     ctx.strokeRect(x0, boxTop, Math.max(8, plotR-x0), boxH);
-    ctx.fillStyle=color;
-    ctx.fillText(name, x0+4, Math.max(plotT+11, boxTop-3));
+    placeText(name, x0+4, Math.max(plotT+11, boxTop-3), color);
   };
   if(showZones){
     levels.filter(level=>level.kind==="RANGE").forEach(level=>{
@@ -743,7 +753,7 @@ function draw(){
     const price=Number(line[1]);
     if(!isFinite(price)||price<lo||price>hi) return;
     ctx.setLineDash([2,4]); ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle=line[0]; ctx.fillText(line[2]+" "+price, plotL+4, y(price)-4);
+    ctx.setLineDash([]); ctx.fillStyle=line[0]; placeText(line[2]+" "+price, plotL+4, y(price)-4, line[0]);
   });
   const magnetHigh=Number(flowNow.unfinished_high), magnetLow=Number(flowNow.unfinished_low);
   ctx.save();
@@ -753,12 +763,12 @@ function draw(){
     const price=line[0];
     if(!isFinite(price)||price<=0||price<lo||price>hi) return;
     ctx.setLineDash([8,4]); ctx.strokeStyle="#f4e8ff"; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle="#ffe38a"; ctx.fillText(line[1]+" "+price, plotL+4, y(price)+14);
+    ctx.setLineDash([]); ctx.fillStyle="#ffe38a"; placeText(line[1]+" "+price, plotL+4, y(price)+14, "#ffe38a");
   });
   function paintNext(price, name){
     if(!isFinite(price)||price<=0||price<lo||price>hi) return;
     ctx.setLineDash([2,3]); ctx.strokeStyle="#8ea3b8"; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle="#8ea3b8"; ctx.fillText(name+" "+price, plotL+4, y(price)-4);
+    ctx.setLineDash([]); ctx.fillStyle="#8ea3b8"; placeText(name+" "+price, plotL+4, y(price)-4, "#8ea3b8");
   }
   nextHighs.forEach((price, index)=>paintNext(price, index?"2ND HIGH":"NEXT HIGH"));
   nextLows.forEach((price, index)=>paintNext(price, index?"2ND LOW":"NEXT LOW"));
@@ -766,7 +776,7 @@ function draw(){
     const level=Number(price);
     if(!isFinite(level)||level<=0||level<lo||level>hi) return;
     ctx.setLineDash([]); ctx.lineWidth=1; ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(plotL,y(level)); ctx.lineTo(plotR,y(level)); ctx.stroke();
-    ctx.fillStyle=color; ctx.fillText(name+" "+level, plotL+4, y(level)+14);
+    ctx.fillStyle=color; placeText(name+" "+level, plotL+4, y(level)+14, color);
   }
   paintWall(flowNow.ask_wall, "OFFERS", "#56a8ff");
   paintWall(flowNow.bid_wall, "BIDS", "#c084fc");
@@ -777,7 +787,7 @@ function draw(){
       const price=priceOf(line[1]);
       if(price==null||price<lo||price>hi)return;
       ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-      ctx.fillStyle=line[0]; ctx.fillText(line[2]+" "+price, plotL+4, y(price)-4);
+      placeText(line[2]+" "+price, plotL+4, y(price)-4, line[0]);
     });
     ctx.setLineDash([]);
   }
@@ -803,7 +813,7 @@ function draw(){
     if(!isFinite(level)||level<=0||level<lo||level>hi) return;
     ctx.strokeStyle=color; ctx.lineWidth=2; ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(plotL, y(level)); ctx.lineTo(plotR, y(level)); ctx.stroke();
-    ctx.fillStyle=color; ctx.fillText(name+" "+level, plotR-150, y(level)-4);
+    placeText(name+" "+level, plotL+4, y(level)-4, color);
   }
   markBook(ladder.thick_bid, "THICK BID", "#c084fc");
   markBook(ladder.thick_ask, "THICK OFFER", "#56a8ff");
