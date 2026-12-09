@@ -3900,6 +3900,12 @@ def build_rows(
     if sweep is not None:
         rows.append(sweep)
     _quiet_wrong_side(rows)
+    try:
+        from zeus3.v19.desk_rules import enforce_desk
+
+        enforce_desk(symbol, rows, book, bid, ask, spread)
+    except Exception:
+        pass
     return rows
 
 
@@ -5194,6 +5200,18 @@ def note_placed(row: dict[str, Any]) -> None:
         "target": row.get("target"),
         "note": str(row.get("note") or ""),
     })
+    _append({
+        "event": "SENT",
+        "book": "sent",
+        "who": who,
+        "symbol": str(row.get("symbol") or "").upper(),
+        "at": now,
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "target": row.get("target"),
+    })
 
 
 def _append(row: dict[str, Any]) -> None:
@@ -5405,6 +5423,7 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
             "reached_1r": extremes.get("reached_1r"), "reached_2r": extremes.get("reached_2r"),
             "through_half_r": extremes.get("through_half_r"),
             "market": market, "next_vote": vote,
+            **(row.get("book_last") if isinstance(row.get("book_last"), dict) else {}),
         })
         done.append(key)
     for key in done:
@@ -6011,7 +6030,15 @@ def record(
             "zone": zone,
             "text": coming.get("text") or "",
         })
+    try:
+        from zeus3.v19.desk_rules import log_desk
+
+        log_desk(state, symbol, rows, book, bid, ask, now)
+    except Exception:
+        pass
     for row in rows:
+        if not row.get("legacy_if_taken"):
+            continue
         if not row.get("side") or not row.get("tradeable"):
             continue
         if row.get("deal_block"):
@@ -6087,6 +6114,7 @@ def record(
         scan_take(state, symbol, row, bid, ask, book, now)
     _track_dip(state, symbol, bid, ask)
     _finish(state, "if_open", "if_taken", bars_by_chart, symbol, now)
+    _finish(state, "auto_open", "auto", bars_by_chart, symbol, now)
     _finish(state, "taken_open", "taken", bars_by_chart, symbol, now)
     _bank_watch(state, symbol, book, now)
     scan_watch(state, symbol, bid, ask, book, now)
@@ -6120,6 +6148,24 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("unknown pair or side")
     if row.get("entry") is None or row.get("stop") is None or row.get("target") is None:
         raise ValueError("missing prices")
+    from zeus3.v19.desk_rules import remember_send
+
+    entry = float(row["entry"])
+    if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        _append({
+            "event": "REFUSED",
+            "book": "sent",
+            "symbol": symbol,
+            "at": now,
+            "chart": row.get("chart"),
+            "side": row.get("side"),
+            "entry": entry,
+            "stop": row.get("stop"),
+            "target": row.get("target"),
+            "why": "The same signal was already sent.",
+        })
+        return {"ok": False, "refused": True, "why": "The same signal was already sent."}
     state = _load_state()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     key = "|".join((symbol, str(row.get("chart")), str(row.get("reason")), str(row.get("side")), str(row.get("entry")), str(row.get("time")), now))
@@ -6496,6 +6542,12 @@ def settle_rows(
             kept = _signal_snap(row)
             kept["button"] = True
             remembered[chart] = kept
+    try:
+        from zeus3.v19.desk_rules import enforce_desk
+
+        enforce_desk(symbol, rows, book, bid, ask, spread)
+    except Exception:
+        pass
 
 
 def _offer_missed(

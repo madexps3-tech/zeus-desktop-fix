@@ -1175,11 +1175,11 @@ function speak(text){
 let board={};
 function boardLine(payload){
   const rows=(payload&&payload.rows)||[];
-  const rank={INTRADAY:0,INTERDAY:1,RESPONSIVE:2,SCALP:3,SWING:4,ICEBERG:5};
+  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,SCALP:3,SWING:4,ICEBERG:5};
   const live=rows.filter(r=>rank[r.chart]!=null);
   const ranked=live.filter(r=>r.side&&r.entry!=null).sort((a,b)=>rank[a.chart]-rank[b.chart]);
   const sweep=rows.find(r=>r.chart==="SWEEP"&&r.side&&r.entry!=null);
-  const hit=ranked.find(r=>r.button||r.tradeable);
+  const hit=ranked.find(r=>r.button&&!r.late&&r.state!=="LATE");
   if(hit){
     const money=String(moneyLine(hit, payload.account)).split(" · ")[0];
     const late=!!(hit.late||hit.missed||hit.state==="LATE");
@@ -1310,9 +1310,12 @@ function noteHtml(r, late){
 }
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
-  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS") return "";
+  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY"||r.chart==="INTERDAY"||r.chart==="UNFINISHED") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open") return "";
   if(r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block) return "";
+  if(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH") return "";
+  const note=String(r.note||"");
+  if(note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0) return "";
   if(!r.side||r.entry==null||(r.stop==null&&r.risk_stop==null)) return "";
   const target=liveTarget(r);
   if(!(target>0)) return "";
@@ -1407,6 +1410,9 @@ async function trade(chartName, mode){
   const pyramid=mode==="PYRAMID";
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
   if(!row){setStatus("NOT SENT · this row has no order.", 8000);return}
+  const sentKeys=window._sentKeys||(window._sentKeys={});
+  const sentKey=chartName+"|"+row.side+"|"+row.entry+"|"+row.stop;
+  if(sentKeys[sentKey]||row.button===false||row.late||row.state==="LATE"){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";
   const quote=(data&&data.quote)||{};
   const bid=Number(quote.bid), ask=Number(quote.ask);
@@ -1441,7 +1447,7 @@ async function trade(chartName, mode){
         owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
-      if(sent.ok) fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:row.side,reason:row.reason,entry:row.entry,stop:row.stop,target:row.target,r:row.r,time:row.time})}).catch(()=>{});
+      if(sent.ok){sentKeys[sentKey]=true; fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:row.side,reason:row.reason,entry:row.entry,stop:row.stop,target:row.target,r:row.r,time:row.time})}).catch(()=>{});}
     }
     if(home) await usePath(home);
     const ms=Math.round(performance.now()-started);
