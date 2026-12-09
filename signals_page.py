@@ -859,12 +859,12 @@ function draw(){
   }
   const ladder=(data.ladder&&data.ladder.shown)?data.ladder:{levels:[],icebergs:[]};
   const quoteNow=(data&&data.quote)||{};
-  const mid=(Number(quoteNow.bid)+Number(quoteNow.ask))/2;
-  const reach=isFinite(mid)?Math.max((hi-lo)*0.22, Math.abs(hi-lo)*0.08): (hi-lo);
+  const bookMid=(Number(quoteNow.bid)+Number(quoteNow.ask))/2;
+  const reach=isFinite(bookMid)?Math.max((hi-lo)*0.22, Math.abs(hi-lo)*0.08): (hi-lo);
   const ladderLevels=(ladder.levels||[]).filter(level=>{
     const price=Number(level.price);
     if(!isFinite(price)||price<lo||price>hi) return false;
-    if(isFinite(mid)&&Math.abs(price-mid)>reach) return false;
+    if(isFinite(bookMid)&&Math.abs(price-bookMid)>reach) return false;
     return (Number(level.bid_contracts)||0)>0 || (Number(level.ask_contracts)||0)>0;
   }).sort((a,b)=>Number(b.price)-Number(a.price));
   const shown=[];
