@@ -4816,6 +4816,14 @@ def late_room(entry: float, stop: float, spread: float) -> float:
     return room
 
 
+def _left_entry(side: str, entry: float, stop: float, bid: float | None, ask: float | None, spread: float) -> bool:
+    """True once the live price has left the entry by more than a quarter of the stop."""
+    live = bid if side == "BUY" else ask
+    if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
+        return False
+    return abs(float(live) - float(entry)) > late_room(entry, stop, spread)
+
+
 def _price_field(book: dict[str, Any] | None, name: str) -> float | None:
     value = (book or {}).get(name)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -6359,7 +6367,7 @@ def settle_rows(
             stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
             away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
             if chart_name == "SCALP":
-                if not stale:
+                if not away:
                     continue
                 _mark_late(row)
                 remembered[chart] = _signal_snap(row)
@@ -6376,6 +6384,44 @@ def settle_rows(
             continue
         if str(row.get("reason") or "") == "PUSH":
             continue
+        if str(row.get("chart") or chart) == "SCALP" and snap.get("side") and snap.get("entry") is not None:
+            side_name = str(snap.get("side") or "")
+            try:
+                entry_px = float(snap.get("entry"))
+                stop_px = float(snap.get("risk_stop") or snap.get("stop") or entry_px)
+            except (TypeError, ValueError):
+                entry_px = None
+                stop_px = None
+            held_targets = [float(price) for price in (snap.get("targets") or []) if price is not None]
+            if not held_targets and snap.get("target") is not None:
+                try:
+                    held_targets = [float(snap["target"])]
+                except (TypeError, ValueError):
+                    held_targets = []
+            if side_name in {"BUY", "SELL"} and entry_px is not None and stop_px is not None:
+                if held_targets and _first_printed(side_name, held_targets[0], bid, ask):
+                    remembered.pop(chart, None)
+                    market = str(row.get("market") or "")
+                    row.clear()
+                    row.update(_wait(chart, "The first target is already reached. Not a new order.", market))
+                    continue
+                if not _left_entry(side_name, entry_px, stop_px, bid, ask, spread):
+                    market = str(row.get("market") or snap.get("market") or "")
+                    row.clear()
+                    row.update(snap)
+                    row["chart"] = "SCALP"
+                    row["market"] = market
+                    row["late"] = False
+                    row["left"] = False
+                    row["state"] = "READY"
+                    row["tradeable"] = True
+                    row["missed"] = False
+                    note = str(snap.get("note") or "")
+                    if note.startswith("Entry is late"):
+                        note = "The close was on the point of control. The price is still at the entry."
+                    row["note"] = note
+                    remembered[chart] = _signal_snap(row)
+                    continue
         _mark_late_from(row, snap)
 
     intra = by_name.get("INTRADAY")

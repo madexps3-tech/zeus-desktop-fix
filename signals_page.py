@@ -858,21 +858,42 @@ function draw(){
     ctx.setLineDash([]);
   }
   const ladder=(data.ladder&&data.ladder.shown)?data.ladder:{levels:[],icebergs:[]};
-  const ladderLevels=ladder.levels||[];
-  let ladderMax=1;
+  const quoteNow=(data&&data.quote)||{};
+  const mid=(Number(quoteNow.bid)+Number(quoteNow.ask))/2;
+  const reach=isFinite(mid)?Math.max((hi-lo)*0.22, Math.abs(hi-lo)*0.08): (hi-lo);
+  const ladderLevels=(ladder.levels||[]).filter(level=>{
+    const price=Number(level.price);
+    if(!isFinite(price)||price<lo||price>hi) return false;
+    if(isFinite(mid)&&Math.abs(price-mid)>reach) return false;
+    return (Number(level.bid_contracts)||0)>0 || (Number(level.ask_contracts)||0)>0;
+  }).sort((a,b)=>Number(b.price)-Number(a.price));
+  const shown=[];
   ladderLevels.forEach(level=>{
+    const yy=y(level.price);
+    const size=Math.max(Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
+    const last=shown[shown.length-1];
+    if(last && Math.abs(y(last.price)-yy)<5){
+      const lastSize=Math.max(Number(last.bid_contracts)||0, Number(last.ask_contracts)||0);
+      if(size>lastSize) shown[shown.length-1]=level;
+      return;
+    }
+    shown.push(level);
+  });
+  let ladderMax=1;
+  shown.forEach(level=>{
     ladderMax=Math.max(ladderMax, Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
   });
   const hitPrice=Number(ladder.hit_price);
-  ladderLevels.forEach(level=>{
-    if(level.price<lo||level.price>hi)return;
+  shown.forEach(level=>{
     const yy=y(level.price);
     const bidSize=Number(level.bid_contracts)||0, askSize=Number(level.ask_contracts)||0;
-    const hot=isFinite(hitPrice)&&Math.abs(level.price-hitPrice)<=Math.max((hi-lo)/500, 0.05);
-    ctx.fillStyle=hot?"#9ec9ff":"#35597a";
-    ctx.fillRect(plotR+4, yy-(hot?2:1), Math.max(1, 72*bidSize/ladderMax), hot?4:2);
-    ctx.fillStyle=hot?"#ffb0b6":"#7a3b46";
-    ctx.fillRect(plotR+80, yy-(hot?2:1), Math.max(1, 72*askSize/ladderMax), hot?4:2);
+    const hot=isFinite(hitPrice)&&Math.abs(level.price-hitPrice)<=Math.max((hi-lo)/400, 0.05);
+    const bidWide=Math.max(2, 86*bidSize/ladderMax);
+    const askWide=Math.max(2, 86*askSize/ladderMax);
+    ctx.fillStyle=hot?"#9ec9ff":"#3d6f99";
+    if(bidSize>0) ctx.fillRect(plotR-8-bidWide, yy-2, bidWide, hot?5:4);
+    ctx.fillStyle=hot?"#ffb0b6":"#8a4550";
+    if(askSize>0) ctx.fillRect(plotR-8-bidWide-askWide-2, yy-2, askWide, hot?5:4);
   });
   function markBook(price, name, color){
     const level=Number(price);
@@ -1139,13 +1160,16 @@ function localWhen(value){
   const p=n=>String(n).padStart(2,"0");
   return p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes());
 }
+function plain(html){
+  return String(html||"").replace(/<[^>]+>/g," ");
+}
 function speak(text){
   const box=$("alerts");
-  const line=localStamp()+" "+text;
+  const line=localStamp()+" "+plain(text);
   const prior=(box.textContent||"").split("\n").filter(Boolean);
   box.textContent=[line].concat(prior).slice(0,8).join("\n");
   if(window.Notification&&Notification.permission==="granted"){
-    try{new Notification("ZEUS",{body:text})}catch(e){}
+    try{new Notification("ZEUS",{body:plain(text)})}catch(e){}
   }
 }
 let board={};
