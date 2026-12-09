@@ -872,7 +872,7 @@ function draw(){
     const yy=y(level.price);
     const size=Math.max(Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
     const last=shown[shown.length-1];
-    if(last && Math.abs(y(last.price)-yy)<5){
+    if(last && Math.abs(y(last.price)-yy)<2){
       const lastSize=Math.max(Number(last.bid_contracts)||0, Number(last.ask_contracts)||0);
       if(size>lastSize) shown[shown.length-1]=level;
       return;
@@ -946,6 +946,12 @@ function draw(){
   ctx.fillText(where, 12, 88);
   const bookLine=headline==="RANGE"?String((data&&data.range_book)||""):"";
   ctx.fillText(bookLine, 12, 108);
+  const spoken=String((data&&data.ladder&&data.ladder.line)||"");
+  if(spoken){
+    ctx.font="700 16px Arial,sans-serif";
+    ctx.fillStyle=spoken.indexOf("pushing up")>=0?"#67d6a3":spoken.indexOf("pushing down")>=0?"#ef7f88":"#e9c66b";
+    ctx.fillText(spoken, 12, 128);
+  }
   ctx.font="13px Consolas,monospace";
   ctx.fillStyle="#d5deea";
   ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 128);
@@ -1371,7 +1377,7 @@ function paint(){
     <div>ICEBERG</div><b>${f.iceberg_price!=null?("YES · "+f.iceberg_side+" "+f.iceberg_price):(f.iceberg?"YES · no price":"no")}</b>
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
-    <div class="muted">${ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.kind?" · "+ladder.kind:"")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+". Not an entry.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))}</div>
+    <div class="muted">${ladder.line?ladder.line:(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||"")))}</div>
     <div class="muted">${f.note||""}</div>`;
   const row=(data.rows||[]).find(r=>r.chart===pickedRow);
   const news=data.news||{};
@@ -4225,6 +4231,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
     lanes = _build_lanes(rows, book, bid, ask, daily_highs, daily_lows)
     _remember_guides(symbol, positions, rows, lanes)
+    from zeus3.v19.desk_rules import book_line as _book_line
     payload = {
         "ok": True,
         "symbol": symbol,
@@ -4250,7 +4257,16 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             book.get("val"),
             book.get("delta_60s"),
         ),
-        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}},
+        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None)},
+        "depth_book": {
+            "levels": book.get("levels") if isinstance(book.get("levels"), list) else [],
+            "futures_bid": book.get("futures_bid"),
+            "futures_ask": book.get("futures_ask"),
+            "last": book.get("last"),
+            "delta_60s": book.get("delta_60s"),
+            "size_pulled": book.get("size_pulled"),
+            "depth_view": book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None,
+        },
         "flow": {
             "fresh": bool(book.get("fresh")),
             "absorption": bool(book.get("absorption")),

@@ -17,7 +17,7 @@ def _engine():
 
 
 def book_line(view: dict[str, Any] | None) -> str:
-    """The only book sentences. A missing book is not a flip."""
+    """The only book sentences. A missing book is not a flip and it is not chopping."""
     if not isinstance(view, dict) or not view.get("have"):
         return ""
     kind = str(view.get("kind") or "")
@@ -27,14 +27,79 @@ def book_line(view: dict[str, Any] | None) -> str:
     if kind == "flip_down":
         return "Price is pushing down."
     if hit == "BUYERS" and kind == "wall":
-        return "Price is pushing up into offers. Not a buy."
+        return "Wall above. Not a buy."
     if hit == "SELLERS" and kind == "wall":
-        return "Price is pushing down into bids. Not a sell."
+        return "Wall below. Not a sell."
     if hit == "BUYERS":
         return "Buy coming. Not an order yet."
     if hit == "SELLERS":
         return "Sell coming. Not an order yet."
+    return "Price is chopping. Not a trade."
+
+
+_BUY_BLOCK = {
+    "Price is pushing down.",
+    "Wall above. Not a buy.",
+    "Sell coming. Not an order yet.",
+    "Price is chopping. Not a trade.",
+}
+_SELL_BLOCK = {
+    "Price is pushing up.",
+    "Wall below. Not a sell.",
+    "Buy coming. Not an order yet.",
+    "Price is chopping. Not a trade.",
+}
+
+
+def line_blocks(side: str, line: str) -> str:
+    """The sentence that keeps this side's button off. No sentence means the book was not read."""
+    if side == "BUY" and line in _BUY_BLOCK:
+        return line
+    if side == "SELL" and line in _SELL_BLOCK:
+        return line
     return ""
+
+
+def manage_target(
+    symbol: str,
+    side: str,
+    entry: float,
+    bid: float | None,
+    ask: float | None,
+    book: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """At the next thick order, bank if it is still a wall. Move the target only when the path past it is thin. The stop is not moved."""
+    engine = _engine()
+    ready = book.get("depth_view") if isinstance(book, dict) else None
+    view = ready if isinstance(ready, dict) and ready.get("rows") else engine.depth_state(symbol, book, bid, ask)
+    if not view.get("have") or side not in {"BUY", "SELL"}:
+        return {"do": "none"}
+    try:
+        price = float(bid if side == "BUY" else ask)
+        float(entry)
+    except (TypeError, ValueError):
+        return {"do": "none"}
+    if price <= 0:
+        return {"do": "none"}
+    rows = [row for row in (view.get("rows") or []) if isinstance(row, tuple) and len(row) >= 3]
+    pad = float(engine.PIP.get(symbol, 0.0) or 0.0) * 2.0
+    if side == "BUY":
+        sizes = [row[2] for row in rows if row[2] > 0]
+        walls = sorted(row[0] for row in rows if sizes and row[0] >= price - pad and row[2] >= max(sizes) * 0.5)
+    else:
+        sizes = [row[1] for row in rows if row[1] > 0]
+        walls = sorted((row[0] for row in rows if sizes and row[0] <= price + pad and row[1] >= max(sizes) * 0.5), reverse=True)
+    if not walls:
+        return {"do": "none"}
+    first = float(walls[0])
+    reached = abs(price - first) <= max(pad, 1e-6)
+    if reached and str(view.get("kind") or "") == "wall":
+        return {"do": "bank", "at": first}
+    if len(walls) > 1 and engine._path_thin(view, side, price, float(walls[1])):
+        return {"do": "extend", "at": float(walls[1])}
+    if not reached and engine._path_thin(view, side, price, first):
+        return {"do": "extend", "at": first}
+    return {"do": "hold", "at": first}
 
 
 def book_fact(
@@ -161,7 +226,7 @@ def _extreme(
         if high is not None and high > mid and line in {
             "Sell coming. Not an order yet.",
             "Price is pushing down.",
-            "Price is pushing down into bids. Not a sell.",
+            "Wall below. Not a sell.",
         }:
             row = engine._wait("EXTREME", "Sell coming. Not an order yet.", market)
             row["book_line"] = "Sell coming. Not an order yet."
@@ -169,7 +234,7 @@ def _extreme(
         if low is not None and low < mid and line in {
             "Buy coming. Not an order yet.",
             "Price is pushing up.",
-            "Price is pushing up into offers. Not a buy.",
+            "Wall above. Not a buy.",
         }:
             row = engine._wait("EXTREME", "Buy coming. Not an order yet.", market)
             row["book_line"] = "Buy coming. Not an order yet."
@@ -430,6 +495,14 @@ def enforce_desk(
     if isinstance(extreme, dict) and extreme.get("button") and extreme.get("entry") is not None:
         if already_sent(symbol, "EXTREME", str(extreme.get("side") or ""), float(extreme["entry"])):
             _refuse(extreme, "The same signal was already sent.")
+    spoken = book_line(engine.depth_state(symbol, book, bid, ask))
+    for row in rows:
+        chart = str(row.get("chart") or "")
+        if chart not in ORDER_CHARTS or not row.get("button"):
+            continue
+        blocked = line_blocks(str(row.get("side") or ""), spoken)
+        if blocked:
+            _refuse(row, blocked)
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
 
