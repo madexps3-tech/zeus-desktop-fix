@@ -1182,7 +1182,7 @@ function speak(text){
 let board={};
 function boardLine(payload){
   const rows=(payload&&payload.rows)||[];
-  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,SCALP:3,SWING:4,ICEBERG:5};
+  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,SCALP:3,SWING:4,ICEBERG:5,LEAVE:6};
   const live=rows.filter(r=>rank[r.chart]!=null);
   const ranked=live.filter(r=>r.side&&r.entry!=null).sort((a,b)=>rank[a.chart]-rank[b.chart]);
   const sweep=rows.find(r=>r.chart==="SWEEP"&&r.side&&r.entry!=null);
@@ -4284,9 +4284,16 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "futures_bid": book.get("futures_bid"),
             "futures_ask": book.get("futures_ask"),
             "last": book.get("last"),
+            "delta_5s": book.get("delta_5s"),
             "delta_60s": book.get("delta_60s"),
             "size_pulled": book.get("size_pulled"),
             "depth_view": book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None,
+            "unfinished_high": book.get("unfinished_high"),
+            "unfinished_low": book.get("unfinished_low"),
+            "chart_high": book.get("chart_high"),
+            "chart_low": book.get("chart_low"),
+            "yesterday_high": book.get("yesterday_high"),
+            "yesterday_low": book.get("yesterday_low"),
         },
         "flow": {
             "fresh": bool(book.get("fresh")),
@@ -4312,6 +4319,10 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             ),
             "unfinished_high": book.get("unfinished_high"),
             "unfinished_low": book.get("unfinished_low"),
+            "chart_high": book.get("chart_high"),
+            "chart_low": book.get("chart_low"),
+            "yesterday_high": book.get("yesterday_high"),
+            "yesterday_low": book.get("yesterday_low"),
             "bid_wall": book.get("bid_wall"),
             "bid_wall_qty": book.get("bid_wall_qty"),
             "ask_wall": book.get("ask_wall"),

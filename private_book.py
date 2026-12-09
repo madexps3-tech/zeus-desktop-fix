@@ -11,9 +11,17 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-ROWS = {("RESPONSIVE", "RESPONSIVE"), ("UNFINISHED", "REVISIT"), ("INTERDAY", "RUNNER")}
+ROWS = {
+    ("RESPONSIVE", "RESPONSIVE"),
+    ("UNFINISHED", "REVISIT"),
+    ("INTERDAY", "RUNNER"),
+    ("PUSH", "PUSH"),
+    ("LEAVE", "LEAVE"),
+}
 BANK = 0.90
 MIN_R = 1.5
+# The 50% button already on the desk. One half banks. The other half is the remainder.
+HALF = 50.0
 NZ = ZoneInfo("Pacific/Auckland")
 # min stop, then the distance that protects the open lot. Gold's $2. Bitcoin's $20.
 SPECS = {
@@ -593,6 +601,16 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
             comment="ZEUS BANK",
         )
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
+    if op == "partial":
+        result = native.close_position(
+            int(payload.get("ticket") or 0),
+            symbol=_terminal_symbol(native, str(payload.get("symbol") or "")),
+            side=str(payload.get("side") or ""),
+            volume=float(payload.get("volume") or 0),
+            magic=22004021,
+            comment="ZEUS REST",
+        )
+        return {"ok": bool(result.success), "reason": str(result.comment or "")}
     if op == "aim":
         stop = payload.get("stop")
         result = native.modify_position(
@@ -798,6 +816,21 @@ class _HostBook:
         self.last_error = str(management.get("reason") or "") if isinstance(management, dict) else ""
         return False
 
+    def partial(self, ticket: int, row: dict[str, Any], percent: float) -> bool:
+        from zeus3.v19.signals_page import _ticket_by_volume
+
+        self.last_error = ""
+        try:
+            result = _ticket_by_volume(self.host, int(ticket), "PARTIAL", float(percent), None, None)
+        except Exception as exc:
+            self.last_error = str(exc)
+            return False
+        management = result.get("management") if isinstance(result, dict) else {}
+        if isinstance(management, dict) and management.get("ok"):
+            return True
+        self.last_error = str(management.get("reason") or "") if isinstance(management, dict) else ""
+        return False
+
     def modify(self, ticket: int, price: float, stop: float, target: float) -> bool:
         self.last_error = ""
         from zeus3.v19.signals_page import _execution_mt5
@@ -913,6 +946,25 @@ class _SideBook:
         self.last_error = str(live.get("reason") or "")
         return bool(live.get("ok"))
 
+    def partial(self, ticket: int, row: dict[str, Any], percent: float) -> bool:
+        self.last_error = ""
+        volume = float(row.get("volume") or 0) * float(percent) / 100.0
+        if volume <= 0:
+            self.last_error = "No volume to split."
+            return False
+        try:
+            live = _side_rpc(self.pin, "partial", {
+                "ticket": int(ticket),
+                "symbol": str(row.get("symbol") or ""),
+                "side": str(row.get("side") or ""),
+                "volume": volume,
+            })
+        except Exception as exc:
+            self.last_error = str(exc)
+            return False
+        self.last_error = str(live.get("reason") or "")
+        return bool(live.get("ok"))
+
     def modify(self, ticket: int, price: float, stop: float, target: float) -> bool:
         self.last_error = ""
         try:
@@ -978,6 +1030,61 @@ def bank_price(side: str, entry: float, target: float) -> float | None:
     if side not in {"BUY", "SELL"}:
         return None
     return entry + (target - entry) * BANK
+
+
+def _reached(side: str, price: float, level: float) -> bool:
+    if side == "BUY":
+        return float(price) + 1e-9 >= float(level)
+    if side == "SELL":
+        return float(price) <= float(level) + 1e-9
+    return False
+
+
+def unfinished_ahead(side: str, price: float, book: dict[str, Any] | None) -> float | None:
+    """The unfinished high for a buy, or the unfinished low for a sell. Yesterday is not this."""
+    key = "unfinished_high" if side == "BUY" else "unfinished_low"
+    try:
+        level = float((book or {}).get(key))
+    except (TypeError, ValueError):
+        return None
+    if side == "BUY" and level > float(price):
+        return level
+    if side == "SELL" and 0 < level < float(price):
+        return level
+    return None
+
+
+def remainder_decision(
+    side: str,
+    price: float,
+    entry: float,
+    first: float,
+    line: str,
+    thin: bool,
+    unfinished: float | None,
+    already: bool,
+) -> dict[str, Any]:
+    """At 90% of the first target, keep half only while the path is thin and the book is with it.
+
+    The clock is not read. A wall banks the rest. The stop is not in this decision.
+    """
+    from zeus3.v19.desk_rules import line_blocks
+
+    if side not in {"BUY", "SELL"}:
+        return {"do": "none"}
+    if already:
+        if line and line_blocks(side, line):
+            return {"do": "bank"}
+        if unfinished is not None and thin:
+            return {"do": "aim", "at": float(unfinished)}
+        return {"do": "none"}
+    bank = bank_price(side, entry, first)
+    if bank is None or not _reached(side, price, bank):
+        return {"do": "none"}
+    blocked = bool(line) and bool(line_blocks(side, line))
+    if unfinished is not None and thin and not blocked:
+        return {"do": "keep", "at": float(unfinished), "partial": HALF}
+    return {"do": "bank"}
 
 
 def order_plan(
@@ -1388,20 +1495,76 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
 
 
 def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid: float | None, ask: float | None, positions: list[dict[str, Any]]) -> None:
-    """The bot's own open lot. Bank at a wall. Move the target only when the path past it is thin. The stop stays."""
-    from zeus3.v19.desk_rules import manage_target
+    """The bot's own open lot. Half can stay for the unfinished high or low. The stop stays. The clock is not read."""
+    from zeus3.v19.desk_rules import book_line, manage_target
+    from zeus3.v19.signals_engine import depth_state, next_level
 
-    owned = {int(row.get("ticket") or 0) for row in _tags(cfg, symbol)}
+    tags = {int(row.get("ticket") or 0): row for row in _tags(cfg, symbol)}
     label = SPECS[symbol][0]
+    view = depth_state(symbol, book, bid, ask)
+    line = book_line(view)
     for pos in positions:
         try:
             ticket = int(pos.get("ticket") or 0)
             entry = float(pos.get("price_open"))
+            price = float(bid if str(pos.get("side") or "") == "BUY" else ask)
         except (TypeError, ValueError):
             continue
-        if ticket not in owned:
+        tag = tags.get(ticket)
+        if tag is None:
             continue
         side = str(pos.get("side") or "")
+        try:
+            first = float(tag.get("first"))
+        except (TypeError, ValueError):
+            first = 0.0
+        level, _kind = next_level(side, price, book)
+        thin = False
+        if level is not None and view.get("have"):
+            from zeus3.v19.signals_engine import _path_thin
+
+            thin = _path_thin(view, side, price, level)
+        decision = remainder_decision(side, price, entry, first, line, thin, level, bool(tag.get("remainder")))
+        if decision.get("do") == "bank":
+            try:
+                closed = link.close_ticket(ticket, pos)
+            except Exception:
+                closed = False
+            if closed:
+                say(cfg, label + " banked. The rest was not kept.")
+            continue
+        if decision.get("do") == "keep":
+            try:
+                split = link.partial(ticket, pos, float(decision.get("partial") or HALF))
+            except Exception:
+                split = False
+            if not split:
+                say(cfg, label + " reached the first target. Half could not be closed, so the remainder was not left.")
+                continue
+            tag["remainder"] = True
+            try:
+                stop = float(pos.get("stop_loss") or 0)
+                link.aim(ticket, stop, float(decision.get("at")))
+            except Exception:
+                pass
+            say(cfg, label + " banked half. The rest stays for " + format(float(decision.get("at")), ".2f") + ".")
+            continue
+        if decision.get("do") == "aim":
+            try:
+                stop = float(pos.get("stop_loss") or 0)
+                current = float(pos.get("take_profit") or 0)
+                aim_at = float(decision.get("at"))
+            except (TypeError, ValueError):
+                continue
+            if abs(current - aim_at) <= 1e-6:
+                continue
+            try:
+                moved = link.aim(ticket, stop, aim_at)
+            except Exception:
+                moved = False
+            if moved:
+                say(cfg, label + " remainder stays for " + format(aim_at, ".2f") + ".")
+            continue
         call = manage_target(symbol, side, entry, bid, ask, book)
         if call.get("do") == "none":
             continue
@@ -1419,7 +1582,7 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
             stop = float(pos.get("stop_loss") or 0)
         except (TypeError, ValueError):
             continue
-        if aim is None:
+        if aim is None or tag.get("remainder"):
             continue
         if call.get("do") == "hold":
             move = current <= 0 or (side == "BUY" and current > aim + 1e-6) or (side == "SELL" and 0 < current < aim - 1e-6)
@@ -1438,6 +1601,7 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
 
 
 def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, risk_label: str, send: bool = True) -> None:
+    from zeus3.v19.signals_engine import next_level
     from zeus3.v19.signals_page import _payload
 
     label, min_stop, _protect_at = SPECS[symbol]
@@ -1506,10 +1670,14 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     if levels is None:
         return
     entry, stop, bank = levels
-    kind, planned = order_plan(str(row.get("side")), entry, stop, bid, ask)
+    side_name = str(row.get("side") or "")
+    kind, planned = order_plan(side_name, entry, stop, bid, ask)
     if kind is None:
         say(cfg, label + " is already through the stop. Nothing sent.")
         return
+    flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
+    level, _kind = next_level(side_name, entry, flow)
+    target_out = level if planned is None and level is not None else bank
     try:
         result = link.send(
             symbol,
@@ -1517,7 +1685,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             kind,
             planned,
             stop,
-            bank,
+            target_out,
             risk,
             entry,
         )
@@ -1550,6 +1718,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             "ticket": ticket,
             "side": str(row.get("side")),
             "chart": str(row.get("chart")),
+            "first": float(first_target(row) or entry),
+            "remainder": False,
         })
     word = "LIMIT" if planned is not None else "MARKET"
     say(cfg, word + " " + label + " " + str(row.get("side")) + " " + str(row.get("chart")) + " at " + format(entry, ".2f") + " risk " + risk_label)
@@ -1721,7 +1891,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
-      <p class="muted">Responsive, unfinished, and interday. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled and not left at the old price. The target is 90% of the first target. Nothing under 1.5R is sent. Two lots in the same direction for responsive and unfinished. One for interday. The max-open box still applies. The stop is not moved to the entry. Gold will not take a stop under $2. Bitcoin will not take a stop under $20. Bitcoin is not on the clock.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order banks half at 90% of the first target when the path to the next high or low is thin and the book is still with it. That price is the unfinished high or low when it is on this chart. If it is not, it is the next swing high or low on this chart. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit still closes the whole ticket at 90%. A spike through the far price before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and can be sent when the stop and 1.5R pass. Nasdaq still refuses a leave or a responsive stop inside 80 points.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>

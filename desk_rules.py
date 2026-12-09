@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG"}
-AUTO_CHARTS = {"EXTREME", "RESPONSIVE", "SCALP", "SWING", "ICEBERG"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE"}
+AUTO_CHARTS = {"EXTREME", "RESPONSIVE", "SCALP", "SWING", "ICEBERG", "PUSH", "LEAVE"}
 RETIRED_CHARTS = {"INTRADAY", "INTERDAY", "UNFINISHED", "PRIOR", "BALANCE"}
 
 
@@ -464,8 +464,10 @@ def enforce_desk(
             push["note"] = "Price is chopping. Not a trade." if str(market).upper() == "RANGE" else "The next swing is under 1.5R. Not a trade."
         else:
             push["button"] = True
+            push["tradeable"] = True
+            push["auto_order"] = True
             push["state"] = "READY"
-            push["note"] = "The button stays. It is not sent on its own."
+            push["note"] = "Close back out of a middle swing. The stop is the wick."
         push["book_line"] = book_line(engine.depth_state(symbol, book, bid, ask))
         _put(rows, push)
     else:

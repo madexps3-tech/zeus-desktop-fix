@@ -2215,6 +2215,135 @@ def _value_break(
     return row
 
 
+def _listed(book: dict[str, Any] | None, name: str) -> float | None:
+    try:
+        value = float((book or {}).get(name))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _is_yesterday(level: float, book: dict[str, Any] | None) -> bool:
+    for name in ("yesterday_high", "yesterday_low"):
+        other = _listed(book, name)
+        if other is None:
+            continue
+        if abs(float(level) - other) <= max(abs(float(level)) * 1e-4, 1e-8):
+            return True
+    return False
+
+
+def next_level(side: str, price: float, book: dict[str, Any] | None) -> tuple[float | None, str]:
+    """The unfinished high or low when that price is on this chart. Otherwise the next swing.
+
+    Yesterday's high and yesterday's low are not used.
+    """
+    if side not in {"BUY", "SELL"}:
+        return None, ""
+    unfinished_key = "unfinished_high" if side == "BUY" else "unfinished_low"
+    swing_key = "chart_high" if side == "BUY" else "chart_low"
+    for key, kind in ((unfinished_key, "unfinished"), (swing_key, "swing")):
+        level = _listed(book, key)
+        if level is None or _is_yesterday(level, book):
+            continue
+        if side == "BUY" and level > float(price):
+            return level, kind
+        if side == "SELL" and level < float(price):
+            return level, kind
+    return None, ""
+
+
+def _left_value(
+    symbol: str,
+    m1: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    spread: float,
+    bid: float | None,
+    ask: float | None,
+    state: str,
+) -> dict[str, Any]:
+    """The bar that left value. The one before it was still inside. Not a chase of every later bar."""
+    mid = None
+    if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):
+        mid = (float(bid) + float(ask)) / 2.0
+    area = _value_area(book, mid if mid is not None else bid, symbol)
+    closed = _closed(m1)
+    if area is None or len(closed) < 2:
+        raw_val = _price_field(book, "val")
+        raw_poc = _price_field(book, "poc")
+        raw_vah = _price_field(book, "vah")
+        if (
+            area is None
+            and raw_val is not None
+            and raw_poc is not None
+            and raw_vah is not None
+            and raw_val <= raw_poc <= raw_vah
+        ):
+            return _wait(
+                "LEAVE",
+                "The value area is on the chart. The point of control is "
+                + format(float(raw_poc), ".5f")
+                + ". It is too far from this price. Not a trade.",
+                state,
+            )
+        return _wait("LEAVE", "Price has not left the value area. Not a trade.", state)
+    val, _poc, vah = area
+    prev = _num(closed[-2], "close")
+    last = _num(closed[-1], "close")
+    if val <= prev <= vah and last > vah:
+        side, edge = "BUY", float(vah)
+    elif val <= prev <= vah and last < val:
+        side, edge = "SELL", float(val)
+    else:
+        return _wait("LEAVE", "Price has not left the value area. Not a trade.", state)
+    entry = float(last)
+    pad = max(float(spread) * 10.0, float(PIP.get(symbol, 0.0) or 0.0))
+    stop = (edge - pad) if side == "BUY" else (edge + pad)
+    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    if floor > 0:
+        stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
+    risk = abs(entry - stop)
+    if risk <= 0:
+        return _wait("LEAVE", "The stop is not back inside value. Not a trade.", state)
+    if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
+        return _wait("LEAVE", "The stop is inside $2. Not a trade.", state)
+    room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
+    if room > 0 and risk + 1e-9 < room:
+        unit = "$80" if symbol == "BTCUSD" else "80 points"
+        return _wait("LEAVE", "The stop is inside " + unit + ". Not a trade.", state)
+    target, kind = next_level(side, entry, book)
+    which = "high" if side == "BUY" else "low"
+    if target is None:
+        return _wait("LEAVE", "The last closed minute left the value area. No next " + which + " ahead. Not a trade.", state)
+    multiple = abs(target - entry) / risk
+    trade = multiple + 1e-9 >= BUTTON_R
+    named = ("unfinished " if kind == "unfinished" else "next swing ") + which
+    note = (
+        "The last closed minute left the value area. The one before it was still inside. "
+        "The stop is back inside value. The target is the " + named + " "
+        + format(round(target, 5), ".5f") + " " + format(round(multiple, 2), ".2f") + "R."
+    )
+    if not trade:
+        note += " The first target is under 1.5R. Not a trade."
+    return {
+        "chart": "LEAVE",
+        "side": side,
+        "reason": "LEAVE",
+        "entry": round(entry, 5),
+        "stop": round(stop, 5),
+        "risk_stop": round(stop, 5),
+        "target": round(target, 5),
+        "targets": [round(target, 5)],
+        "r": round(multiple, 2),
+        "time": _time(closed[-1]),
+        "tradeable": trade,
+        "button": trade,
+        "state": "READY" if trade else "SHOWN",
+        "market": state,
+        "note": note,
+    }
+
+
 def _next_printed(side: str, entry: float, zones: list[dict[str, Any]]) -> float | None:
     """The next low for a sell, or the next high for a buy. A high is not a sell target."""
     kind = "HIGH" if side == "BUY" else "LOW"
@@ -3722,10 +3851,11 @@ def build_rows(
     _points_d, highs_d, lows_d = _ends(d1)
     state = _headline(points15)
     day_levels = levels or {"levels": []}
+    _h1_points, highs_h1, lows_h1 = _ends(bars_by_chart.get("H1") or [])
     intraday_zones = _collect_zones(
         day_levels,
-        _prices(highs15, "HIGH") + _prices(_ends(bars_by_chart.get("H1") or [])[1], "HIGH", 4),
-        _prices(lows15, "LOW") + _prices(_ends(bars_by_chart.get("H1") or [])[2], "LOW", 4),
+        _prices(highs15, "HIGH") + _prices(highs_h1, "HIGH", 4),
+        _prices(lows15, "LOW") + _prices(lows_h1, "LOW", 4),
         spread,
         high_name="SWING HIGH",
         low_name="SWING LOW",
@@ -3735,6 +3865,36 @@ def build_rows(
     if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):
         mid = (float(bid) + float(ask)) / 2.0
     area = _value_area(book, mid if mid is not None else bid, symbol)
+    if isinstance(book, dict):
+        y_high = y_low = None
+        for level in day_levels.get("levels") or []:
+            if str(level.get("name") or "") != "YESTERDAY":
+                continue
+            try:
+                y_high = float(level.get("high"))
+            except (TypeError, ValueError):
+                y_high = None
+            try:
+                y_low = float(level.get("low"))
+            except (TypeError, ValueError):
+                y_low = None
+        book["yesterday_high"] = y_high if y_high and y_high > 0 else None
+        book["yesterday_low"] = y_low if y_low and y_low > 0 else None
+        anchor = mid if isinstance(mid, (int, float)) and mid > 0 else (_num(closed[-1], "close") if closed else None)
+        swing_highs = _prices(highs15, "HIGH") + _prices(highs_h1, "HIGH", 4)
+        swing_lows = _prices(lows15, "LOW") + _prices(lows_h1, "LOW", 4)
+
+        def _blocked(price: float, banned: float | None) -> bool:
+            return banned is not None and abs(price - banned) <= max(abs(price) * 1e-4, 1e-8)
+
+        if isinstance(anchor, (int, float)) and float(anchor) > 0:
+            above = [price for price in swing_highs if price > float(anchor) and not _blocked(price, book["yesterday_high"])]
+            below = [price for price in swing_lows if 0 < price < float(anchor) and not _blocked(price, book["yesterday_low"])]
+            book["chart_high"] = round(min(above), 5) if above else None
+            book["chart_low"] = round(max(below), 5) if below else None
+        else:
+            book["chart_high"] = None
+            book["chart_low"] = None
     _remember_prior(symbol, area)
     intraday = _choose(symbol, "INTRADAY", state, closed, intraday_zones, spread, beyond)
     intraday_note = "No close back from the value low or the value high."
@@ -3935,6 +4095,7 @@ def build_rows(
         _live_stop(responsive, bid, ask, symbol)
         _limits(responsive, symbol, spread)
     rows.append(responsive)
+    rows.append(_left_value(symbol, m1, book, spread, bid, ask, state))
     for row in rows:
         if row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
             _guide(row, book, closed, symbol, bid, ask)
