@@ -48,6 +48,7 @@ from zeus3.v19.signals_engine import (
     _headline,
     _range_detail,
     _range_book,
+    _value_area,
     break_even_price,
     auto_stop_ok,
     _m15_against,
@@ -1370,9 +1371,10 @@ function paint(){
     <div>AGAINST IT</div><b>${(f.dom_day.against&&f.dom_day.against.logged)||0} logged · ${(f.dom_day.against&&f.dom_day.against.target)||0} target · ${(f.dom_day.against&&f.dom_day.against.stop)||0} stop</b>
     <div>RANGE</div><b>${(f.dom_day.range&&f.dom_day.range.logged)||0} logged · ${(f.dom_day.range&&f.dom_day.range.target)||0} target · ${(f.dom_day.range&&f.dom_day.range.stop)||0} stop</b>
     ${f.dom_day.idle?`<div class="muted">${f.dom_day.idle}</div>`:""}`:""}
-    <div>VALUE HIGH</div><b>${f.vah??"not in the file"}</b>
-    <div>POC</div><b>${f.poc??"not in the file"}</b>
-    <div>VALUE LOW</div><b>${f.val??"not in the file"}</b>
+    <div>VALUE HIGH</div><b>${f.vah??(f.value_far?"—":"not in the file")}</b>
+    <div>POC</div><b>${f.poc??(f.value_far?"—":"not in the file")}</b>
+    <div>VALUE LOW</div><b>${f.val??(f.value_far?"—":"not in the file")}</b>
+    ${f.value_far?`<div class="muted">${f.value_far}</div>`:""}
     <div>ABSORPTION</div><b>${f.absorption?"YES":"no"}</b>
     <div>ICEBERG</div><b>${f.iceberg_price!=null?("YES · "+f.iceberg_side+" "+f.iceberg_price):(f.iceberg?"YES · no price":"no")}</b>
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
@@ -4210,9 +4212,22 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         else:
             _FILLED[symbol] = monotonic()
     delta = book.get("delta_60s")
+    short = book.get("delta_5s")
     stepping = "QUIET"
-    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
+    if (
+        isinstance(short, (int, float))
+        and not isinstance(short, bool)
+        and isinstance(delta, (int, float))
+        and not isinstance(delta, bool)
+        and abs(float(short)) >= 10
+        and abs(float(delta)) >= 10
+        and float(short) * float(delta) < 0
+    ):
+        stepping = "DO NOT AGREE"
+    elif isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
         stepping = "BUYERS" if float(delta) > 0 else "SELLERS"
+    area = _value_area(book, bid, symbol)
+    show_val, show_poc, show_vah = area if area else (None, None, None)
     walk = quiet_walk(symbol, bars_by_chart.get("M1") or [], bid, ask, book)
     shots: dict[str, list[dict[str, float]]] = {}
     if any(isinstance(row, dict) and row.get("tradeable") for row in rows):
@@ -4229,7 +4244,13 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         shots = {"M1": compact("M1"), "M5": compact("M5"), "M15": compact("M15"), "H1": compact("H1"), "H4": compact("H4")}
     daily_highs = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True)
     daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
-    lanes = _build_lanes(rows, book, bid, ask, daily_highs, daily_lows)
+    lane_book = book
+    if area is None and isinstance(book, dict):
+        lane_book = dict(book)
+        lane_book["vah"] = None
+        lane_book["val"] = None
+        lane_book["poc"] = None
+    lanes = _build_lanes(rows, lane_book, bid, ask, daily_highs, daily_lows)
     _remember_guides(symbol, positions, rows, lanes)
     from zeus3.v19.desk_rules import book_line as _book_line, book_place as _book_place
     payload = {
@@ -4253,8 +4274,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "range_book": _range_book(
             (rows[0].get("market") if rows else "RANGE"),
             bid,
-            book.get("vah"),
-            book.get("val"),
+            show_vah,
+            show_val,
             book.get("delta_60s"),
         ),
         "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "place": _book_place(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "act": str(book.get("_held_line") or "")},
@@ -4279,9 +4300,16 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "delta_60s": book.get("delta_60s"),
             "ts_records": book.get("ts_records"),
             "ts_used": book.get("ts_used"),
-            "poc": book.get("poc"),
-            "vah": book.get("vah"),
-            "val": book.get("val"),
+            "poc": show_poc,
+            "vah": show_vah,
+            "val": show_val,
+            "value_far": (
+                "The file has "
+                + format(float(book.get("poc")), ".5")
+                + ". It is not this price."
+                if show_poc is None and isinstance(book.get("poc"), (int, float)) and not isinstance(book.get("poc"), bool)
+                else ""
+            ),
             "unfinished_high": book.get("unfinished_high"),
             "unfinished_low": book.get("unfinished_low"),
             "bid_wall": book.get("bid_wall"),

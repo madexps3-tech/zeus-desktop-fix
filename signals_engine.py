@@ -650,8 +650,20 @@ def depth_state(symbol: str, book: dict[str, Any] | None, bid: float | None, ask
     thick_bid = max(below, key=lambda row: row[0]) if below else None
     thick_ask = min(above, key=lambda row: row[0]) if above else None
     delta = (book or {}).get("delta_60s") if isinstance(book, dict) else None
+    short = (book or {}).get("delta_5s") if isinstance(book, dict) else None
+    split = (
+        isinstance(short, (int, float))
+        and not isinstance(short, bool)
+        and isinstance(delta, (int, float))
+        and not isinstance(delta, bool)
+        and abs(float(short)) >= 10
+        and abs(float(delta)) >= 10
+        and float(short) * float(delta) < 0
+    )
     hit = ""
-    if isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
+    if split:
+        hit = ""
+    elif isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
         hit = "BUYERS" if float(delta) > 0 else "SELLERS"
     hit_price = None
     if hit == "BUYERS":
@@ -673,7 +685,9 @@ def depth_state(symbol: str, book: dict[str, Any] | None, bid: float | None, ask
     size_below = sum(row[1] for row in rows if row[0] < mid)
     size_above = sum(row[2] for row in rows if row[0] > mid)
     kind = "quiet"
-    if hit == "BUYERS":
+    if split:
+        kind = "split"
+    elif hit == "BUYERS":
         if thick_ask and not offer_gave:
             kind = "wall"
         elif offer_gave and size_above < size_below:
@@ -1116,7 +1130,13 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
             if fresh:
                 _LAST_ICE[symbol] = {"price": float(price), "side": side, "at": datetime.now(timezone.utc).timestamp()}
             row = _offer("M1", side, "ICEBERG", price, stop, target, when, spread, symbol, wick_limit=False)
-            row["note"] = bank + " " + str(row.get("note") or "")
+            shifted = abs(float(raw_price) - float(price)) > max(float(spread or 0.0), 1e-9)
+            where = (
+                f"The futures iceberg is {round(raw_price, 5)}. This row is the CFD price {round(float(price), 5)}. "
+                if shifted
+                else ""
+            )
+            row["note"] = where + bank + " " + str(row.get("note") or "")
             if not fresh:
                 row["tradeable"] = False
                 row["state"] = "SHOWN"
@@ -1754,6 +1774,12 @@ def _guide(
         line = "Move to break even."
     else:
         line = "Hold. The stop is still the exit."
+    if not open_trade and (
+        line in {"Move to break even.", "Hold. The stop is still the exit."}
+        or line.startswith("Bank.")
+        or line.startswith("Hold the rest")
+    ):
+        line = ""
     previous = str(row.get("guide") or "")
     row["guide"] = line
     sentence = str(row.get("note") or "").strip()
@@ -1839,7 +1865,17 @@ def _coming(
         f"TP{index} {item['price']} {item['r']}R" if item["r"] is not None else f"TP{index} {item['price']}"
         for index, item in enumerate(planned, 1)
     )
-    if back:
+    first_r = planned[0]["r"] if planned else None
+    if back and (first_r is None or float(first_r) + 1e-9 < BUTTON_R):
+        if first_r is None:
+            text = f"The 1-minute candle has closed back out of {price}. The first target has no R. Not a trade."
+        else:
+            text = (
+                f"The 1-minute candle has closed back out of {price}. "
+                f"The first target is {first_r}R. Not a trade."
+            )
+        state = "COMING"
+    elif back:
         text = f"The 1-minute candle has closed back out of {price}. It is a trade when that candle finishes."
         state = "CLOSING BACK"
     else:

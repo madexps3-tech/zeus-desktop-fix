@@ -22,6 +22,8 @@ def book_line(view: dict[str, Any] | None) -> str:
         return ""
     kind = str(view.get("kind") or "")
     hit = str(view.get("hit") or "")
+    if kind == "split":
+        return "The 5-second and the 60-second do not agree."
     if kind == "flip_up":
         return "Price is pushing up."
     if kind == "flip_down":
@@ -61,12 +63,14 @@ _BUY_BLOCK = {
     "Wall above. Not a buy.",
     "Sell coming. Not an order yet.",
     "Price is chopping. Not a trade.",
+    "The 5-second and the 60-second do not agree.",
 }
 _SELL_BLOCK = {
     "Price is pushing up.",
     "Wall below. Not a sell.",
     "Buy coming. Not an order yet.",
     "Price is chopping. Not a trade.",
+    "The 5-second and the 60-second do not agree.",
 }
 
 
