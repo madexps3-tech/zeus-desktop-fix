@@ -60,6 +60,34 @@ def line_blocks(side: str, line: str) -> str:
     return ""
 
 
+_HELD_LINE: dict[str, dict[str, str]] = {}
+
+
+def held_line(symbol: str, line: str) -> str:
+    """The line that can move a button. A new sentence has to come back once. One fast tick does not."""
+    slot = _HELD_LINE.setdefault(symbol, {"last": "", "held": ""})
+    if not line:
+        slot["last"] = ""
+        slot["held"] = ""
+        return ""
+    if line == slot.get("last"):
+        slot["held"] = line
+    else:
+        slot["last"] = line
+    return str(slot.get("held") or "")
+
+
+def _saved_view(symbol: str, book: dict[str, Any] | None, bid: float | None, ask: float | None) -> dict[str, Any]:
+    """One read of the book. A second read of the same prices is not a new flip."""
+    ready = book.get("depth_view") if isinstance(book, dict) else None
+    if isinstance(ready, dict) and "kind" in ready:
+        return ready
+    view = _engine().depth_state(symbol, book, bid, ask)
+    if isinstance(book, dict):
+        book["depth_view"] = view
+    return view
+
+
 def manage_target(
     symbol: str,
     side: str,
@@ -211,8 +239,9 @@ def _extreme(
     if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
         return engine._wait("EXTREME", "No live price. Not a trade.", market)
     mid = (float(bid) + float(ask)) / 2.0
-    view = engine.depth_state(symbol, book, bid, ask)
+    view = _saved_view(symbol, book, bid, ask)
     line = book_line(view)
+    held = str((book or {}).get("_held_line") or "")
     at_high = _at_extreme(symbol, mid, high)
     at_low = _at_extreme(symbol, mid, low)
     if at_high and at_low:
@@ -271,8 +300,8 @@ def _extreme(
     targets.sort(reverse=(side == "SELL"))
     coming = "Sell coming. Not an order yet." if side == "SELL" else "Buy coming. Not an order yet."
     order_line = "Sell. Price is pushing down." if side == "SELL" else "Buy. Price is pushing up."
-    flipped = (side == "SELL" and str(view.get("kind") or "") == "flip_down") or (
-        side == "BUY" and str(view.get("kind") or "") == "flip_up"
+    flipped = (side == "SELL" and held == "Price is pushing down.") or (
+        side == "BUY" and held == "Price is pushing up."
     )
     button = False
     if _minimum(symbol, entry, stop):
@@ -384,6 +413,10 @@ def enforce_desk(
     spread: float,
 ) -> None:
     engine = _engine()
+    if isinstance(book, dict):
+        live = book_line(_saved_view(symbol, book, bid, ask))
+        book["_live_line"] = live
+        book["_held_line"] = held_line(symbol, live)
     market = next((str(row.get("market") or "") for row in rows if row.get("market")), "")
     intra = next((row for row in rows if str(row.get("chart") or "") == "INTRADAY"), None)
     live_push = intra if isinstance(intra, dict) and (intra.get("push") or str(intra.get("reason") or "") == "PUSH") else None
@@ -495,12 +528,19 @@ def enforce_desk(
     if isinstance(extreme, dict) and extreme.get("button") and extreme.get("entry") is not None:
         if already_sent(symbol, "EXTREME", str(extreme.get("side") or ""), float(extreme["entry"])):
             _refuse(extreme, "The same signal was already sent.")
-    spoken = book_line(engine.depth_state(symbol, book, bid, ask))
+    live = str(book.get("_live_line") or "") if isinstance(book, dict) else ""
+    confirmed = str(book.get("_held_line") or "") if isinstance(book, dict) else ""
     for row in rows:
         chart = str(row.get("chart") or "")
         if chart not in ORDER_CHARTS or not row.get("button"):
             continue
-        blocked = line_blocks(str(row.get("side") or ""), spoken)
+        side = str(row.get("side") or "")
+        if confirmed:
+            blocked = line_blocks(side, confirmed)
+        elif live:
+            blocked = line_blocks(side, live) or "The book is changing. Not an order yet."
+        else:
+            blocked = ""
         if blocked:
             _refuse(row, blocked)
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]

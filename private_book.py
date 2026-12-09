@@ -1450,7 +1450,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         return
     feed = payload.get("feed") or {}
     rows = list(payload.get("rows") or [])
-    spoken = str((payload.get("ladder") or {}).get("line") or "")
+    spoken = str((payload.get("ladder") or {}).get("act") or "")
     depth = payload.get("depth_book") if isinstance(payload.get("depth_book"), dict) else {}
     try:
         bid, ask = link.quote(symbol)

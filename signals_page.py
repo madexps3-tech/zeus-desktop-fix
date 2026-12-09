@@ -947,14 +947,14 @@ function draw(){
   const bookLine=headline==="RANGE"?String((data&&data.range_book)||""):"";
   ctx.fillText(bookLine, 12, 108);
   const spoken=String((data&&data.ladder&&data.ladder.line)||"");
-  if(spoken){
-    ctx.font="700 16px Arial,sans-serif";
-    ctx.fillStyle=spoken.indexOf("pushing up")>=0?"#67d6a3":spoken.indexOf("pushing down")>=0?"#ef7f88":"#e9c66b";
-    ctx.fillText(spoken, 12, 128);
-  }
   ctx.font="13px Consolas,monospace";
   ctx.fillStyle="#d5deea";
   ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 128);
+  if(spoken){
+    ctx.font="700 16px Arial,sans-serif";
+    ctx.fillStyle=spoken.indexOf("pushing up")>=0?"#67d6a3":spoken.indexOf("pushing down")>=0?"#ef7f88":"#e9c66b";
+    ctx.fillText(spoken, 12, 148);
+  }
   if(isFinite(Number(q.bid))&&Number(q.bid)>=lo&&Number(q.bid)<=hi){
     const yy=y(Number(q.bid));
     ctx.strokeStyle="#e9c66b"; ctx.lineWidth=2;
@@ -4257,7 +4257,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             book.get("val"),
             book.get("delta_60s"),
         ),
-        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None)},
+        "ladder": {**align_ladder(symbol, book, bid, ask), **{key: (book.get("depth_view") or {}).get(key) for key in ("have", "kind", "hit", "hit_price", "thick_bid", "thick_ask", "thick_bid_size", "thick_ask_size")}, "line": _book_line(book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None), "act": str(book.get("_held_line") or "")},
         "depth_book": {
             "levels": book.get("levels") if isinstance(book.get("levels"), list) else [],
             "futures_bid": book.get("futures_bid"),
