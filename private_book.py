@@ -17,6 +17,7 @@ ROWS = {
     ("INTERDAY", "RUNNER"),
     ("PUSH", "PUSH"),
     ("LEAVE", "LEAVE"),
+    ("EXTREME", "EXTREME"),
 }
 BANK = 0.90
 MIN_R = 1.5
@@ -56,6 +57,7 @@ def default_config() -> dict[str, Any]:
         "base_balance": 0.0,
         "news": False,
         "max_open": 7,
+        "daily_loss_pct": 3.0,
         "symbols": ["XAUUSD"],
         "hours": True,
         "vps": False,
@@ -83,6 +85,14 @@ def load_config() -> dict[str, Any]:
         cfg["max_open"] = max(1, int(cfg.get("max_open") or 2))
     except (TypeError, ValueError):
         cfg["max_open"] = 2
+    try:
+        cfg["daily_loss_pct"] = float(cfg.get("daily_loss_pct") if cfg.get("daily_loss_pct") is not None else 3)
+    except (TypeError, ValueError):
+        cfg["daily_loss_pct"] = 3.0
+    if cfg["daily_loss_pct"] < 0:
+        cfg["daily_loss_pct"] = 0.0
+    if cfg["daily_loss_pct"] > 100:
+        cfg["daily_loss_pct"] = 100.0
     picked = [str(name).upper() for name in (cfg.get("symbols") or []) if str(name).upper() in SPECS]
     cfg["symbols"] = picked or ["XAUUSD"]
     cfg["hours"] = bool(cfg.get("hours", True))
@@ -1183,7 +1193,7 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     under_live = "under" in note and "not an order" in note
     if late and not under_live and not interday:
         return False
-    if not interday and not late and not row.get("tradeable") and not row.get("button"):
+    if not interday and not row.get("tradeable"):
         return False
     entry = signal_entry(row)
     target = first_target(row)
@@ -1252,6 +1262,39 @@ def same_direction(cfg: dict[str, Any], symbol: str, side: str, chart: str, posi
         if str(row.get("side") or "") == side and lane_of(str(row.get("chart") or "")) == lane
     )
     return len(tagged) + untagged + waiting
+
+
+def daily_loss_note(cfg: dict[str, Any], equity: float) -> str | None:
+    """The kill is a percent of the equity at the New Zealand day open. Zero is off.
+
+    The first read of a day only marks that equity. An open ticket is not closed here.
+    """
+    try:
+        limit = float(cfg.get("daily_loss_pct") or 0)
+    except (TypeError, ValueError):
+        limit = 0.0
+    if limit <= 0 or equity <= 0:
+        return None
+    day = datetime.now(NZ).date().isoformat()
+    start = cfg.get("day_equity")
+    if str(cfg.get("day_key") or "") != day or isinstance(start, bool) or not isinstance(start, (int, float)) or float(start) <= 0:
+        cfg["day_key"] = day
+        cfg["day_equity"] = float(equity)
+        cfg["day_killed"] = False
+        return None
+    if cfg.get("day_killed"):
+        return "Daily loss already hit for " + day + ". New orders stay off until the next New Zealand day. Open tickets stay on their stop."
+    down = (float(start) - float(equity)) / float(start) * 100.0
+    if down + 1e-9 < limit:
+        return None
+    cfg["day_killed"] = True
+    return (
+        "Daily loss "
+        + format(down, ".2f")
+        + "% of the "
+        + day
+        + " open. New orders stop. Working limits are cancelled. Open tickets stay on their stop."
+    )
 
 
 def risk_stake(cfg: dict[str, Any], balance: float) -> tuple[float, str]:
@@ -1591,32 +1634,9 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
             if closed:
                 say(cfg, label + " banked. The thick order is still there.")
             continue
-        try:
-            aim = bank_price(side, entry, float(call.get("at")))
-            current = float(pos.get("take_profit") or 0)
-            stop = float(pos.get("stop_loss") or 0)
-        except (TypeError, ValueError):
-            continue
-        if aim is None or tag.get("remainder"):
-            continue
-        if call.get("do") == "hold":
-            move = current <= 0 or (side == "BUY" and current > aim + 1e-6) or (side == "SELL" and 0 < current < aim - 1e-6)
-        else:
-            move = (side == "BUY" and aim > current + 1e-6) or (side == "SELL" and (current <= 0 or aim < current - 1e-6))
-        if not move:
-            continue
-        try:
-            moved = link.aim(ticket, stop, aim)
-        except Exception:
-            moved = False
-        if moved:
-            pos["take_profit"] = aim
-            word = "held at" if call.get("do") == "hold" else "moved to"
-            say(cfg, label + " target " + word + " " + format(aim, ".2f") + ".")
 
 
 def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, risk_label: str, send: bool = True) -> None:
-    from zeus3.v19.signals_engine import next_level
     from zeus3.v19.signals_page import _payload
 
     label, min_stop, _protect_at = SPECS[symbol]
@@ -1690,10 +1710,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     if kind is None:
         say(cfg, label + " is already through the stop. Nothing sent.")
         return
-    flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
-    level, _kind = next_level(side_name, entry, flow)
-    further = past_first(side_name, first_target(row), level)
-    target_out = further if planned is None and further is not None else bank
+    target_out = bank
     try:
         result = link.send(
             symbol,
@@ -1757,6 +1774,28 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         pass
 
 
+def _cancel_working(link: Any, cfg: dict[str, Any], symbols: list[str]) -> None:
+    """The daily kill pulls working limits. An open ticket is not in this list."""
+    for symbol in symbols:
+        kept = []
+        for item in list(_pending(cfg, symbol)):
+            try:
+                ticket = int(item.get("ticket") or 0)
+            except (TypeError, ValueError):
+                ticket = 0
+            if ticket <= 0:
+                continue
+            try:
+                removed = link.cancel(ticket)
+            except Exception:
+                removed = False
+            if removed:
+                say(cfg, SPECS[symbol][0] + " limit cancelled. The daily loss is hit.")
+            else:
+                kept.append(item)
+        cfg.setdefault("pending", {})[symbol] = kept
+
+
 def _pass(host: Any, cfg: dict[str, Any]) -> None:
     route, link, bound = _book(host, cfg)
     if route == "block" or link is None:
@@ -1772,6 +1811,7 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
             say(cfg, "The personal terminal login changed. Nothing sent.")
             return
     balance = float(account.get("balance") or 0)
+    equity = float(account.get("equity") or balance)
     if balance <= 0:
         say(cfg, "No broker balance yet.")
         return
@@ -1783,11 +1823,15 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
     if not symbols:
         say(cfg, "No symbol is selected.")
         return
+    killed = daily_loss_note(cfg, equity)
+    if killed:
+        say(cfg, killed)
+        _cancel_working(link, cfg, symbols)
     outside = bool(cfg.get("hours")) and not in_hours()
-    if outside:
+    if outside and not killed:
         say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
     for symbol in symbols:
-        _one(host, link, cfg, symbol, risk, risk_label, send=not (outside and clock_applies(symbol)))
+        _one(host, link, cfg, symbol, risk, risk_label, send=(not killed) and not (outside and clock_applies(symbol)))
 
 
 def _loop() -> None:
@@ -1849,6 +1893,9 @@ def view(host: Any) -> dict[str, Any]:
         "risk_label": risk_label,
         "news": bool(cfg.get("news")),
         "max_open": cfg["max_open"],
+        "daily_loss_pct": float(cfg.get("daily_loss_pct") or 0),
+        "day_equity": cfg.get("day_equity"),
+        "day_killed": bool(cfg.get("day_killed")),
         "symbols": cfg["symbols"],
         "choices": [{"symbol": key, "label": spec[0]} for key, spec in SPECS.items()],
         "hours": cfg["hours"],
@@ -1906,8 +1953,8 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
-      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order's broker target stays at 90% of the first target unless a further high or low is past that first target. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and can be sent when the stop and 1.5R pass. Nasdaq still refuses a leave or a responsive stop inside 80 points. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
+      <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is sent when price is at the unfinished high or low, the book has pushed, and the first target is at least 1.5R. Scalp, swing, and iceberg are not sent on their own. Nasdaq still refuses a leave or a responsive stop inside 80 points. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
@@ -1934,6 +1981,8 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       </div>
       <label>MAX OPEN LOTS, PER SYMBOL</label>
       <input id="max" value="7">
+      <label>DAILY LOSS KILL, PERCENT OF THE DAY OPEN. 0 IS OFF. OPEN TICKETS STAY.</label>
+      <input id="daily" value="3">
       <button onclick="save()">SAVE</button>
       <div class="muted" id="money"></div>
     </div>
@@ -2052,10 +2101,11 @@ async function refresh(){
   if(!document.getElementById("pairs").childElementCount){
     document.getElementById("pairs").innerHTML=(state.choices||[]).map(p=>`<div class="pair"><b>${p.label}</b><input type="checkbox" data-symbol="${p.symbol}" ${state.symbols.includes(p.symbol)?"checked":""}></div>`).join("");
   }
-  if(document.activeElement!==document.getElementById("risk") && document.activeElement!==document.getElementById("max")){
+  if(document.activeElement!==document.getElementById("risk") && document.activeElement!==document.getElementById("max") && document.activeElement!==document.getElementById("daily")){
     const usd=state.risk_unit==="usd";
     document.getElementById("risk").value=usd?state.risk_usd:state.risk_pct;
     document.getElementById("max").value=state.max_open;
+    document.getElementById("daily").value=state.daily_loss_pct;
     document.getElementById("hours").checked=!!state.hours;
     document.getElementById("news").checked=!!state.news;
     document.getElementById("vps").checked=!!state.vps;
@@ -2071,7 +2121,8 @@ async function refresh(){
   const chalText=chal.unit==="pct"?chal.risk+"% of the challenge account":"$"+money(chal.risk)+" on the challenge account, max $"+money(chal.max_risk);
   const both=!state.challenge_login?"Mark the FTMO login as Challenge if it should run beside this book.":(state.challenge_clear?"Challenge auto can run in this window. Private uses the other terminal.":"Use the challenge login in this window if you want both. Private will not send on it.");
   const err=state.route_error?(" "+state.route_error):"";
-  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+" · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
+  const kill=state.day_killed?" Daily loss is hit. New orders are stopped.":"";
+  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+" · daily kill "+state.daily_loss_pct+"%"+kill+" · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
   const rows=state.positions||[];
   document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
@@ -2158,8 +2209,11 @@ async def private_save(host: Any, request: Any) -> Any:
             cfg["risk_pct"] = float(body.get("risk_pct") or 0)
             cfg["risk_usd"] = float(body.get("risk_usd") or 0)
             cfg["max_open"] = max(1, int(body.get("max_open") or 2))
+            cfg["daily_loss_pct"] = float(body.get("daily_loss_pct") if body.get("daily_loss_pct") is not None else 3)
         except (TypeError, ValueError):
             return web.json_response({"ok": False, "message": "risk must be a number"}, status=400)
+        if cfg["daily_loss_pct"] < 0 or cfg["daily_loss_pct"] > 100:
+            return web.json_response({"ok": False, "message": "the daily loss has to be from 0 to 100"}, status=400)
         unit = str(body.get("risk_unit") or "pct")
         cfg["risk_unit"] = unit if unit in {"pct", "usd"} else "pct"
         cfg["compound"] = bool(body.get("compound")) and cfg["risk_unit"] == "pct"

@@ -2879,6 +2879,11 @@ def _failed_test(
     ]
     if not deciding:
         return _wait("RESPONSIVE", "The point of control and the far side are not further than the stop. Not a trade.", "")
+    if symbol == "USDJPY":
+        beyond = [price for price in targets if abs(float(price) - entry) > risk]
+        if not beyond:
+            return _wait("RESPONSIVE", "The point of control and the far side are not further than the stop. Not a trade.", "")
+        targets = beyond
     if ranging and symbol == "XAUUSD":
         held = _range_gold_targets(entry, stop, targets)
         if not held:
@@ -2986,6 +2991,16 @@ def _failed_test(
     )
     if printed:
         return _wait("RESPONSIVE", "The first target is already reached. Not a new order.", "")
+    if symbol == "USDJPY" and float(ratios[0]) + 1e-9 < BUTTON_R:
+        row["tradeable"] = False
+        row["button"] = False
+        row["state"] = "SHOWN"
+        row["late"] = False
+        row["note"] = (
+            f"From {round(entry, 5)} the stop stays {round(stop, 5)}. "
+            f"{round(float(targets[0]), 5)} is {ratios[0]}R. The first target is under 1.5R. Not a trade."
+        )
+        return row
     room = late_room(entry, stop, spread)
     left = isinstance(live_px, (int, float)) and not isinstance(live_px, bool) and abs(float(live_px) - entry) > room
     if (not show) or left:
@@ -3895,6 +3910,7 @@ def build_rows(
         else:
             book["chart_high"] = None
             book["chart_low"] = None
+        _fill_chart_extreme(book, m15)
     _remember_prior(symbol, area)
     intraday = _choose(symbol, "INTRADAY", state, closed, intraday_zones, spread, beyond)
     intraday_note = "No close back from the value low or the value high."
@@ -4730,6 +4746,47 @@ def range_dip(bars: list[dict[str, Any]] | None) -> float | None:
 
 
 LADDER_PAIRS = {"XAUUSD", "WTI", "NAS100"}
+
+
+def _untouched_swing(bars: list[dict[str, Any]], kind: str, banned: float | None) -> float | None:
+    """The latest swing that later bars have not traded through. Yesterday is not this."""
+    closed = _closed(bars)
+    if len(closed) < 20:
+        return None
+    points = [point for point in swings(closed) if point.get("kind") == kind]
+    for point in reversed(points):
+        price = float(point["price"])
+        if banned is not None and abs(price - float(banned)) <= max(abs(price) * 1e-4, 1e-8):
+            continue
+        later = closed[int(point["index"]) + 1 :]
+        if kind == "HIGH" and any(_num(bar, "high") > price + 1e-9 for bar in later):
+            continue
+        if kind == "LOW" and any(_num(bar, "low") < price - 1e-9 for bar in later):
+            continue
+        return round(price, 5)
+    return None
+
+
+def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
+    """A file unfinished price stays unless it is yesterday. Every other symbol uses the untouched swing."""
+    if not isinstance(book, dict):
+        return
+    y_high = _price_field(book, "yesterday_high")
+    y_low = _price_field(book, "yesterday_low")
+    high = _price_field(book, "unfinished_high")
+    low = _price_field(book, "unfinished_low")
+    if high is not None and y_high is not None and abs(high - y_high) <= max(abs(high) * 1e-4, 1e-8):
+        book["unfinished_high"] = None
+    if low is not None and y_low is not None and abs(low - y_low) <= max(abs(low) * 1e-4, 1e-8):
+        book["unfinished_low"] = None
+    if _price_field(book, "unfinished_high") is None:
+        found = _untouched_swing(bars, "HIGH", y_high)
+        if found is not None:
+            book["unfinished_high"] = found
+    if _price_field(book, "unfinished_low") is None:
+        found = _untouched_swing(bars, "LOW", y_low)
+        if found is not None:
+            book["unfinished_low"] = found
 
 
 def _basis_shift(book: dict[str, Any], symbol: str, bid: float, ask: float) -> float | None:

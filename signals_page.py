@@ -409,7 +409,7 @@ async function toggleManage(){
     if(!r.ok||!j.ok)throw Error(j.message||"manage was not saved");
     button.dataset.on=j.on?"1":"0";
     button.textContent=j.on?"MANAGE ON":"MANAGE OFF";
-    $("status").textContent=j.on?"MANAGE ON. The stop moves. Banking stays a button.":"MANAGE OFF. The ticket is left alone.";
+    $("status").textContent=j.on?"MANAGE ON. Half banks at 90% of the first target when the next level is past it and the path is thin. The stop is not moved.":"MANAGE OFF. The ticket is left alone.";
   }catch(e){
     $("status").textContent="MANAGE NOT SAVED · "+e.message;
   }finally{button.disabled=false}
@@ -2552,80 +2552,87 @@ def _run_manage(
             "told": previous.get("told") or "",
             "magnet": previous.get("magnet"),
             "tp": previous.get("tp"),
+            "remainder": bool(previous.get("remainder")),
         }
-        magnet = None
-        magnet_open = False
-        ahead = book.get("unfinished_high") if side == "BUY" else book.get("unfinished_low")
-        if isinstance(ahead, (int, float)) and not isinstance(ahead, bool):
-            magnet = float(ahead)
-            magnet_open = True
-            saved["magnet"] = magnet
-        elif isinstance(previous.get("magnet"), (int, float)) and not isinstance(previous.get("magnet"), bool):
-            magnet = float(previous["magnet"])
-            magnet_open = False
-        decision = manage_decision(
-            side=side,
-            entry=entry,
-            stop=pos.get("stop_loss"),
-            risk=None if risk is None else float(risk),
-            bid=bid,
-            ask=ask,
-            targets=targets,
-            dip=None if dip is None else float(dip),
-            book=book,
-            volume=float(pos.get("volume") or 0),
-            symbol=symbol,
-            magnet=magnet,
-            magnet_open=magnet_open,
-        )
-        saved["line"] = decision.get("line") or ""
-        speed_line = str(match.get("speed_line") or "") if match is not None else ""
-        if match is not None and match.get("speed_bank"):
-            decision["bank"] = True
-            decision["stop"] = None
-            if speed_line:
-                decision["line"] = speed_line
-                saved["line"] = speed_line
-        elif speed_line and speed_line not in str(saved["line"]):
-            saved["line"] = (str(saved["line"]) + " " + speed_line).strip()
-            decision["line"] = saved["line"]
-        if spike and decision.get("stop") is not None:
-            decision["stop"] = None
-            if str(decision.get("line") or "").startswith("Move to break even"):
-                decision["line"] = "The spike is not a trade. The stop stays."
-                saved["line"] = decision["line"]
-        saved["risk"] = decision.get("risk")
-        saved["dip"] = decision.get("dip")
+        from zeus3.v19.desk_rules import book_line, manage_target
+        from zeus3.v19.private_book import past_first, remainder_decision
+        from zeus3.v19.signals_engine import _path_thin, depth_state, next_level
+
+        price = float(bid if side == "BUY" else ask)
+        directed = []
+        for raw in targets:
+            try:
+                level_price = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if side == "BUY" and level_price > entry:
+                directed.append(level_price)
+            elif side == "SELL" and 0 < level_price < entry:
+                directed.append(level_price)
+        directed.sort(reverse=(side == "SELL"))
+        first = directed[0] if directed else None
+        view = depth_state(symbol, book, bid, ask)
+        if isinstance(book, dict):
+            book["depth_view"] = view
+        line = book_line(view)
+        further = None
+        thin = False
+        if first is not None:
+            nxt, _kind = next_level(side, price, book)
+            further = past_first(side, first, nxt)
+            if further is not None and view.get("have") and view.get("rows"):
+                thin = _path_thin(view, side, price, further)
+        call = {"do": "none"}
+        if first is not None:
+            call = remainder_decision(side, price, entry, first, line, thin, further, bool(saved.get("remainder")))
+        if call.get("do") == "none":
+            wall = manage_target(symbol, side, entry, bid, ask, book)
+            if wall.get("do") == "bank":
+                call = {"do": "bank"}
+        if call.get("do") == "bank":
+            saved["line"] = "Bank. The whole ticket is closed."
+        elif call.get("do") == "keep":
+            saved["line"] = "Bank half. The rest stays for " + str(round(float(call.get("at")), 5)) + "."
+        elif call.get("do") == "aim":
+            saved["line"] = "The rest stays for " + str(round(float(call.get("at")), 5)) + "."
+        else:
+            saved["line"] = "The stop stays. The first target is not at 90% yet."
         acting = managing and close
-        if acting and decision.get("bank"):
+        if acting and call.get("do") == "bank":
             try:
                 _ticket_by_volume(host, int(pos["ticket"]), "CLOSE", None, None, ())
             except Exception:
                 pass
             else:
-                _announce_manage(symbol, str(saved["line"] or "Bank."), int(pos["ticket"]), entry)
+                _announce_manage(symbol, str(saved["line"]), int(pos["ticket"]), entry)
                 saved["told"] = saved["line"]
-        else:
-            new_stop = decision.get("stop")
-            if acting and isinstance(new_stop, (int, float)) and not isinstance(new_stop, bool) and saved.get("sent") != float(new_stop):
+        elif acting and call.get("do") == "keep":
+            try:
+                done = _ticket_by_volume(host, int(pos["ticket"]), "PARTIAL", 50, None, ())
+            except Exception:
+                done = None
+            mgmt = done.get("management") if isinstance(done, dict) else None
+            failed = done is None or (isinstance(mgmt, dict) and mgmt.get("ok") is False)
+            if failed:
+                saved["line"] = "Half could not be closed, so the remainder was not left."
+            else:
                 try:
-                    _ticket_by_volume(host, int(pos["ticket"]), "MODIFY_POSITION", None, float(new_stop), ())
+                    _ticket_by_volume(host, int(pos["ticket"]), "MODIFY_POSITION", None, None, (float(call.get("at")),))
                 except Exception:
-                    new_stop = None
-                else:
-                    saved["sent"] = float(new_stop)
-                    pos["stop_loss"] = float(new_stop)
-                    _announce_manage(symbol, f"Stop moved to {round(float(new_stop), 5)}.", int(pos["ticket"]), entry)
-            nxt = decision.get("take_profit")
-            if acting and isinstance(nxt, (int, float)) and not isinstance(nxt, bool) and saved.get("tp") != float(nxt):
-                try:
-                    _ticket_by_volume(host, int(pos["ticket"]), "MODIFY_POSITION", None, None, (float(nxt),))
-                except Exception:
-                    nxt = None
-                else:
-                    saved["tp"] = float(nxt)
-                    _announce_manage(symbol, str(saved["line"]), int(pos["ticket"]), entry)
-                    saved["told"] = saved["line"]
+                    pass
+                saved["remainder"] = True
+                saved["tp"] = float(call.get("at"))
+                _announce_manage(symbol, str(saved["line"]), int(pos["ticket"]), entry)
+                saved["told"] = saved["line"]
+        elif acting and call.get("do") == "aim" and saved.get("tp") != float(call.get("at")):
+            try:
+                _ticket_by_volume(host, int(pos["ticket"]), "MODIFY_POSITION", None, None, (float(call.get("at")),))
+            except Exception:
+                pass
+            else:
+                saved["tp"] = float(call.get("at"))
+                _announce_manage(symbol, str(saved["line"]), int(pos["ticket"]), entry)
+                saved["told"] = saved["line"]
         warn = str(saved["line"] or "")
         if warn and warn != saved["told"]:
             _announce_manage(symbol, warn, int(pos["ticket"]), entry)
@@ -2641,12 +2648,13 @@ def _run_manage(
                 "bid": bid,
                 "ask": ask,
                 "line": warn,
-                "kind": (decision.get("book_view") or {}).get("kind"),
-                "hit": (decision.get("book_view") or {}).get("hit"),
-                "hit_price": (decision.get("book_view") or {}).get("hit_price"),
-                "thick_bid": (decision.get("book_view") or {}).get("thick_bid"),
-                "thick_ask": (decision.get("book_view") or {}).get("thick_ask"),
-                "depth": bool((decision.get("book_view") or {}).get("have")),
+                "kind": view.get("kind"),
+                "hit": view.get("hit"),
+                "hit_price": view.get("hit_price"),
+                "thick_bid": view.get("thick_bid"),
+                "thick_ask": view.get("thick_ask"),
+                "depth": bool(view.get("have")),
+                "depth_rows": len(view.get("rows") or []),
             })
         trades[key] = saved
         if saved["line"] and close:

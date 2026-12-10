@@ -6,7 +6,7 @@ from typing import Any
 
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE"}
-AUTO_CHARTS = {"EXTREME", "RESPONSIVE", "SCALP", "SWING", "ICEBERG", "PUSH", "LEAVE"}
+AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE", "EXTREME"}
 RETIRED_CHARTS = {"INTRADAY", "INTERDAY", "UNFINISHED", "PRIOR", "BALANCE"}
 
 
@@ -119,7 +119,7 @@ def manage_target(
     ask: float | None,
     book: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """At the next thick order, bank if it is still a wall. Move the target only when the path past it is thin. The stop is not moved."""
+    """At a thick wall the price has reached, bank. This does not move the target."""
     engine = _engine()
     ready = book.get("depth_view") if isinstance(book, dict) else None
     view = ready if isinstance(ready, dict) and ready.get("rows") else engine.depth_state(symbol, book, bid, ask)
@@ -146,11 +146,7 @@ def manage_target(
     reached = abs(price - first) <= max(pad, 1e-6)
     if reached and str(view.get("kind") or "") == "wall":
         return {"do": "bank", "at": first}
-    if len(walls) > 1 and engine._path_thin(view, side, price, float(walls[1])):
-        return {"do": "extend", "at": float(walls[1])}
-    if not reached and engine._path_thin(view, side, price, first):
-        return {"do": "extend", "at": first}
-    return {"do": "hold", "at": first}
+    return {"do": "none"}
 
 
 def book_fact(
