@@ -1325,7 +1325,7 @@ if errorlevel 1 goto fail
 >> "%CD%\private_book.b64" echo KyAoIm9uLiIgaWYgY2ZnWyJhcm1lZCJdIGVsc2UgIm9mZi4iKSkKICAgICAgICBzdG9yZV9jb25m
 >> "%CD%\private_book.b64" echo aWcoY2ZnKQogICAgcmV0dXJuIHdlYi5qc29uX3Jlc3BvbnNlKHZpZXcoaG9zdCkpCg==
 powershell -NoProfile -Command "$t = Get-Content -Raw '%CD%\private_book.b64'; [IO.File]::WriteAllBytes('%CD%\src\zeus3\v19\private_book.py', [Convert]::FromBase64String(($t -replace '\s','')))"
-powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/99ed783642595be5dfdafee0b2c8767b2cd6e9df/private_book.py' -OutFile '%CD%\src\zeus3\v19\private_book.py'"
+powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/e4df429726a03e2ec296f9fbd6d9d3f9101021ba/private_book.py' -OutFile '%CD%\src\zeus3\v19\private_book.py'"
 if errorlevel 1 goto fail
 "%PY%" -c "import ast; ast.parse(open(r'%CD%\src\zeus3\v19\private_book.py', encoding='utf-8').read()); import zeus3.v19.private_book as b; assert b.MIN_R==1.5; print('Private book ok')"
 if errorlevel 1 goto fail
