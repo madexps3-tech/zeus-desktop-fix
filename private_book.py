@@ -1054,6 +1054,20 @@ def unfinished_ahead(side: str, price: float, book: dict[str, Any] | None) -> fl
     return None
 
 
+def past_first(side: str, first: float, level: float | None) -> float | None:
+    """The next high or low counts only when it is past the first target. A closer price is not the remainder."""
+    try:
+        further = float(level)
+        target = float(first)
+    except (TypeError, ValueError):
+        return None
+    if side == "BUY" and further > target:
+        return further
+    if side == "SELL" and 0 < further < target:
+        return further
+    return None
+
+
 def remainder_decision(
     side: str,
     price: float,
@@ -1519,6 +1533,7 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
         except (TypeError, ValueError):
             first = 0.0
         level, _kind = next_level(side, price, book)
+        level = past_first(side, first, level)
         thin = False
         if level is not None and view.get("have"):
             from zeus3.v19.signals_engine import _path_thin
@@ -1677,7 +1692,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         return
     flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
     level, _kind = next_level(side_name, entry, flow)
-    target_out = level if planned is None and level is not None else bank
+    further = past_first(side_name, first_target(row), level)
+    target_out = further if planned is None and further is not None else bank
     try:
         result = link.send(
             symbol,
@@ -1891,7 +1907,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Off sends nothing.</p>
-      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order banks half at 90% of the first target when the path to the next high or low is thin and the book is still with it. That price is the unfinished high or low when it is on this chart. If it is not, it is the next swing high or low on this chart. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit still closes the whole ticket at 90%. A spike through the far price before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and can be sent when the stop and 1.5R pass. Nasdaq still refuses a leave or a responsive stop inside 80 points.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order's broker target stays at 90% of the first target unless a further high or low is past that first target. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and can be sent when the stop and 1.5R pass. Nasdaq still refuses a leave or a responsive stop inside 80 points. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
