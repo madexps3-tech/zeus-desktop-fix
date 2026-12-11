@@ -4057,28 +4057,6 @@ def _continuation(
         named = "unfinished " if kind == "unfinished" else "next "
         named += "high." if side == "BUY" else "low."
         text += " The stop is the last 15-minute " + ("high." if side == "SELL" else "low.") + " The target is the " + named
-    if button:
-        if not isinstance(book, dict):
-            button = False
-            text += " The 60-second is not on the book. Not a trade."
-        else:
-            try:
-                delta = float(book.get("delta_60s"))
-            except (TypeError, ValueError):
-                delta = None
-            with_it = delta is not None and ((side == "SELL" and delta < 0) or (side == "BUY" and delta > 0))
-            from zeus3.v19.desk_rules import book_line
-
-            line = book_line(depth_state(symbol, book, bid, ask))
-            wall = (side == "SELL" and line == "Wall below. Not a sell.") or (
-                side == "BUY" and line == "Wall above. Not a buy."
-            )
-            if not with_it:
-                button = False
-                text += " The 60-second is not with the trade. Not a trade."
-            elif wall:
-                button = False
-                text += " " + line
     if button and key not in seen:
         seen.add(key)
         _CONT_LOCK[symbol] = {"key": key, "side": side, "entry": entry, "stop": stop, "dead": False}
