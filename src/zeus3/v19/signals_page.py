@@ -2579,7 +2579,7 @@ def _run_manage(
         }
         from zeus3.v19.desk_rules import book_line, manage_target
         from zeus3.v19.private_book import past_first, remainder_decision
-        from zeus3.v19.signals_engine import _path_thin, depth_state, next_level
+        from zeus3.v19.signals_engine import BUTTON_R, _path_thin, depth_state, next_past
 
         price = float(bid if side == "BUY" else ask)
         directed = []
@@ -2601,8 +2601,15 @@ def _run_manage(
         further = None
         thin = False
         if first is not None:
-            nxt, _kind = next_level(side, price, book)
+            nxt, _kind = next_past(side, first, book, symbol)
             further = past_first(side, first, nxt)
+            try:
+                stop_px = float(pos.get("stop_loss") or 0)
+            except (TypeError, ValueError):
+                stop_px = 0.0
+            risk_now = abs(entry - stop_px)
+            if further is not None and risk_now > 0 and abs(float(further) - entry) / risk_now + 1e-9 < BUTTON_R:
+                further = None
             if further is not None and view.get("have") and view.get("rows"):
                 thin = _path_thin(view, side, price, further)
         call = {"do": "none"}

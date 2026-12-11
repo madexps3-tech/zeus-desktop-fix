@@ -244,30 +244,12 @@ def _put(rows: list[dict[str, Any]], made: dict[str, Any]) -> None:
 
 
 def _on_this_chart(symbol: str, side: str, entry: float, risk: float, book: dict[str, Any] | None) -> list[float]:
-    """A target at least 1.5R that is still on this price. The stale value file is not used."""
+    """A target at least 1.5R. The unfinished price when that clears it, otherwise the next swing that does."""
     engine = _engine()
-    if risk <= 0:
+    chosen, _nearest, _kind = engine._ahead_target(symbol, side, entry, risk, book)
+    if chosen is None:
         return []
-    cap = float(engine.MAX_BASIS.get(symbol, 0.0) or 0.0)
-    names = ("unfinished_high", "chart_high") if side == "BUY" else ("unfinished_low", "chart_low")
-    found: list[float] = []
-    for name in names:
-        price = _price(book, name)
-        if price is None:
-            continue
-        level = float(price)
-        if side == "BUY" and level <= entry:
-            continue
-        if side == "SELL" and level >= entry:
-            continue
-        if cap and abs(level - entry) > cap + 1e-9:
-            continue
-        if abs(level - entry) / risk + 1e-9 < engine.BUTTON_R:
-            continue
-        if any(abs(level - kept) <= 1e-9 for kept in found):
-            continue
-        found.append(round(level, 5))
-    return found
+    return [round(float(chosen), 5)]
 
 
 def _extreme(
@@ -317,21 +299,31 @@ def _extreme(
     entry = float(lock["entry"])
     stop = float(lock["stop"])
     risk = abs(entry - stop)
-    targets = _on_this_chart(symbol, side, entry, risk, book)
+    chosen, nearest, _kind = engine._ahead_target(symbol, side, entry, risk, book)
     held = str((book or {}).get("_held_line") or "")
     pushed = (side == "BUY" and held == "Price is pushing up.") or (
         side == "SELL" and held == "Price is pushing down."
     )
-    button = bool(targets)
+    button = chosen is not None
+    shown = chosen if chosen is not None else nearest
     text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it."
-    if not targets:
-        text += " The first target is under 1.5R. Not a trade."
+    if chosen is None:
+        if shown is None:
+            text += " The first target is under 1.5R. Not a trade."
+        else:
+            near_r = abs(float(shown) - entry) / risk if risk > 0 else 0.0
+            text += (
+                " The nearest price is "
+                + format(round(float(shown), 5), ".5f")
+                + " "
+                + format(round(near_r, 2), ".2f")
+                + "R. The first target is under 1.5R. Not a trade."
+            )
     elif pushed:
         text += " The book has pushed."
     else:
         text += " Auto waits until the book has pushed."
-    target = targets[0] if targets else None
-    ratio = None if target is None or risk <= 0 else round(abs(float(target) - entry) / risk, 2)
+    ratio = None if shown is None or risk <= 0 else round(abs(float(shown) - entry) / risk, 2)
     return {
         "chart": "EXTREME",
         "side": side,
@@ -348,8 +340,8 @@ def _extreme(
         "limit_entry": round(entry, 5),
         "stop": round(stop, 5),
         "risk_stop": round(stop, 5),
-        "target": None if target is None else round(float(target), 5),
-        "targets": targets,
+        "target": None if shown is None else round(float(shown), 5),
+        "targets": [] if not button or shown is None else [round(float(shown), 5)],
         "market": market,
         "score_on": "M1",
         "zone": round(level, 5),
@@ -505,11 +497,58 @@ def enforce_desk(
             continue
         entry, stop, target = prices
         risk = abs(entry - stop)
-        reward = abs(target - entry)
         if _minimum(symbol, entry, stop):
             _refuse(row, "The stop is under the minimum. Not a trade.")
             continue
         floor = engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R
+        side = str(row.get("side") or "")
+        ladder: list[float] = []
+        raw_levels = list(row.get("targets") or [])
+        if row.get("target") is not None:
+            raw_levels.append(row.get("target"))
+        for raw in raw_levels:
+            try:
+                price = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if side == "BUY" and not price > entry:
+                continue
+            if side == "SELL" and not (0 < price < entry):
+                continue
+            if any(abs(price - kept) <= 1e-8 for kept in ladder):
+                continue
+            ladder.append(price)
+        if side == "BUY":
+            ladder.sort()
+        else:
+            ladder.sort(reverse=True)
+        picked = None
+        if risk > 0:
+            for price in ladder:
+                if abs(price - entry) / risk + 1e-9 >= floor:
+                    picked = price
+                    break
+        if picked is not None:
+            target = picked
+            further = [
+                round(price, 5)
+                for price in ladder
+                if (price > picked if side == "BUY" else price < picked)
+            ]
+            row["target"] = round(picked, 5)
+            row["targets"] = [round(picked, 5)] + further
+            row["r"] = round(abs(picked - entry) / risk, 2)
+            if ladder and abs(ladder[0] - picked) > 1e-8:
+                word = "1R" if chart == "SCALP" else "1.5R"
+                row["note"] = (
+                    str(row.get("note") or "")
+                    + " The nearest level is under "
+                    + word
+                    + ". The target is the next one, "
+                    + format(round(picked, 5), ".5f")
+                    + "."
+                ).strip()
+        reward = abs(target - entry)
         if risk <= 0 or reward / risk + 1e-9 < floor:
             _refuse(row, "The first target is under 1R. Not a trade." if chart == "SCALP" else "The first target is under 1.5R. Not a trade.")
             continue

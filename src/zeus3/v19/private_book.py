@@ -1605,7 +1605,7 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
 def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid: float | None, ask: float | None, positions: list[dict[str, Any]]) -> None:
     """The bot's own open lot. Half can stay for the unfinished high or low. The stop stays. The clock is not read."""
     from zeus3.v19.desk_rules import book_line, manage_target
-    from zeus3.v19.signals_engine import depth_state, next_level
+    from zeus3.v19.signals_engine import BUTTON_R, depth_state, next_past
 
     tags = {int(row.get("ticket") or 0): row for row in _tags(cfg, symbol)}
     label = SPECS[symbol][0]
@@ -1626,8 +1626,15 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
             first = float(tag.get("first"))
         except (TypeError, ValueError):
             first = 0.0
-        level, _kind = next_level(side, price, book)
+        level, _kind = next_past(side, first, book, symbol)
         level = past_first(side, first, level)
+        try:
+            stop_px = float(pos.get("stop_loss") or 0)
+        except (TypeError, ValueError):
+            stop_px = 0.0
+        risk = abs(entry - stop_px)
+        if level is not None and risk > 0 and abs(float(level) - entry) / risk + 1e-9 < BUTTON_R:
+            level = None
         thin = False
         if level is not None and view.get("have"):
             from zeus3.v19.signals_engine import _path_thin
@@ -2227,17 +2234,12 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
         say(cfg, killed)
         _cancel_working(link, cfg, symbols)
         _cancel_sleeve_working(link, cfg)
-    outside = bool(cfg.get("hours")) and not in_hours()
-    if outside and not killed:
-        say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
     if not symbols and not cfg.get("sleeve_on"):
         say(cfg, "No symbol is selected.")
         return
     for symbol in symbols:
-        allowed = (not killed) and not (outside and clock_applies(symbol))
-        _one(host, link, cfg, symbol, risk, risk_label, send=allowed)
-    sleeve_allowed = (not killed) and not (outside and clock_applies("XAUUSD"))
-    _sleeve_one(host, link, cfg, "XAUUSD", equity, sleeve_allowed)
+        _one(host, link, cfg, symbol, risk, risk_label, send=not killed)
+    _sleeve_one(host, link, cfg, "XAUUSD", equity, not killed)
 
 
 def _loop() -> None:
@@ -2365,13 +2367,12 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
-      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20, and it is not on the clock. The 6pm to 3am box is optional. Unticked, it blocks nothing. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto waits until the book has pushed. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. One per swing. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20. The session clock is not used. It does not block an order and it does not close a ticket. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed by a session clock. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto waits until the book has pushed. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. The target is the unfinished price when that is at least 1.5R, otherwise the next high or low that is. The nearest price is still shown when it is under 1.5R. A row that is not a trade does not use up the swing. One real order per swing. The same rule is used on every symbol. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
       <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It takes gold responsive only. It does not use the symbols ticked on this page, and it does not use this page's balance. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. One gold responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
-      <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
       <label><input id="news" type="checkbox"> Do not trade high impact news. No new order from 30 minutes before until 2 hours after. Starts off.</label>
       <input id="vps" type="checkbox" hidden>
       <label>RISK</label>
@@ -2455,8 +2456,6 @@ function formBody(armed){
   return {
     armed: armed==null?!!(state&&state.armed):armed,
     symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
-    hours: document.getElementById("hours").checked,
-    news: document.getElementById("news").checked,
     news: document.getElementById("news").checked,
     vps: document.getElementById("vps").checked,
     risk_unit: unit,
@@ -2533,7 +2532,6 @@ async function refresh(){
     document.getElementById("risk").value=usd?state.risk_usd:state.risk_pct;
     document.getElementById("max").value=state.max_open;
     document.getElementById("daily").value=state.daily_loss_pct;
-    document.getElementById("hours").checked=!!state.hours;
     document.getElementById("news").checked=!!state.news;
     document.getElementById("vps").checked=!!state.vps;
   }
@@ -2554,7 +2552,7 @@ async function refresh(){
   document.getElementById("unitUsd").className=state.risk_unit==="usd"?"on":"";
   document.getElementById("unitCompound").className=state.compound?"on":"";
   const acct=state.account||{};
-  const clock=state.hours?(state.session_open?"Gold is inside 6pm to 3am. Bitcoin is not on this clock.":"Gold is waiting until 6pm. Bitcoin is not on this clock."):"Clock off. Every ticked symbol trades when its market is open.";
+  const clock="Every ticked symbol trades when its market is open.";
   const news=state.news?" High-impact news is blocked from 30 minutes before until 2 hours after.":" High-impact news is allowed.";
   const who=acct.login?acct.login+" @ "+(acct.server||""):"no personal login";
   const chal=state.challenge_risk||{};
