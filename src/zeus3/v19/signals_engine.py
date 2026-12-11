@@ -2299,14 +2299,14 @@ def _left_value(
     entry = float(last)
     pad = max(float(spread) * 10.0, float(PIP.get(symbol, 0.0) or 0.0))
     stop = (edge - pad) if side == "BUY" else (edge + pad)
-    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
-    if floor > 0:
-        stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
     risk = abs(entry - stop)
     if risk <= 0:
         return _wait("LEAVE", "The stop is not back inside value. Not a trade.", state)
-    if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
-        return _wait("LEAVE", "The stop is inside $2. Not a trade.", state)
+    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    if floor > 0 and risk + 1e-9 < floor:
+        if symbol == "XAUUSD":
+            return _wait("LEAVE", "The stop is inside $2. Not a trade.", state)
+        return _wait("LEAVE", "The stop is under the minimum. Not a trade.", state)
     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
     if room > 0 and risk + 1e-9 < room:
         unit = "$80" if symbol == "BTCUSD" else "80 points"
@@ -2686,7 +2686,7 @@ def _m15_against(m15: list[dict[str, Any]], side: str) -> bool:
 
 
 def _range_gold_targets(entry: float, stop: float, targets: list[float]) -> list[float] | None:
-    """The first target has to be within $8 and at least 1R. A farther level can stay behind it."""
+    """A target at least 1R. One inside $8 is preferred. A farther one still counts."""
     risk = abs(entry - stop)
     if risk <= 0:
         return None
@@ -2700,9 +2700,9 @@ def _range_gold_targets(entry: float, stop: float, targets: list[float]) -> list
             near.append(float(price))
         else:
             far.append(float(price))
-    if not near:
-        return None
-    return near + far
+    if near:
+        return near + far
+    return far or None
 
 
 def _range_level_open(symbol: str, side: str, extreme: float, entry: float, band: float = 8.0) -> bool:
@@ -2850,12 +2850,16 @@ def _failed_test(
     if symbol == "XAGUSD" and _range_level_open(symbol, side, extreme, entry, float(BE_MOVE["XAGUSD"])):
         return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
     stop = natural
-    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
-    if floor > 0:
-        stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
     risk = abs(entry - stop)
     if risk <= 0:
         return _wait("RESPONSIVE", "The stop is not beyond the extreme. Not a trade.", "")
+    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+    if floor > 0 and risk + 1e-9 < floor:
+        if symbol == "XAUUSD":
+            return _wait("RESPONSIVE", "The stop is inside $2. Not a trade.", "")
+        if symbol == "XAGUSD":
+            return _wait("RESPONSIVE", "The stop is inside 0.20. Not a trade.", "")
+        return _wait("RESPONSIVE", "The stop is under the minimum. Not a trade.", "")
     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
     if room > 0 and risk + 1e-9 < room:
         if symbol == "BTCUSD":
@@ -2864,8 +2868,6 @@ def _failed_test(
             why = "The stop is inside 80 points. Not a trade."
         return _wait("RESPONSIVE", why, "")
     ranging = str(market).upper() == "RANGE"
-    if ranging and symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
-        return _wait("RESPONSIVE", "The stop is inside $2. Not a trade.", "")
     if ranging and symbol == "XAUUSD" and _range_level_open(symbol, side, extreme, entry):
         return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
     ladder = [val, poc, vah] if side == "BUY" else [vah, poc, val]
@@ -2890,7 +2892,7 @@ def _failed_test(
             far_price = vah if side == "BUY" else val
             if not ((side == "BUY" and far_price > entry) or (side == "SELL" and far_price < entry)):
                 far_price = targets[-1]
-            refused = _wait("RESPONSIVE", "The first target is more than $8 away, or it is under 1R. Not a trade.", "")
+            refused = _wait("RESPONSIVE", "The first target is under 1R. Not a trade.", "")
             refused["old_range"] = {
                 "side": side,
                 "entry": entry,
@@ -3846,6 +3848,158 @@ def news_row(
     return base
 
 
+_CONT_LOCK: dict[str, dict[str, Any]] = {}
+_CONT_SEEN: dict[str, set[tuple[Any, ...]]] = {}
+
+
+def _continuation(
+    symbol: str,
+    m15: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    spread: float,
+    bid: float | None,
+    ask: float | None,
+    market: str,
+) -> dict[str, Any]:
+    """One continuation for the current 15-minute swing. The stop is that swing. It is not widened."""
+    points = swings(m15)
+    highs = [point for point in points if point.get("kind") == "HIGH"][-2:]
+    lows = [point for point in points if point.get("kind") == "LOW"][-2:]
+    if len(highs) < 2 or len(lows) < 2:
+        return _wait("CONTINUATION", "The 15-minute swings are not both there. Not a trade.", market)
+    older_high, last_high = float(highs[0]["price"]), float(highs[1]["price"])
+    older_low, last_low = float(lows[0]["price"]), float(lows[1]["price"])
+    falling = last_high < older_high and last_low < older_low
+    rising = last_high > older_high and last_low > older_low
+    if not falling and not rising:
+        return _wait("CONTINUATION", "The 15-minute highs and lows are not both falling or both rising. Not a trade.", market)
+    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
+        return _wait("CONTINUATION", "No live price. Not a trade.", market)
+    side = "SELL" if falling else "BUY"
+    key = (round(older_high, 5), round(last_high, 5), round(older_low, 5), round(last_low, 5), side)
+    seen = _CONT_SEEN.setdefault(symbol, set())
+    lock = _CONT_LOCK.get(symbol)
+    if key in seen:
+        if not isinstance(lock, dict) or lock.get("key") != key or lock.get("dead"):
+            return _wait("CONTINUATION", "This swing already has a continuation. Not a new trade.", market)
+    else:
+        entry = float(bid if side == "SELL" else ask)
+        stop = last_high if side == "SELL" else last_low
+        traded = (side == "SELL" and float(bid) >= stop) or (side == "BUY" and float(ask) <= stop)
+        seen.add(key)
+        if traded:
+            _CONT_LOCK[symbol] = {"key": key, "dead": True}
+            return _wait("CONTINUATION", "The last 15-minute swing has been traded. Not a trade.", market)
+        lock = {"key": key, "side": side, "entry": entry, "stop": stop, "dead": False}
+        _CONT_LOCK[symbol] = lock
+    if lock.get("dead"):
+        return _wait("CONTINUATION", "This swing already has a continuation. Not a new trade.", market)
+    entry = float(lock["entry"])
+    stop = float(lock["stop"])
+    if side == "SELL" and float(bid) >= stop:
+        lock["dead"] = True
+        return _wait("CONTINUATION", "The last 15-minute high has been traded. Not a trade.", market)
+    if side == "BUY" and float(ask) <= stop:
+        lock["dead"] = True
+        return _wait("CONTINUATION", "The last 15-minute low has been traded. Not a trade.", market)
+    if side == "SELL" and stop <= entry:
+        return _wait("CONTINUATION", "The last 15-minute high is not above the entry. Not a trade.", market)
+    if side == "BUY" and stop >= entry:
+        return _wait("CONTINUATION", "The last 15-minute low is not below the entry. Not a trade.", market)
+    risk = abs(entry - stop)
+    floor = float(AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    target = _continuation_target(symbol, side, entry, risk, book)
+    button = floor > 0 and risk + 1e-9 >= floor and target is not None
+    text = "Both 15-minute highs and both 15-minute lows are " + ("falling." if side == "SELL" else "rising.")
+    if floor > 0 and risk + 1e-9 < floor:
+        text += " The stop is under the minimum. Not a trade."
+        button = False
+    elif target is None:
+        text += " The first target is under 1.5R. Not a trade."
+        button = False
+    else:
+        text += " The stop is the last 15-minute " + ("high." if side == "SELL" else "low.")
+    if button:
+        if not isinstance(book, dict):
+            button = False
+            text += " The 60-second is not on the book. Not a trade."
+        else:
+            try:
+                delta = float(book.get("delta_60s"))
+            except (TypeError, ValueError):
+                delta = None
+            with_it = delta is not None and ((side == "SELL" and delta < 0) or (side == "BUY" and delta > 0))
+            from zeus3.v19.desk_rules import book_line
+
+            line = book_line(depth_state(symbol, book, bid, ask))
+            wall = (side == "SELL" and line == "Wall below. Not a sell.") or (
+                side == "BUY" and line == "Wall above. Not a buy."
+            )
+            if not with_it:
+                button = False
+                text += " The 60-second is not with the trade. Not a trade."
+            elif wall:
+                button = False
+                text += " " + line
+    ratio = None if target is None or risk <= 0 else round(abs(float(target) - entry) / risk, 2)
+    return {
+        "chart": "CONTINUATION",
+        "side": side,
+        "reason": "CONTINUATION",
+        "r": ratio,
+        "decision": "—",
+        "note": text,
+        "state": "READY" if button else "SHOWN",
+        "tradeable": button,
+        "button": button,
+        "auto_order": button,
+        "entry": round(entry, 5),
+        "limit_entry": round(entry, 5),
+        "stop": round(stop, 5),
+        "risk_stop": round(stop, 5),
+        "target": None if target is None else round(float(target), 5),
+        "targets": [] if target is None else [round(float(target), 5)],
+        "market": market,
+        "score_on": "M15",
+        "zone": round(stop, 5),
+    }
+
+
+def _continuation_target(
+    symbol: str,
+    side: str,
+    entry: float,
+    risk: float,
+    book: dict[str, Any] | None,
+) -> float | None:
+    """The unfinished price when it is at least 1.5R. Otherwise the next one that is. A price off this chart is not used."""
+    if risk <= 0:
+        return None
+    cap = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
+    names = ("unfinished_low", "chart_low") if side == "SELL" else ("unfinished_high", "chart_high")
+    seen: list[float] = []
+    for name in names:
+        price = _price_field(book, name)
+        if price is not None:
+            seen.append(float(price))
+    further, _kind = next_level(side, entry, book)
+    if further is not None:
+        seen.append(float(further))
+    for price in seen:
+        if side == "SELL" and not price < entry:
+            continue
+        if side == "BUY" and not price > entry:
+            continue
+        if _is_yesterday(price, book):
+            continue
+        if cap and abs(price - entry) > cap + 1e-9:
+            continue
+        if abs(price - entry) / risk + 1e-9 < BUTTON_R:
+            continue
+        return price
+    return None
+
+
 def build_rows(
     symbol: str,
     bars_by_chart: dict[str, list[dict[str, Any]]],
@@ -4128,6 +4282,7 @@ def build_rows(
     sweep = _sweep_row(symbol, m1, area, book, spread, highs15, lows15)
     if sweep is not None:
         rows.append(sweep)
+    rows.append(_continuation(symbol, m15, book, spread, bid, ask, state))
     _quiet_wrong_side(rows)
     try:
         from zeus3.v19.desk_rules import enforce_desk

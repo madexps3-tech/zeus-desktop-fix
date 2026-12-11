@@ -1183,7 +1183,7 @@ function speak(text){
 let board={};
 function boardLine(payload){
   const rows=(payload&&payload.rows)||[];
-  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,SCALP:3,SWING:4,ICEBERG:5,LEAVE:6};
+  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,CONTINUATION:3,SCALP:4,SWING:5,ICEBERG:6,LEAVE:7};
   const live=rows.filter(r=>rank[r.chart]!=null);
   const ranked=live.filter(r=>r.side&&r.entry!=null).sort((a,b)=>rank[a.chart]-rank[b.chart]);
   const sweep=rows.find(r=>r.chart==="SWEEP"&&r.side&&r.entry!=null);
@@ -1323,7 +1323,9 @@ function orderButtons(r){
   if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY"||r.chart==="INTERDAY"||r.chart==="UNFINISHED") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   const note=String(r.note||"");
-  const refused=r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block;
+  const stay=(r.chart==="EXTREME"||r.chart==="CONTINUATION")&&r.button===true;
+  if((r.chart==="EXTREME"||r.chart==="CONTINUATION")&&!stay) delete buttonHold[r.chart];
+  const refused=!stay&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
   let fresh="";
   if(!refused&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)){
     const target=liveTarget(r);
@@ -1431,7 +1433,8 @@ async function trade(chartName, mode){
   const pyramid=mode==="PYRAMID";
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
   const held=buttonHold[chartName];
-  const heldOk=!pyramid&&held&&Date.now()<held.until;
+  const locked=chartName==="EXTREME"||chartName==="CONTINUATION";
+  const heldOk=!pyramid&&!locked&&held&&Date.now()<held.until;
   if(!row&&!heldOk){setStatus("NOT SENT · this row has no order.", 8000);return}
   const snap=heldOk&&(!row||row.button===false||row.late||row.state==="LATE")?held:null;
   const side=snap?snap.side:row.side;
