@@ -3896,6 +3896,8 @@ def _present_rows(
     for row in rows:
         if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
             continue
+        if str(row.get("state") or "") != "OPEN" and row.get("play") != "open":
+            continue
         market = str(row.get("market") or "").upper()
         side = str(row.get("side") or "")
         against = (side == "SELL" and market == "BULLISH") or (side == "BUY" and market == "BEARISH")

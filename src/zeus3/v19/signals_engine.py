@@ -3004,8 +3004,13 @@ def _failed_test(
         )
         return row
     room = late_room(entry, stop, spread)
-    left = isinstance(live_px, (int, float)) and not isinstance(live_px, bool) and abs(float(live_px) - entry) > room
-    if (not show) or left:
+    against = False
+    if isinstance(live_px, (int, float)) and not isinstance(live_px, bool):
+        if side == "BUY":
+            against = float(live_px) < float(entry) - room
+        else:
+            against = float(live_px) > float(entry) + room
+    if against:
         row["tradeable"] = False
         row["state"] = "LATE"
         row["late"] = True
@@ -7011,7 +7016,11 @@ def _offer_missed(
     ask: float | None,
     spread: float,
 ) -> None:
-    """Interday and swing stay an order while the first target is still 2R. Responsive stays while it is still 1R."""
+    """Swing stays an order while its first target is still 2R from the live price.
+
+    Responsive keeps the signal price. A live price that has run toward the target
+    does not replace the entry and does not cancel the row.
+    """
     if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
         return
     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
@@ -7055,6 +7064,16 @@ def _offer_missed(
         row["button"] = False
         row["note"] = "No target is left. Not an order."
         return
+    if str(row.get("chart")) == "RESPONSIVE":
+        try:
+            signal = float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+        except (TypeError, ValueError):
+            return
+        row["entry"] = round(signal, 5)
+        first = float(targets[0])
+        reached = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
+        if not reached:
+            return
     first = float(targets[0])
     printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
     if printed:

@@ -1955,14 +1955,10 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         done = []
     working = {str(item.get("id") or item.get("mark") or "") for item in kept}
     row = None
-    held = False
     for candidate in rows:
         if not row_ok(candidate, min_stop):
             continue
         if "auto_order" in candidate and not candidate.get("auto_order"):
-            continue
-        if str(candidate.get("chart") or "") == "RESPONSIVE" and _responsive_soon(cfg, symbol):
-            held = True
             continue
         mark = mark_of(candidate)
         if mark in done or mark in working:
@@ -1972,11 +1968,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         row = candidate
         break
     if row is None:
-        if held:
-            when = _responsive_clock(cfg, symbol)
-            say(cfg, label + " responsive waits. Last one " + (when or "is not timed") + ". Next is 30 minutes.")
-        else:
-            say(cfg, "Looking. No new " + label.lower() + " row.")
+        say(cfg, "Looking. No new " + label.lower() + " row.")
         return
     levels = _levels(row)
     if levels is None:
@@ -2032,11 +2024,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             "remainder": False,
         })
     word = "LIMIT" if planned is not None else "MARKET"
-    gap = ""
-    if str(row.get("chart") or "") == "RESPONSIVE":
-        cfg.setdefault("responsive_at", {})[symbol] = datetime.now(timezone.utc).isoformat()
-        gap = " Next responsive is 30 minutes."
-    say(cfg, word + " " + label + " " + str(row.get("side")) + " " + str(row.get("chart")) + " at " + format(entry, ".2f") + " risk " + risk_label + gap)
+    say(cfg, word + " " + label + " " + str(row.get("side")) + " " + str(row.get("chart")) + " at " + format(entry, ".2f") + " risk " + risk_label)
     try:
         from zeus3.v19.signals_engine import note_placed
 
