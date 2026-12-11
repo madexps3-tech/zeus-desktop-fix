@@ -1817,6 +1817,106 @@ def _sleeve_bank(link: Any, cfg: dict[str, Any], symbol: str, positions: list[di
             row["peak"] = favorable
 
 
+def _sleeve_sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any]], min_stop: float, positions: list[dict[str, Any]], line: str) -> None:
+    """A sleeve limit is moved with the signal. It is cancelled when the row is gone or the book turns against it."""
+    from zeus3.v19.desk_rules import line_blocks
+
+    label = SPECS[symbol][0]
+    filled = {int(row.get("ticket") or 0) for row in positions}
+    kept = []
+    for item in list(_sleeve_rows(cfg, symbol)):
+        if not item.get("pending"):
+            kept.append(item)
+            continue
+        try:
+            ticket = int(item.get("ticket") or 0)
+        except (TypeError, ValueError):
+            ticket = 0
+        if ticket <= 0:
+            continue
+        if ticket in filled:
+            item["pending"] = False
+            kept.append(item)
+            continue
+        alive = link.order_open(ticket)
+        if alive is False:
+            continue
+        if alive is None:
+            kept.append(item)
+            continue
+        blocked = line_blocks(str(item.get("side") or ""), line)
+        if blocked:
+            try:
+                removed = link.cancel(ticket)
+            except Exception:
+                removed = False
+            if removed:
+                say(cfg, label + " sleeve limit cancelled. " + blocked)
+                continue
+            kept.append(item)
+            continue
+        match = _match_pending(rows, item, min_stop)
+        if match is None:
+            try:
+                removed = link.cancel(ticket)
+            except Exception:
+                removed = False
+            if removed:
+                say(cfg, label + " sleeve limit cancelled. The setup is gone.")
+                continue
+            kept.append(item)
+            continue
+        levels = _levels(match)
+        if levels is not None:
+            entry, stop, bank = levels
+            changed = (
+                abs(entry - float(item.get("entry") or 0)) > 1e-6
+                or abs(stop - float(item.get("stop") or 0)) > 1e-6
+                or abs(bank - float(item.get("target") or 0)) > 1e-6
+            )
+            if changed:
+                if link.modify(ticket, entry, stop, bank):
+                    item["entry"] = entry
+                    item["stop"] = stop
+                    item["target"] = bank
+                    say(cfg, label + " sleeve limit moved to " + format(entry, ".2f") + ".")
+                else:
+                    try:
+                        removed = link.cancel(ticket)
+                    except Exception:
+                        removed = False
+                    if removed:
+                        say(cfg, label + " sleeve limit cancelled. It could not be moved.")
+                        continue
+                    say(cfg, label + " sleeve limit is still in the terminal. It could not be moved. Cancel it there.")
+        kept.append(item)
+    _sleeve_rows(cfg, symbol)[:] = kept
+
+
+def _cancel_sleeve_working(link: Any, cfg: dict[str, Any]) -> None:
+    """The daily kill pulls a working sleeve limit. A filled ticket is left on its stop."""
+    kept = []
+    for item in list(_sleeve_rows(cfg, "XAUUSD")):
+        if not item.get("pending"):
+            kept.append(item)
+            continue
+        try:
+            ticket = int(item.get("ticket") or 0)
+        except (TypeError, ValueError):
+            ticket = 0
+        if ticket <= 0:
+            continue
+        try:
+            removed = link.cancel(ticket)
+        except Exception:
+            removed = False
+        if removed:
+            say(cfg, "Gold sleeve limit cancelled. The daily loss is hit.")
+        else:
+            kept.append(item)
+    _sleeve_rows(cfg, "XAUUSD")[:] = kept
+
+
 def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: float, send: bool) -> None:
     """Gold responsive only. Five percent of the $1,000 book, compounded. The other book's symbols and lots are not used."""
     if symbol != "XAUUSD":
@@ -1828,6 +1928,19 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     own = [row for row in positions if int(row.get("ticket") or 0) in _sleeve_ids(cfg)]
     _sleeve_settle(cfg, symbol, own)
     _sleeve_bank(link, cfg, symbol, own)
+    pending = any(item.get("pending") for item in _sleeve_rows(cfg, symbol))
+    if (not send or not cfg.get("sleeve_on")) and not pending:
+        return
+    try:
+        payload = _payload(symbol, "M1", host, scan=True)
+    except Exception as exc:
+        say(cfg, label + " sleeve could not be read. " + str(exc))
+        return
+    feed = payload.get("feed") or {}
+    rows = list(payload.get("rows") or [])
+    spoken = str((payload.get("ladder") or {}).get("act") or "")
+    if pending and feed.get("market") == "OPEN":
+        _sleeve_sweep(link, cfg, symbol, rows, SPECS[symbol][1], positions, spoken)
     if not send or not cfg.get("sleeve_on"):
         return
     balance = float(cfg.get("sleeve_balance") or 0)
@@ -1841,10 +1954,8 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     if len(own) >= 2:
         say(cfg, label + " sleeve is at two lots. No new one.")
         return
-    try:
-        payload = _payload(symbol, "M1", host, scan=True)
-    except Exception as exc:
-        say(cfg, label + " sleeve could not be read. " + str(exc))
+    if any(item.get("pending") for item in _sleeve_rows(cfg, symbol)):
+        say(cfg, label + " sleeve limit is still working.")
         return
     row = None
     for candidate in list(payload.get("rows") or []):
@@ -1893,8 +2004,13 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
         _sleeve_rows(cfg, symbol).append({
             "ticket": ticket,
             "side": str(row.get("side") or ""),
+            "chart": "RESPONSIVE",
+            "id": mark_of(row),
+            "mark": mark_of(row),
             "entry": entry,
             "stop": stop,
+            "target": _bank,
+            "pending": planned is not None,
             "magic": SLEEVE_MAGIC,
             "profit": 0.0,
             "peak": 0.0,
@@ -2089,20 +2205,22 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
         say(cfg, "Risk is not set.")
         return
     symbols = [name for name in (cfg.get("symbols") or []) if name in SPECS]
-    if not symbols:
-        say(cfg, "No symbol is selected.")
-        return
     killed = daily_loss_note(cfg, equity)
     if killed:
         say(cfg, killed)
         _cancel_working(link, cfg, symbols)
+        _cancel_sleeve_working(link, cfg)
     outside = bool(cfg.get("hours")) and not in_hours()
     if outside and not killed:
         say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
+    if not symbols and not cfg.get("sleeve_on"):
+        say(cfg, "No symbol is selected.")
+        return
     for symbol in symbols:
         allowed = (not killed) and not (outside and clock_applies(symbol))
         _one(host, link, cfg, symbol, risk, risk_label, send=allowed)
-        _sleeve_one(host, link, cfg, symbol, equity, allowed)
+    sleeve_allowed = (not killed) and not (outside and clock_applies("XAUUSD"))
+    _sleeve_one(host, link, cfg, "XAUUSD", equity, sleeve_allowed)
 
 
 def _loop() -> None:
