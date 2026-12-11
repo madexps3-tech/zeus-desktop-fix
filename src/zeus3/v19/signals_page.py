@@ -213,6 +213,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
   <a id="bookon" href="/v19/private">ON</a>
@@ -2702,6 +2703,7 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -3613,6 +3615,7 @@ p{line-height:1.45}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -5158,6 +5161,7 @@ td{padding:8px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -5249,6 +5253,7 @@ td{padding:8px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -5300,6 +5305,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>

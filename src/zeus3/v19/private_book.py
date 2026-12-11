@@ -70,6 +70,7 @@ def default_config() -> dict[str, Any]:
         "sent": {},
         "log": [],
         "sleeve_on": True,
+        "sleeve_pct": SLEEVE_PCT,
         "sleeve_balance": SLEEVE_START,
         "sleeve_tags": {},
         "sleeve_at": {},
@@ -121,6 +122,12 @@ def load_config() -> dict[str, Any]:
         cfg["sleeve_on"] = True
     else:
         cfg["sleeve_on"] = bool(cfg.get("sleeve_on"))
+    try:
+        cfg["sleeve_pct"] = float(cfg.get("sleeve_pct") if cfg.get("sleeve_pct") is not None else SLEEVE_PCT)
+    except (TypeError, ValueError):
+        cfg["sleeve_pct"] = SLEEVE_PCT
+    if cfg["sleeve_pct"] < 0.5 or cfg["sleeve_pct"] > 20:
+        cfg["sleeve_pct"] = SLEEVE_PCT
     try:
         cfg["sleeve_balance"] = float(cfg.get("sleeve_balance") if cfg.get("sleeve_balance") is not None else SLEEVE_START)
     except (TypeError, ValueError):
@@ -1862,7 +1869,11 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     kind, planned = order_plan(str(row.get("side") or ""), entry, stop, bid, ask)
     if kind is None:
         return
-    stake = balance * SLEEVE_PCT / 100.0
+    try:
+        pct = float(cfg.get("sleeve_pct") or SLEEVE_PCT)
+    except (TypeError, ValueError):
+        pct = SLEEVE_PCT
+    stake = balance * pct / 100.0
     risk_pct = stake / equity * 100.0
     try:
         result = link.send(symbol, str(payload.get("broker") or symbol), kind, planned, stop, _bank, risk_pct, entry, SLEEVE_MAGIC)
@@ -2160,7 +2171,9 @@ def view(host: Any) -> dict[str, Any]:
         "risk_usd": float(cfg.get("risk_usd") or 0),
         "compound": bool(cfg.get("compound")),
         "sleeve_on": bool(cfg.get("sleeve_on")),
+        "sleeve_pct": float(cfg.get("sleeve_pct") or SLEEVE_PCT),
         "sleeve_balance": round(float(cfg.get("sleeve_balance") or 0), 2),
+        "sleeve_ids": sorted(_sleeve_ids(cfg)),
         "risk_label": risk_label,
         "news": bool(cfg.get("news")),
         "max_open": cfg["max_open"],
@@ -2213,26 +2226,26 @@ td{padding:6px;border-top:1px solid #1a2c3c}
 </style></head><body>
 <header>
   <span class="brand">ZEUS</span>
-  <a class="here" href="/v19/private">Private</a>
+  <a id="tabprivate" class="here" href="/v19/private">Private</a>
+  <a id="tabsleeve" href="/v19/private#sleeve">Sleeve</a>
   <a href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
   <span class="muted" id="arm">OFF</span>
 </header>
 <main>
   <section>
-    <div class="card">
+    <div class="card" id="privatecard">
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
       <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is sent when price is at the unfinished high or low, the book has pushed, and the first target is at least 1.5R. Scalp, swing, and iceberg are not sent on their own. Nasdaq still refuses a leave or a responsive stop inside 80 points. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
-      <p class="muted">The second book on this same login starts at $1,000 and risks 5% of that book, compounded. It does not use the balance above. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. It takes one responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
+      <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It does not use the balance on this page. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. It takes one responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
       <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
-      <label><input id="sleeve" type="checkbox" checked onchange="save()"> Second book on. $1,000 start, 5% of that book, compounded.</label>
       <label><input id="news" type="checkbox"> Do not trade high impact news. No new order from 30 minutes before until 2 hours after. Starts off.</label>
       <input id="vps" type="checkbox" hidden>
       <label>RISK</label>
@@ -2258,6 +2271,20 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <input id="daily" value="3">
       <button onclick="save()">SAVE</button>
       <div class="muted" id="money"></div>
+    </div>
+    <div class="card" id="sleevecard" style="display:none">
+      <button id="sleevebtn" onclick="toggleSleeve()">SLEEVE OFF</button>
+      <p class="muted">This book starts at $1,000. The percent here is of this book, not of the account. A closed ticket's profit is added back. It uses the symbols ticked on Private. One responsive every 30 minutes. It does not send while there is no responsive row. A loser that has been 1R green is banked at 1R.</p>
+      <label>RISK, PERCENT OF THIS BOOK</label>
+      <input id="sleevepct" value="5">
+      <div class="risks">
+        <button type="button" onclick="setSleeve(1)">1%</button>
+        <button type="button" onclick="setSleeve(2)">2%</button>
+        <button type="button" onclick="setSleeve(5)">5%</button>
+        <button type="button" onclick="setSleeve(10)">10%</button>
+      </div>
+      <button onclick="saveSleeve()">SAVE</button>
+      <div class="muted" id="sleevemoney"></div>
     </div>
   </section>
   <section>
@@ -2303,7 +2330,7 @@ function formBody(armed){
     armed: armed==null?!!(state&&state.armed):armed,
     symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
     hours: document.getElementById("hours").checked,
-    sleeve_on: document.getElementById("sleeve").checked,
+    news: document.getElementById("news").checked,
     news: document.getElementById("news").checked,
     vps: document.getElementById("vps").checked,
     risk_unit: unit,
@@ -2381,10 +2408,22 @@ async function refresh(){
     document.getElementById("max").value=state.max_open;
     document.getElementById("daily").value=state.daily_loss_pct;
     document.getElementById("hours").checked=!!state.hours;
-    document.getElementById("sleeve").checked=state.sleeve_on!==false;
     document.getElementById("news").checked=!!state.news;
     document.getElementById("vps").checked=!!state.vps;
   }
+  if(document.activeElement!==document.getElementById("sleevepct")){
+    document.getElementById("sleevepct").value=state.sleeve_pct||5;
+  }
+  const sleeve=document.getElementById("sleevebtn");
+  sleeve.textContent=state.sleeve_on?"SLEEVE ON":"SLEEVE OFF";
+  sleeve.className=state.sleeve_on?"on":"";
+  const on=location.hash==="#sleeve";
+  document.getElementById("privatecard").style.display=on?"none":"";
+  document.getElementById("sleevecard").style.display=on?"":"none";
+  document.getElementById("tabprivate").className=on?"":"here";
+  document.getElementById("tabsleeve").className=on?"here":"";
+  document.getElementById("arm").textContent=on?(state.sleeve_on?"ON":"OFF"):(state.armed?"ON":"OFF");
+  document.getElementById("arm").className=(on?state.sleeve_on:state.armed)?"good":"muted";
   document.getElementById("unitPct").className=state.risk_unit!=="usd"&&!state.compound?"on":"";
   document.getElementById("unitUsd").className=state.risk_unit==="usd"?"on":"";
   document.getElementById("unitCompound").className=state.compound?"on":"";
@@ -2397,12 +2436,24 @@ async function refresh(){
   const both=!state.challenge_login?"Mark the FTMO login as Challenge if it should run beside this book.":(state.challenge_clear?"Challenge auto can run in this window. Private uses the other terminal.":"Use the challenge login in this window if you want both. Private will not send on it.");
   const err=state.route_error?(" "+state.route_error):"";
   const kill=state.day_killed?" Daily loss is hit. New orders are stopped.":"";
-  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+" · sleeve "+money(state.sleeve_balance)+" at 5%"+kill+" · daily kill "+state.daily_loss_pct+"% · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
-  const rows=state.positions||[];
-  document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
-  document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
+  const stake=(Number(state.sleeve_balance)||0)*(Number(state.sleeve_pct)||0)/100;
+  document.getElementById("sleevemoney").textContent="Sleeve "+money(state.sleeve_balance)+" · one trade "+money(stake)+" · "+(state.sleeve_pct||5)+"% of this book"+(state.sleeve_on?"":" · off");
+  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+kill+" · daily kill "+state.daily_loss_pct+"% · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
+  const ids=new Set((state.sleeve_ids||[]).map(Number));
+  const rows=(state.positions||[]).filter(p=>on?ids.has(Number(p.ticket)):!ids.has(Number(p.ticket)));
+  document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>"+(on?"Nothing open on the sleeve.":"Nothing open on the selected symbols.")+"</td></tr>";
+  const lines=(state.log||[]).filter(line=>on?/sleeve/i.test(line):!/sleeve/i.test(line));
+  document.getElementById("log").textContent=lines.join("\n")||(on?"Quiet. No responsive row, so this book has not sent.":"Quiet.");
   await terminals();
 }
+async function saveSleeve(on){
+  const body={sleeve_page:true, sleeve_on:on==null?!!(state&&state.sleeve_on):on, sleeve_pct:Number(document.getElementById("sleevepct").value)};
+  const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  state=await r.json();
+  await refresh();
+}
+function toggleSleeve(){saveSleeve(!(state&&state.sleeve_on))}
+function setSleeve(n){document.getElementById("sleevepct").value=n; saveSleeve(true);}
 async function save(armed){
   const body=formBody(armed);
   const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
@@ -2414,6 +2465,7 @@ function toggleVps(){
   document.getElementById("vps").checked=!(state&&state.vps);
   save(state&&state.armed);
 }
+window.addEventListener("hashchange", refresh);
 refresh();
 setInterval(refresh, 3000);
 </script></body></html>"""
@@ -2445,6 +2497,26 @@ async def private_save(host: Any, request: Any) -> Any:
         return web.json_response({"ok": False, "message": "bad json"}, status=400)
     with _GUARD:
         cfg = load_config()
+        if body.get("sleeve_page"):
+            try:
+                pct = float(body.get("sleeve_pct"))
+            except (TypeError, ValueError):
+                return web.json_response({"ok": False, "message": "the sleeve risk has to be a number"}, status=400)
+            if pct < 0.5 or pct > 20:
+                return web.json_response({"ok": False, "message": "the sleeve risk has to be from 0.5 to 20"}, status=400)
+            cfg["sleeve_on"] = bool(body.get("sleeve_on"))
+            cfg["sleeve_pct"] = pct
+            say(
+                cfg,
+                "Sleeve is "
+                + ("on. " if cfg["sleeve_on"] else "off. ")
+                + format(pct, ".2f").rstrip("0").rstrip(".")
+                + "% of "
+                + format(float(cfg.get("sleeve_balance") or 0), ".2f")
+                + ".",
+            )
+            store_config(cfg)
+            return web.json_response(view(host))
         assign = body.get("assign")
         if isinstance(assign, dict):
             role = str(assign.get("role") or "")
@@ -2473,7 +2545,6 @@ async def private_save(host: Any, request: Any) -> Any:
             say(cfg, "Pick the personal login before Private can turn on.")
         cfg["symbols"] = [str(name).upper() for name in (body.get("symbols") or []) if str(name).upper() in SPECS]
         cfg["hours"] = bool(body.get("hours"))
-        cfg["sleeve_on"] = bool(body.get("sleeve_on"))
         cfg["news"] = bool(body.get("news"))
         was_vps = bool(cfg.get("vps"))
         cfg["vps"] = bool(body.get("vps"))
