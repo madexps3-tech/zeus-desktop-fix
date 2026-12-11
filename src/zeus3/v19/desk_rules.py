@@ -6,6 +6,7 @@ from typing import Any
 
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
+_EXTREME_COOL: dict[str, dict[str, Any]] = {}
 ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "CONTINUATION"}
 AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE", "EXTREME", "CONTINUATION"}
 RETIRED_CHARTS = {"INTRADAY", "INTERDAY", "UNFINISHED", "PRIOR", "BALANCE"}
@@ -260,7 +261,7 @@ def _extreme(
     spread: float,
     market: str,
 ) -> dict[str, Any]:
-    """Written once. The limit stays at the unfinished price after the quote leaves, until that price is traded through."""
+    """Written once. A higher or lower print does not make another one. The next one on that side waits until price has left and come back."""
     engine = _engine()
     if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
         return engine._wait("EXTREME", "No live price. Not a trade.", market)
@@ -269,16 +270,31 @@ def _extreme(
     high = _price(book, "unfinished_high")
     low = _price(book, "unfinished_low")
     lock = _EXTREME_LOCK.get(symbol)
-    if isinstance(lock, dict):
+    if isinstance(lock, dict) and floor > 0:
         level = float(lock["level"])
         side = str(lock["side"])
-        through = (side == "BUY" and mid < level) or (side == "SELL" and mid > level)
-        if through:
+        stop = float(lock["stop"])
+        failed = (side == "SELL" and mid > stop) or (side == "BUY" and mid < stop)
+        left = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        if failed:
+            _EXTREME_LOCK.pop(symbol, None)
+            _EXTREME_COOL[symbol] = {"side": side, "level": level}
+            lock = None
+        elif left:
             _EXTREME_LOCK.pop(symbol, None)
             lock = None
+    cool = _EXTREME_COOL.get(symbol)
+    if isinstance(cool, dict) and floor > 0:
+        level = float(cool["level"])
+        side = str(cool["side"])
+        away = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        if away:
+            _EXTREME_COOL.pop(symbol, None)
+            cool = None
+    cooled = str(cool.get("side")) if isinstance(cool, dict) else ""
     if not isinstance(lock, dict) and floor > 0:
-        near_low = low is not None and 0 <= mid - float(low) <= floor + 1e-9
-        near_high = high is not None and 0 <= float(high) - mid <= floor + 1e-9
+        near_low = low is not None and 0 <= mid - float(low) <= floor + 1e-9 and cooled != "BUY"
+        near_high = high is not None and 0 <= float(high) - mid <= floor + 1e-9 and cooled != "SELL"
         if near_low and near_high:
             if abs(mid - float(low)) <= abs(float(high) - mid):
                 near_high = False

@@ -2577,8 +2577,8 @@ def _run_manage(
             "tp": previous.get("tp"),
             "remainder": bool(previous.get("remainder")),
         }
-        from zeus3.v19.desk_rules import book_line, manage_target
-        from zeus3.v19.private_book import past_first, remainder_decision
+        from zeus3.v19.desk_rules import book_line
+        from zeus3.v19.private_book import _wall_banks, past_first, remainder_decision
         from zeus3.v19.signals_engine import BUTTON_R, _path_thin, depth_state, next_past
 
         price = float(bid if side == "BUY" else ask)
@@ -2615,10 +2615,8 @@ def _run_manage(
         call = {"do": "none"}
         if first is not None:
             call = remainder_decision(side, price, entry, first, line, thin, further, bool(saved.get("remainder")))
-        if call.get("do") == "none":
-            wall = manage_target(symbol, side, entry, bid, ask, book)
-            if wall.get("do") == "bank":
-                call = {"do": "bank"}
+        if call.get("do") != "bank" and _wall_banks(symbol, side, entry, bid, ask, book, first):
+            call = {"do": "bank"}
         if call.get("do") == "bank":
             saved["line"] = "Bank. The whole ticket is closed."
         elif call.get("do") == "keep":

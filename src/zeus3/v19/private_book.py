@@ -1129,6 +1129,35 @@ def past_first(side: str, first: float, level: float | None) -> float | None:
     return None
 
 
+def _wall_banks(
+    symbol: str,
+    side: str,
+    entry: float,
+    bid: float | None,
+    ask: float | None,
+    book: dict[str, Any] | None,
+    first: float | None,
+) -> bool:
+    """A wall banks only a ticket already in profit, and only once 90% of the first target is reached."""
+    try:
+        mark = float(first)
+        live = float(bid if side == "BUY" else ask)
+        opened = float(entry)
+    except (TypeError, ValueError):
+        return False
+    if mark <= 0 or live <= 0:
+        return False
+    in_profit = (side == "BUY" and live > opened) or (side == "SELL" and live < opened)
+    if not in_profit:
+        return False
+    bank = bank_price(side, opened, mark)
+    if bank is None or not _reached(side, live, bank):
+        return False
+    from zeus3.v19.desk_rules import manage_target
+
+    return manage_target(symbol, side, opened, bid, ask, book).get("do") == "bank"
+
+
 def remainder_decision(
     side: str,
     price: float,
@@ -1141,7 +1170,7 @@ def remainder_decision(
 ) -> dict[str, Any]:
     """At 90% of the first target, keep half only while the path is thin and the book is with it.
 
-    The clock is not read. A wall banks the rest. The stop is not in this decision.
+    The clock is not read. A wall banks the rest only when the ticket is already in profit and 90% of the first target is reached. Before that, the stop is the exit.
     """
     from zeus3.v19.desk_rules import line_blocks
 
@@ -1627,7 +1656,7 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
 
 def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid: float | None, ask: float | None, positions: list[dict[str, Any]]) -> None:
     """The bot's own open lot. Half can stay for the unfinished high or low. The stop stays. The clock is not read."""
-    from zeus3.v19.desk_rules import book_line, manage_target
+    from zeus3.v19.desk_rules import book_line
     from zeus3.v19.signals_engine import BUTTON_R, depth_state, next_past
 
     tags = {int(row.get("ticket") or 0): row for row in _tags(cfg, symbol)}
@@ -1664,6 +1693,8 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
 
             thin = _path_thin(view, side, price, level)
         decision = remainder_decision(side, price, entry, first, line, thin, level, bool(tag.get("remainder")))
+        if decision.get("do") != "bank" and _wall_banks(symbol, side, entry, bid, ask, book, first):
+            decision = {"do": "bank"}
         if decision.get("do") == "bank":
             try:
                 closed = link.close_ticket(ticket, pos)
@@ -1703,17 +1734,6 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
                 moved = False
             if moved:
                 say(cfg, label + " remainder stays for " + format(aim_at, ".2f") + ".")
-            continue
-        call = manage_target(symbol, side, entry, bid, ask, book)
-        if call.get("do") == "none":
-            continue
-        if call.get("do") == "bank":
-            try:
-                closed = link.close_ticket(ticket, pos)
-            except Exception:
-                closed = False
-            if closed:
-                say(cfg, label + " banked. The thick order is still there.")
             continue
 
 
@@ -2421,7 +2441,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
-      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20. The session clock is not used. It does not block an order and it does not close a ticket. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed by a session clock. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto does not wait for the book to push. A wall on that side still blocks it. If price is inside the floor and a market fill is still at least 1.5R, the fill is a market. If that fill is under 1.5R, the limit stays. It is not chased. A remembered extreme does not cancel that limit. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. The target is the unfinished price when that is at least 1.5R, otherwise the next high or low that is. The nearest price is still shown when it is under 1.5R. A row that is not a trade does not use up the swing. One real order per swing. The same rule is used on every symbol. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20. The session clock is not used. It does not block an order and it does not close a ticket. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest only when the ticket is already in profit and 90% of the first target is reached. Before that, the stop is the exit. The stop is not moved. The half is not closed by a session clock. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto does not wait for the book to push. A wall on that side still blocks it. If price is inside the floor and a market fill is still at least 1.5R, the fill is a market. If that fill is under 1.5R, the limit stays. It is not chased. A remembered extreme does not cancel that limit. A higher print does not make another extreme. The next one on that side waits until price has left that high or low and come back. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. The target is the unfinished price when that is at least 1.5R, otherwise the next high or low that is. The nearest price is still shown when it is under 1.5R. A row that is not a trade does not use up the swing. One real order per swing. The same rule is used on every symbol. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
       <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It takes gold responsive and the gold extreme. It does not use the symbols ticked on this page, and it does not use this page's balance. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. One gold responsive every 30 minutes. The extreme does not use that clock and does not reset it. One extreme per unfinished level. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
