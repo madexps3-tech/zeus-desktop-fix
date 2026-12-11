@@ -2536,7 +2536,8 @@ function formBody(armed){
     compound: unit==="pct" && !!(state&&state.compound),
     risk_pct: unit==="pct"?box:Number(state&&state.risk_pct||1),
     risk_usd: unit==="usd"?box:Number(state&&state.risk_usd||0),
-    max_open: Number(document.getElementById("max").value)
+    max_open: Number(document.getElementById("max").value),
+    daily_loss_pct: Number(document.getElementById("daily").value)
   };
 }
 function job(row){
@@ -2756,11 +2757,14 @@ async def private_save(host: Any, request: Any) -> Any:
             cfg["risk_pct"] = float(body.get("risk_pct") or 0)
             cfg["risk_usd"] = float(body.get("risk_usd") or 0)
             cfg["max_open"] = max(1, int(body.get("max_open") or 2))
+            previous_kill = float(cfg.get("daily_loss_pct") or 0)
             cfg["daily_loss_pct"] = float(body.get("daily_loss_pct") if body.get("daily_loss_pct") is not None else 3)
         except (TypeError, ValueError):
             return web.json_response({"ok": False, "message": "risk must be a number"}, status=400)
         if cfg["daily_loss_pct"] < 0 or cfg["daily_loss_pct"] > 100:
             return web.json_response({"ok": False, "message": "the daily loss has to be from 0 to 100"}, status=400)
+        if cfg["daily_loss_pct"] != previous_kill or cfg["daily_loss_pct"] <= 0:
+            cfg["day_killed"] = False
         unit = str(body.get("risk_unit") or "pct")
         cfg["risk_unit"] = unit if unit in {"pct", "usd"} else "pct"
         cfg["compound"] = bool(body.get("compound")) and cfg["risk_unit"] == "pct"
