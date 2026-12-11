@@ -304,6 +304,9 @@ def _extreme(
     pushed = (side == "BUY" and held == "Price is pushing up.") or (
         side == "SELL" and held == "Price is pushing down."
     )
+    view_line = book_line(engine.depth_state(symbol, book, bid, ask)) if isinstance(book, dict) else ""
+    wall_line = "Wall below. Not a sell." if side == "SELL" else "Wall above. Not a buy."
+    wall = held == wall_line or view_line == wall_line
     button = chosen is not None
     shown = chosen if chosen is not None else nearest
     text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it."
@@ -319,10 +322,10 @@ def _extreme(
                 + format(round(near_r, 2), ".2f")
                 + "R. The first target is under 1.5R. Not a trade."
             )
+    elif wall:
+        text += " " + wall_line
     elif pushed:
         text += " The book has pushed."
-    else:
-        text += " Auto waits until the book has pushed."
     ratio = None if shown is None or risk <= 0 else round(abs(float(shown) - entry) / risk, 2)
     return {
         "chart": "EXTREME",
@@ -335,7 +338,7 @@ def _extreme(
         "state": "READY" if button else "SHOWN",
         "tradeable": button,
         "button": button,
-        "auto_order": button and pushed,
+        "auto_order": button and not wall,
         "entry": round(entry, 5),
         "limit_entry": round(entry, 5),
         "stop": round(stop, 5),
@@ -572,9 +575,6 @@ def enforce_desk(
             continue
         row["button"] = True
         row["auto_order"] = chart in AUTO_CHARTS
-    if isinstance(extreme, dict) and extreme.get("button") and extreme.get("entry") is not None:
-        if already_sent(symbol, "EXTREME", str(extreme.get("side") or ""), float(extreme["entry"])):
-            _refuse(extreme, "The same signal was already sent.")
     live = str(book.get("_live_line") or "") if isinstance(book, dict) else ""
     confirmed = str(book.get("_held_line") or "") if isinstance(book, dict) else ""
     for row in rows:

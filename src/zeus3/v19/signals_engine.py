@@ -2282,16 +2282,13 @@ def next_past(
     if side not in {"BUY", "SELL"}:
         return None, ""
     mark = float(price)
-    cap = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
     best: tuple[float, str] | None = None
 
-    def _keep(level: float | None, kind: str, limited: bool) -> None:
+    def _keep(level: float | None, kind: str) -> None:
         nonlocal best
         if level is None or _is_yesterday(float(level), book):
             return
         level = float(level)
-        if limited and cap and abs(level - mark) > cap + 1e-9:
-            return
         if side == "BUY" and not level > mark:
             return
         if side == "SELL" and not (0 < level < mark):
@@ -2304,9 +2301,9 @@ def next_past(
             best = (level, kind)
 
     unfinished = _listed(book, "unfinished_high" if side == "BUY" else "unfinished_low")
-    _keep(unfinished, "unfinished", True)
+    _keep(unfinished, "unfinished")
     for level in _chart_swings(book, side):
-        _keep(level, "swing", False)
+        _keep(level, "swing")
     if best is None:
         return None, ""
     return best
@@ -2322,11 +2319,10 @@ def _ahead_target(
     """The unfinished price when it is at least 1.5R. Otherwise the next swing that is.
 
     The second value is the nearest price in front, even when that is under 1.5R.
-    A swing on this chart is not thrown out for being far. Yesterday is not used.
+    A swing on this chart is not thrown out for being far. An unfinished price is not thrown out for being far. Yesterday is not used.
     """
     if side not in {"BUY", "SELL"} or risk <= 0:
         return None, None, ""
-    cap = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
     nearest: float | None = None
     nearest_kind = ""
 
@@ -2344,7 +2340,6 @@ def _ahead_target(
         unfinished is not None
         and not _is_yesterday(float(unfinished), book)
         and ((side == "BUY" and float(unfinished) > float(entry)) or (side == "SELL" and 0 < float(unfinished) < float(entry)))
-        and not (cap and abs(float(unfinished) - float(entry)) > cap + 1e-9)
     ):
         _nearer(float(unfinished), "unfinished")
         if abs(float(unfinished) - float(entry)) / risk + 1e-9 >= BUTTON_R:

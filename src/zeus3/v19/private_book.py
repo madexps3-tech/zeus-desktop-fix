@@ -1521,6 +1521,29 @@ def _adopt(cfg: dict[str, Any], symbol: str, item: dict[str, Any], positions: li
         return
 
 
+def _push_only(chart: str, blocked: str) -> str:
+    """An extreme limit is not cancelled because price is pushing into the level. A wall still cancels it."""
+    if str(chart) == "EXTREME" and blocked in {"Price is pushing up.", "Price is pushing down."}:
+        return ""
+    return blocked
+
+
+def _extreme_market(symbol: str, side: str, entry: float, stop: float, target: float | None, bid: float | None, ask: float | None) -> bool:
+    """A market fill only while price is inside the floor and that fill is still at least 1.5R. Otherwise the limit stays."""
+    from zeus3.v19.signals_engine import AUTO_STOP, BUTTON_R
+
+    floor = float(AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    live = bid if side == "SELL" else ask
+    if not isinstance(live, (int, float)) or isinstance(live, bool) or floor <= 0 or target is None:
+        return False
+    if abs(float(live) - float(entry)) > floor + 1e-9:
+        return False
+    risk = abs(float(live) - float(stop))
+    if risk <= 0:
+        return False
+    return abs(float(target) - float(live)) / risk + 1e-9 >= BUTTON_R
+
+
 def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any]], min_stop: float, positions: list[dict[str, Any]], line: str = "") -> list[dict[str, Any]]:
     """A resting limit is moved when the signal price changes. If the book line turns against it, it is cancelled."""
     from zeus3.v19.desk_rules import line_blocks
@@ -1537,7 +1560,7 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
         if alive is False:
             _adopt(cfg, symbol, item, positions)
             continue
-        blocked = line_blocks(str(item.get("side") or ""), line)
+        blocked = _push_only(str(item.get("chart") or ""), line_blocks(str(item.get("side") or ""), line))
         if blocked:
             try:
                 removed = link.cancel(ticket)
@@ -1866,7 +1889,7 @@ def _sleeve_sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[s
         if alive is None:
             kept.append(item)
             continue
-        blocked = line_blocks(str(item.get("side") or ""), line)
+        blocked = _push_only(str(item.get("chart") or ""), line_blocks(str(item.get("side") or ""), line))
         if blocked:
             try:
                 removed = link.cancel(ticket)
@@ -1940,7 +1963,7 @@ def _cancel_sleeve_working(link: Any, cfg: dict[str, Any]) -> None:
 
 
 def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: float, send: bool) -> None:
-    """Gold responsive only. Five percent of the $1,000 book, compounded. The other book's symbols and lots are not used."""
+    """Gold only. Responsive is one every 30 minutes. Extreme is the same stake and does not use that clock."""
     if symbol != "XAUUSD":
         return
     from zeus3.v19.signals_page import _payload
@@ -1971,42 +1994,66 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     if balance <= 0 or equity <= 0:
         say(cfg, label + " sleeve has nothing left to risk.")
         return
-    if _responsive_soon({"responsive_at": cfg.get("sleeve_at") or {}}, symbol):
-        when = _responsive_clock({"responsive_at": cfg.get("sleeve_at") or {}}, symbol)
-        say(cfg, label + " sleeve waits. Last one " + (when or "is not timed") + ". Next is 30 minutes.")
-        return
     if len(own) >= 2:
         say(cfg, label + " sleeve is at two lots. No new one.")
         return
-    if any(item.get("pending") for item in _sleeve_rows(cfg, symbol)):
-        say(cfg, label + " sleeve limit is still working.")
-        return
+    pending = {str(item.get("chart") or "") for item in _sleeve_rows(cfg, symbol) if item.get("pending")}
+    used = cfg.get("sleeve_extreme") if isinstance(cfg.get("sleeve_extreme"), dict) else {}
+    waiting = _responsive_soon({"responsive_at": cfg.get("sleeve_at") or {}}, symbol)
     row = None
-    for candidate in list(payload.get("rows") or []):
-        if str(candidate.get("chart") or "") != "RESPONSIVE":
-            continue
-        if not row_ok(candidate, SPECS[symbol][1]):
-            continue
-        if "auto_order" in candidate and not candidate.get("auto_order"):
-            continue
-        side = str(candidate.get("side") or "")
-        if sum(1 for item in own if str(item.get("side") or "") == side) >= 2:
-            continue
-        row = candidate
-        break
+    if "RESPONSIVE" not in pending and not waiting:
+        for candidate in list(payload.get("rows") or []):
+            if str(candidate.get("chart") or "") != "RESPONSIVE":
+                continue
+            if not row_ok(candidate, SPECS[symbol][1]):
+                continue
+            if "auto_order" in candidate and not candidate.get("auto_order"):
+                continue
+            side = str(candidate.get("side") or "")
+            if sum(1 for item in own if str(item.get("side") or "") == side) >= 2:
+                continue
+            row = candidate
+            break
+    if row is None and "EXTREME" not in pending:
+        for candidate in list(payload.get("rows") or []):
+            if str(candidate.get("chart") or "") != "EXTREME":
+                continue
+            if not row_ok(candidate, SPECS[symbol][1]):
+                continue
+            if "auto_order" in candidate and not candidate.get("auto_order"):
+                continue
+            try:
+                level_key = str(round(float(candidate.get("entry")), 5))
+            except (TypeError, ValueError):
+                continue
+            if level_key in used:
+                continue
+            side = str(candidate.get("side") or "")
+            if sum(1 for item in own if str(item.get("side") or "") == side and str(item.get("chart") or "") == "EXTREME") >= 1:
+                continue
+            row = candidate
+            break
     if row is None:
+        if waiting:
+            when = _responsive_clock({"responsive_at": cfg.get("sleeve_at") or {}}, symbol)
+            say(cfg, label + " sleeve waits. Last responsive " + (when or "is not timed") + ". Next is 30 minutes.")
         return
     levels = _levels(row)
     if levels is None:
         return
     entry, stop, _bank = levels
+    chart = str(row.get("chart") or "")
+    side_name = str(row.get("side") or "")
     try:
         bid, ask = link.quote(symbol)
     except Exception:
         return
-    kind, planned = order_plan(str(row.get("side") or ""), entry, stop, bid, ask)
+    kind, planned = order_plan(side_name, entry, stop, bid, ask)
     if kind is None:
         return
+    if chart == "EXTREME" and _extreme_market(symbol, side_name, entry, stop, first_target(row), bid, ask):
+        kind = "MARKET_SELL" if side_name == "SELL" else "MARKET_BUY"
+        planned = None
     try:
         pct = float(cfg.get("sleeve_pct") or SLEEVE_PCT)
     except (TypeError, ValueError):
@@ -2022,13 +2069,16 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     if blockers:
         say(cfg, label + " sleeve blocked. " + " · ".join(blockers))
         return
-    cfg.setdefault("sleeve_at", {})[symbol] = datetime.now(timezone.utc).isoformat()
+    if chart == "RESPONSIVE":
+        cfg.setdefault("sleeve_at", {})[symbol] = datetime.now(timezone.utc).isoformat()
+    else:
+        cfg.setdefault("sleeve_extreme", {})[str(round(float(entry), 5))] = datetime.now(timezone.utc).isoformat()
     ticket = _ticket(result)
     if ticket:
         _sleeve_rows(cfg, symbol).append({
             "ticket": ticket,
-            "side": str(row.get("side") or ""),
-            "chart": "RESPONSIVE",
+            "side": side_name,
+            "chart": chart,
             "id": mark_of(row),
             "mark": mark_of(row),
             "entry": entry,
@@ -2040,7 +2090,8 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
             "peak": 0.0,
             "green": False,
         })
-    say(cfg, "SLEEVE " + label + " " + str(row.get("side")) + " RESPONSIVE at " + format(entry, ".2f") + " risk $" + format(stake, ".2f") + " of " + format(balance, ".2f") + ". Next responsive is 30 minutes.")
+    extra = " Next responsive is 30 minutes." if chart == "RESPONSIVE" else " The 30 minutes was not used."
+    say(cfg, "SLEEVE " + label + " " + side_name + " " + chart + " at " + format(entry, ".2f") + " risk $" + format(stake, ".2f") + " of " + format(balance, ".2f") + "." + extra)
 
 
 def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, risk_label: str, send: bool = True) -> None:
@@ -2119,6 +2170,9 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     if kind is None:
         say(cfg, label + " is already through the stop. Nothing sent.")
         return
+    if str(row.get("chart") or "") == "EXTREME" and _extreme_market(symbol, side_name, entry, stop, first_target(row), bid, ask):
+        kind = "MARKET_SELL" if side_name == "SELL" else "MARKET_BUY"
+        planned = None
     target_out = bank
     try:
         result = link.send(
@@ -2367,8 +2421,8 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
-      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20. The session clock is not used. It does not block an order and it does not close a ticket. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed by a session clock. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto waits until the book has pushed. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. The target is the unfinished price when that is at least 1.5R, otherwise the next high or low that is. The nearest price is still shown when it is under 1.5R. A row that is not a trade does not use up the swing. One real order per swing. The same rule is used on every symbol. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
-      <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It takes gold responsive only. It does not use the symbols ticked on this page, and it does not use this page's balance. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. One gold responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
+      <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20. The session clock is not used. It does not block an order and it does not close a ticket. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed by a session clock. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto does not wait for the book to push. A wall on that side still blocks it. If price is inside the floor and a market fill is still at least 1.5R, the fill is a market. If that fill is under 1.5R, the limit stays. It is not chased. A remembered extreme does not cancel that limit. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. The target is the unfinished price when that is at least 1.5R, otherwise the next high or low that is. The nearest price is still shown when it is under 1.5R. A row that is not a trade does not use up the swing. One real order per swing. The same rule is used on every symbol. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
+      <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It takes gold responsive and the gold extreme. It does not use the symbols ticked on this page, and it does not use this page's balance. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. One gold responsive every 30 minutes. The extreme does not use that clock and does not reset it. One extreme per unfinished level. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
@@ -2401,7 +2455,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
     </div>
     <div class="card" id="sleevecard" style="display:none">
       <button id="sleevebtn" onclick="toggleSleeve()">SLEEVE OFF</button>
-      <p class="muted">This book starts at $1,000. The percent here is of this book, not of the account. A closed ticket's profit is added back. It takes gold responsive only. The symbols ticked on Private are the other book. One gold responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
+      <p class="muted">This book starts at $1,000. The percent here is of this book, not of the account. A closed ticket's profit is added back. It takes gold responsive and the gold extreme. The symbols ticked on Private are the other book. One gold responsive every 30 minutes. The extreme does not use that clock and does not reset it. One extreme per unfinished level. A loser that has been 1R green is banked at 1R.</p>
       <label>RISK, PERCENT OF THIS BOOK</label>
       <input id="sleevepct" value="5">
       <div class="risks">
