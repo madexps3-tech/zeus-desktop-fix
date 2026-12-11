@@ -2449,7 +2449,9 @@ async function refresh(){
 async function saveSleeve(on){
   const body={sleeve_page:true, sleeve_on:on==null?!!(state&&state.sleeve_on):on, sleeve_pct:Number(document.getElementById("sleevepct").value)};
   const r=await fetch("/api/v19/private",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
-  state=await r.json();
+  const saved=await r.json();
+  if(saved.ok===false){document.getElementById("sleevemoney").textContent=saved.message||"Not saved.";return}
+  state=saved;
   await refresh();
 }
 function toggleSleeve(){saveSleeve(!(state&&state.sleeve_on))}
