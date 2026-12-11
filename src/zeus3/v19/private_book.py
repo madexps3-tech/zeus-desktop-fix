@@ -1836,10 +1836,25 @@ def _sleeve_sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[s
             continue
         if ticket in filled:
             item["pending"] = False
+            item.pop("miss", None)
             kept.append(item)
             continue
         alive = link.order_open(ticket)
         if alive is False:
+            try:
+                fresh = {int(row.get("ticket") or 0) for row in link.positions(symbol)}
+            except Exception:
+                fresh = filled
+            if ticket in fresh:
+                item["pending"] = False
+                item.pop("miss", None)
+                kept.append(item)
+                continue
+            misses = int(item.get("miss") or 0) + 1
+            if misses < 2:
+                item["miss"] = misses
+                kept.append(item)
+                continue
             continue
         if alive is None:
             kept.append(item)
@@ -1941,6 +1956,8 @@ def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: 
     spoken = str((payload.get("ladder") or {}).get("act") or "")
     if pending and feed.get("market") == "OPEN":
         _sleeve_sweep(link, cfg, symbol, rows, SPECS[symbol][1], positions, spoken)
+        positions = link.positions(symbol)
+        own = [row for row in positions if int(row.get("ticket") or 0) in _sleeve_ids(cfg)]
     if not send or not cfg.get("sleeve_on"):
         return
     balance = float(cfg.get("sleeve_balance") or 0)
