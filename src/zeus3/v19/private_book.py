@@ -1818,7 +1818,9 @@ def _sleeve_bank(link: Any, cfg: dict[str, Any], symbol: str, positions: list[di
 
 
 def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: float, send: bool) -> None:
-    """One responsive on the $1,000 book. Five percent of that book, compounded. The other book's lots are not counted."""
+    """Gold responsive only. Five percent of the $1,000 book, compounded. The other book's symbols and lots are not used."""
+    if symbol != "XAUUSD":
+        return
     from zeus3.v19.signals_page import _payload
 
     label = SPECS[symbol][0]
@@ -2241,7 +2243,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
       <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Unfinished and interday are not orders. Gold will not take a stop under $2, and a stop inside the floor is refused. It is not moved out to the floor. Bitcoin will not take a stop under $20, and it is not on the clock. The 6pm to 3am box is optional. Unticked, it blocks nothing. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is written once. The entry is a limit at the unfinished price and the stop is one floor past it. The buttons stay after the price leaves, until that price is traded through. Auto waits until the book has pushed. A continuation sell needs both 15-minute highs and both 15-minute lows falling, the 60-second selling, and no bid wall under the price. A buy is the same rule turned over. One per swing. The sleeve does not take it. A far first target does not turn auto off. Scalp, swing, and iceberg are not sent on their own. Nasdaq, Bitcoin, and the DAX still refuse a leave or a responsive stop inside 80. That 80 is not written onto the stop. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
-      <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It does not use the balance on this page. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. It takes one responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
+      <p class="muted">The second book is the Sleeve tab. It starts at $1,000 and the percent on that tab is of that book, compounded. It takes gold responsive only. It does not use the symbols ticked on this page, and it does not use this page's balance. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. One gold responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
@@ -2275,7 +2277,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
     </div>
     <div class="card" id="sleevecard" style="display:none">
       <button id="sleevebtn" onclick="toggleSleeve()">SLEEVE OFF</button>
-      <p class="muted">This book starts at $1,000. The percent here is of this book, not of the account. A closed ticket's profit is added back. It uses the symbols ticked on Private. One responsive every 30 minutes. It does not send while there is no responsive row. A loser that has been 1R green is banked at 1R.</p>
+      <p class="muted">This book starts at $1,000. The percent here is of this book, not of the account. A closed ticket's profit is added back. It takes gold responsive only. The symbols ticked on Private are the other book. One gold responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
       <label>RISK, PERCENT OF THIS BOOK</label>
       <input id="sleevepct" value="5">
       <div class="risks">
