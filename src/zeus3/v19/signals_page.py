@@ -2290,6 +2290,7 @@ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
                 "tick_value": tick_value,
                 "tick_size": tick_size,
                 "symbol": symbol,
+                "magic": int(getattr(row, "magic", 0) or 0),
             }
         )
     _attach_manage(found)

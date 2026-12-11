@@ -21,6 +21,10 @@ ROWS = {
 }
 BANK = 0.90
 MIN_R = 1.5
+MAIN_MAGIC = 22004021
+SLEEVE_MAGIC = 22004022
+SLEEVE_START = 1000.0
+SLEEVE_PCT = 5.0
 # The 50% button already on the desk. One half banks. The other half is the remainder.
 HALF = 50.0
 NZ = ZoneInfo("Pacific/Auckland")
@@ -65,6 +69,10 @@ def default_config() -> dict[str, Any]:
         "challenge_login": None,
         "sent": {},
         "log": [],
+        "sleeve_on": True,
+        "sleeve_balance": SLEEVE_START,
+        "sleeve_tags": {},
+        "sleeve_at": {},
     }
 
 
@@ -109,6 +117,16 @@ def load_config() -> dict[str, Any]:
         cfg["base_balance"] = float(cfg.get("base_balance") or 0)
     except (TypeError, ValueError):
         cfg["base_balance"] = 0.0
+    if "sleeve_on" not in cfg:
+        cfg["sleeve_on"] = True
+    else:
+        cfg["sleeve_on"] = bool(cfg.get("sleeve_on"))
+    try:
+        cfg["sleeve_balance"] = float(cfg.get("sleeve_balance") if cfg.get("sleeve_balance") is not None else SLEEVE_START)
+    except (TypeError, ValueError):
+        cfg["sleeve_balance"] = SLEEVE_START
+    cfg["sleeve_tags"] = cfg.get("sleeve_tags") if isinstance(cfg.get("sleeve_tags"), dict) else {}
+    cfg["sleeve_at"] = cfg.get("sleeve_at") if isinstance(cfg.get("sleeve_at"), dict) else {}
     cfg["private_login"] = _pin(cfg.get("private_login"))
     cfg["challenge_login"] = _pin(cfg.get("challenge_login"))
     if _same_pin(cfg["private_login"], cfg["challenge_login"] or {}):
@@ -611,6 +629,7 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
                 "take_profit": float(getattr(row, "tp", 0) or 0),
                 "profit": float(getattr(row, "profit", 0) or 0),
                 "symbol": symbol,
+                "magic": int(getattr(row, "magic", 0) or 0),
                 "protected": protected,
             })
         return {"rows": found}
@@ -628,7 +647,7 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
             symbol=_terminal_symbol(native, str(payload.get("symbol") or "")),
             side=str(payload.get("side") or ""),
             volume=float(payload.get("volume") or 0),
-            magic=22004021,
+            magic=int(payload.get("magic") or MAIN_MAGIC),
             comment="ZEUS BANK",
         )
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
@@ -638,7 +657,7 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
             symbol=_terminal_symbol(native, str(payload.get("symbol") or "")),
             side=str(payload.get("side") or ""),
             volume=float(payload.get("volume") or 0),
-            magic=22004021,
+            magic=int(payload.get("magic") or MAIN_MAGIC),
             comment="ZEUS REST",
         )
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
@@ -709,7 +728,7 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
         stop_loss=float(stop),
         take_profits=(float(target),),
     )
-    result = native.send_new_order(order, broker, magic=22004021, comment="ZEUS PRIVATE", take_profit=float(target))
+    result = native.send_new_order(order, broker, magic=int(payload.get("magic") or MAIN_MAGIC), comment=str(payload.get("comment") or "ZEUS PRIVATE"), take_profit=float(target))
     ticket = int(result.order_id or 0)
     return {
         "submitted": bool(result.success),
@@ -900,7 +919,7 @@ class _HostBook:
         why = str(management.get("reason") or "") if isinstance(management, dict) else ""
         return False, why
 
-    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0) -> dict[str, Any]:
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC) -> dict[str, Any]:
         from zeus3.contracts.market_data import Timeframe
 
         return self.host.runtime.execute_owner_order_clean(
@@ -913,7 +932,7 @@ class _HostBook:
             target_specs=(),
             requested_risk_pct=float(risk),
             horizon_lane="INTRADAY",
-            owner_note="ZEUS PRIVATE " + symbol,
+            owner_note=("ZEUS SLEEVE " if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE ") + symbol,
             private_account=True,
         )
 
@@ -956,6 +975,7 @@ class _SideBook:
                 "symbol": str(row.get("symbol") or ""),
                 "side": str(row.get("side") or ""),
                 "volume": float(row.get("volume") or 0),
+                "magic": int(row.get("magic") or MAIN_MAGIC),
             })
         except Exception as exc:
             self.last_error = str(exc)
@@ -1025,7 +1045,7 @@ class _SideBook:
         live = _side_rpc(self.pin, "protect", {"ticket": int(row.get("ticket") or 0), "stop": float(price)})
         return bool(live.get("ok")), str(live.get("reason") or "")
 
-    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0) -> dict[str, Any]:
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC) -> dict[str, Any]:
         return _side_rpc(self.pin, "send", {
             "symbol": symbol,
             "entry": float(signal_entry),
@@ -1033,6 +1053,8 @@ class _SideBook:
             "target": float(target),
             "side": "BUY" if "BUY" in str(kind) else "SELL",
             "risk_pct": float(risk),
+            "magic": int(magic),
+            "comment": "ZEUS SLEEVE" if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE",
         })
 
 
@@ -1684,11 +1706,194 @@ def _responsive_clock(cfg: dict[str, Any], symbol: str) -> str:
     return when.astimezone(NZ).strftime("%H:%M:%S")
 
 
+def _sleeve_ids(cfg: dict[str, Any]) -> set[int]:
+    found: set[int] = set()
+    tags = cfg.get("sleeve_tags")
+    if not isinstance(tags, dict):
+        return found
+    for rows in tags.values():
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            try:
+                ticket = int(row.get("ticket") or 0)
+            except (TypeError, ValueError):
+                continue
+            if ticket > 0:
+                found.add(ticket)
+    return found
+
+
+def _sleeve_rows(cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+    tags = cfg.setdefault("sleeve_tags", {})
+    rows = tags.get(symbol)
+    if not isinstance(rows, list):
+        rows = []
+    tags[symbol] = rows
+    return rows
+
+
+def _sleeve_settle(cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]]) -> None:
+    """A closed sleeve ticket adds its last profit to the $1,000 book. The account balance is not that book."""
+    live: dict[int, float] = {}
+    for row in positions:
+        try:
+            live[int(row.get("ticket") or 0)] = float(row.get("profit") or 0)
+        except (TypeError, ValueError):
+            continue
+    label = SPECS[symbol][0]
+    kept = []
+    for row in _sleeve_rows(cfg, symbol):
+        try:
+            ticket = int(row.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ticket in live:
+            row["profit"] = live[ticket]
+            row["seen"] = True
+            kept.append(row)
+            continue
+        if not row.get("seen"):
+            kept.append(row)
+            continue
+        try:
+            profit = float(row.get("profit") or 0)
+        except (TypeError, ValueError):
+            profit = 0.0
+        cfg["sleeve_balance"] = round(float(cfg.get("sleeve_balance") or 0) + profit, 2)
+        say(cfg, label + " sleeve booked " + format(profit, ".2f") + ". Sleeve is " + format(float(cfg["sleeve_balance"]), ".2f") + ".")
+    _sleeve_rows(cfg, symbol)[:] = kept
+
+
+def _sleeve_bank(link: Any, cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]]) -> None:
+    """A sleeve loser that has been 1R green is closed at 1R. A trade still past 1R is left alone."""
+    label = SPECS[symbol][0]
+    try:
+        bid, ask = link.quote(symbol)
+    except Exception:
+        return
+    if not isinstance(bid, (int, float)) or isinstance(bid, bool):
+        return
+    if not isinstance(ask, (int, float)) or isinstance(ask, bool):
+        return
+    live = {int(row.get("ticket") or 0): row for row in positions}
+    for row in _sleeve_rows(cfg, symbol):
+        try:
+            ticket = int(row.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        pos = live.get(ticket)
+        if pos is None:
+            continue
+        try:
+            entry = float(pos.get("price_open") or row.get("entry"))
+            stop = float(pos.get("stop_loss") or row.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        risk = abs(entry - stop)
+        if risk <= 0:
+            continue
+        side = str(pos.get("side") or row.get("side") or "")
+        favorable = (float(bid) - entry) if side == "BUY" else (entry - float(ask))
+        peak = float(row.get("peak") or 0)
+        if favorable + 1e-9 >= risk:
+            row["green"] = True
+        if row.get("green") and peak + 1e-9 >= risk and favorable <= risk + 1e-9 and favorable < peak - 1e-9:
+            try:
+                closed = link.close_ticket(ticket, pos)
+            except Exception:
+                closed = False
+            if closed:
+                say(cfg, label + " sleeve banked at 1R. It had been 1R green.")
+        if favorable > peak:
+            row["peak"] = favorable
+
+
+def _sleeve_one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, equity: float, send: bool) -> None:
+    """One responsive on the $1,000 book. Five percent of that book, compounded. The other book's lots are not counted."""
+    from zeus3.v19.signals_page import _payload
+
+    label = SPECS[symbol][0]
+    positions = link.positions(symbol)
+    own = [row for row in positions if int(row.get("ticket") or 0) in _sleeve_ids(cfg)]
+    _sleeve_settle(cfg, symbol, own)
+    _sleeve_bank(link, cfg, symbol, own)
+    if not send or not cfg.get("sleeve_on"):
+        return
+    balance = float(cfg.get("sleeve_balance") or 0)
+    if balance <= 0 or equity <= 0:
+        say(cfg, label + " sleeve has nothing left to risk.")
+        return
+    if _responsive_soon({"responsive_at": cfg.get("sleeve_at") or {}}, symbol):
+        when = _responsive_clock({"responsive_at": cfg.get("sleeve_at") or {}}, symbol)
+        say(cfg, label + " sleeve waits. Last one " + (when or "is not timed") + ". Next is 30 minutes.")
+        return
+    if len(own) >= 2:
+        say(cfg, label + " sleeve is at two lots. No new one.")
+        return
+    try:
+        payload = _payload(symbol, "M1", host, scan=True)
+    except Exception as exc:
+        say(cfg, label + " sleeve could not be read. " + str(exc))
+        return
+    row = None
+    for candidate in list(payload.get("rows") or []):
+        if str(candidate.get("chart") or "") != "RESPONSIVE":
+            continue
+        if not row_ok(candidate, SPECS[symbol][1]):
+            continue
+        if "auto_order" in candidate and not candidate.get("auto_order"):
+            continue
+        side = str(candidate.get("side") or "")
+        if sum(1 for item in own if str(item.get("side") or "") == side) >= 2:
+            continue
+        row = candidate
+        break
+    if row is None:
+        return
+    levels = _levels(row)
+    if levels is None:
+        return
+    entry, stop, _bank = levels
+    try:
+        bid, ask = link.quote(symbol)
+    except Exception:
+        return
+    kind, planned = order_plan(str(row.get("side") or ""), entry, stop, bid, ask)
+    if kind is None:
+        return
+    stake = balance * SLEEVE_PCT / 100.0
+    risk_pct = stake / equity * 100.0
+    try:
+        result = link.send(symbol, str(payload.get("broker") or symbol), kind, planned, stop, _bank, risk_pct, entry, SLEEVE_MAGIC)
+    except Exception as exc:
+        say(cfg, label + " sleeve was not sent. " + str(exc))
+        return
+    blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
+    if blockers:
+        say(cfg, label + " sleeve blocked. " + " · ".join(blockers))
+        return
+    cfg.setdefault("sleeve_at", {})[symbol] = datetime.now(timezone.utc).isoformat()
+    ticket = _ticket(result)
+    if ticket:
+        _sleeve_rows(cfg, symbol).append({
+            "ticket": ticket,
+            "side": str(row.get("side") or ""),
+            "entry": entry,
+            "stop": stop,
+            "magic": SLEEVE_MAGIC,
+            "profit": 0.0,
+            "peak": 0.0,
+            "green": False,
+        })
+    say(cfg, "SLEEVE " + label + " " + str(row.get("side")) + " RESPONSIVE at " + format(entry, ".2f") + " risk $" + format(stake, ".2f") + " of " + format(balance, ".2f") + ". Next responsive is 30 minutes.")
+
+
 def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, risk_label: str, send: bool = True) -> None:
     from zeus3.v19.signals_page import _payload
 
     label, min_stop, _protect_at = SPECS[symbol]
-    positions = link.positions(symbol)
+    positions = [row for row in link.positions(symbol) if int(row.get("ticket") or 0) not in _sleeve_ids(cfg)]
     _sync_tags(cfg, symbol, positions)
     try:
         payload = _payload(symbol, "M1", host, scan=True)
@@ -1739,6 +1944,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     held = False
     for candidate in rows:
         if not row_ok(candidate, min_stop):
+            continue
+        if "auto_order" in candidate and not candidate.get("auto_order"):
             continue
         if str(candidate.get("chart") or "") == "RESPONSIVE" and _responsive_soon(cfg, symbol):
             held = True
@@ -1891,7 +2098,9 @@ def _pass(host: Any, cfg: dict[str, Any]) -> None:
     if outside and not killed:
         say(cfg, "Outside 6pm to 3am New Zealand. Gold waits. Bitcoin does not.")
     for symbol in symbols:
-        _one(host, link, cfg, symbol, risk, risk_label, send=(not killed) and not (outside and clock_applies(symbol)))
+        allowed = (not killed) and not (outside and clock_applies(symbol))
+        _one(host, link, cfg, symbol, risk, risk_label, send=allowed)
+        _sleeve_one(host, link, cfg, symbol, equity, allowed)
 
 
 def _loop() -> None:
@@ -1950,6 +2159,8 @@ def view(host: Any) -> dict[str, Any]:
         "risk_unit": cfg.get("risk_unit") or "pct",
         "risk_usd": float(cfg.get("risk_usd") or 0),
         "compound": bool(cfg.get("compound")),
+        "sleeve_on": bool(cfg.get("sleeve_on")),
+        "sleeve_balance": round(float(cfg.get("sleeve_balance") or 0), 2),
         "risk_label": risk_label,
         "news": bool(cfg.get("news")),
         "max_open": cfg["max_open"],
@@ -2015,11 +2226,13 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
       <p class="muted">Both can run. Leave this window on the challenge login. The private book connects to the personal terminal itself and uses the percent below. The challenge auto uses the risk on the AUTO page. Those two risks are not shared. Private does not use the FTMO daily limit, the 10% floor, or the four-day rule. Its own daily loss is the percent below, measured from the equity at the New Zealand day open. Off sends nothing.</p>
       <p class="muted">Nothing under 1.5R is sent. A limit is moved when the signal price changes. If it cannot be moved, it is cancelled. Two in the same direction for responsive and unfinished. One for interday. Gold will not take a stop under $2. Bitcoin will not take a stop under $20, and it is not on the clock. A market order's broker target stays at 90% of the first target. A further high or low is not placed on the ticket until half is banked. A closer swing is not used. Half is banked at 90% only while the path to that further price is thin and the book is still with the trade. If nothing is past the first target, the whole ticket banks at 90%. Yesterday's high and low are lines, not that target. A wall banks the rest. The stop is not moved. The half is not closed because the clock changed. A limit is sent at 90% and does not get the half. A spike through the broker target before the next read can close the whole market ticket. Leaving the value area can be a new order. The middle push is on the desk and is sent at 1.5R. The bigger distance is the next target after half is banked. Extreme is sent when price is at the unfinished high or low, the book has pushed, and the first target is at least 1.5R. Scalp, swing, and iceberg are not sent on their own. Nasdaq still refuses a leave or a responsive stop inside 80 points. A Nasdaq push still uses the wick, and a wick inside 20 points is not a trade.</p>
+      <p class="muted">The second book on this same login starts at $1,000 and risks 5% of that book, compounded. It does not use the balance above. Its tickets do not count toward this book's open limit, and this book's tickets do not stop it. It takes one responsive every 30 minutes. A loser that has been 1R green is banked at 1R.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS</label>
       <div id="pairs"></div>
       <label><input id="hours" type="checkbox" checked> 6pm to 3am New Zealand. Gold and the other symbols wait. Bitcoin does not.</label>
+      <label><input id="sleeve" type="checkbox" checked onchange="save()"> Second book on. $1,000 start, 5% of that book, compounded.</label>
       <label><input id="news" type="checkbox"> Do not trade high impact news. No new order from 30 minutes before until 2 hours after. Starts off.</label>
       <input id="vps" type="checkbox" hidden>
       <label>RISK</label>
@@ -2090,6 +2303,7 @@ function formBody(armed){
     armed: armed==null?!!(state&&state.armed):armed,
     symbols:[...document.querySelectorAll("[data-symbol]:checked")].map(x=>x.dataset.symbol),
     hours: document.getElementById("hours").checked,
+    sleeve_on: document.getElementById("sleeve").checked,
     news: document.getElementById("news").checked,
     vps: document.getElementById("vps").checked,
     risk_unit: unit,
@@ -2167,6 +2381,7 @@ async function refresh(){
     document.getElementById("max").value=state.max_open;
     document.getElementById("daily").value=state.daily_loss_pct;
     document.getElementById("hours").checked=!!state.hours;
+    document.getElementById("sleeve").checked=state.sleeve_on!==false;
     document.getElementById("news").checked=!!state.news;
     document.getElementById("vps").checked=!!state.vps;
   }
@@ -2182,7 +2397,7 @@ async function refresh(){
   const both=!state.challenge_login?"Mark the FTMO login as Challenge if it should run beside this book.":(state.challenge_clear?"Challenge auto can run in this window. Private uses the other terminal.":"Use the challenge login in this window if you want both. Private will not send on it.");
   const err=state.route_error?(" "+state.route_error):"";
   const kill=state.day_killed?" Daily loss is hit. New orders are stopped.":"";
-  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+" · daily kill "+state.daily_loss_pct+"%"+kill+" · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
+  document.getElementById("money").textContent=who+" · personal balance "+money(acct.balance)+" · one loss "+money(state.one_loss)+" · "+(state.risk_label||"risk not set")+" · sleeve "+money(state.sleeve_balance)+" at 5%"+kill+" · daily kill "+state.daily_loss_pct+"% · challenge risk "+chalText+" · "+both+err+" · "+clock+news;
   const rows=state.positions||[];
   document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.name||p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>Nothing open on the selected symbols.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
@@ -2258,6 +2473,7 @@ async def private_save(host: Any, request: Any) -> Any:
             say(cfg, "Pick the personal login before Private can turn on.")
         cfg["symbols"] = [str(name).upper() for name in (body.get("symbols") or []) if str(name).upper() in SPECS]
         cfg["hours"] = bool(body.get("hours"))
+        cfg["sleeve_on"] = bool(body.get("sleeve_on"))
         cfg["news"] = bool(body.get("news"))
         was_vps = bool(cfg.get("vps"))
         cfg["vps"] = bool(body.get("vps"))
