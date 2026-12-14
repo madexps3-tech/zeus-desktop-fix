@@ -694,7 +694,15 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
     quote = native.quote(broker)
     bid, ask = float(quote.bid), float(quote.ask)
     side = str(payload.get("side") or "")
-    kind, planned = order_plan(side, float(payload.get("entry")), float(payload.get("stop")), bid, ask)
+    if side == "BUY" and float(ask) <= float(payload.get("stop")):
+        raise RuntimeError("Price is through the stop. Nothing sent.")
+    if side == "SELL" and float(bid) >= float(payload.get("stop")):
+        raise RuntimeError("Price is through the stop. Nothing sent.")
+    if payload.get("force_market") and side in {"BUY", "SELL"}:
+        kind = "MARKET_SELL" if side == "SELL" else "MARKET_BUY"
+        planned = None
+    else:
+        kind, planned = order_plan(side, float(payload.get("entry")), float(payload.get("stop")), bid, ask)
     if kind is None or planned is None and kind not in {"MARKET_BUY", "MARKET_SELL"}:
         raise RuntimeError("Price is through the stop. Nothing sent.")
     if kind in {"BUY_STOP", "SELL_STOP"}:
@@ -747,28 +755,30 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
 
 
 _SIDE_LOCK = threading.Lock()
-_SIDE: dict[str, Any] = {"proc": None, "conn": None, "key": None}
+_SIDES: dict[tuple, dict[str, Any]] = {}
 
 
-def _side_close() -> None:
-    proc = _SIDE.get("proc")
-    conn = _SIDE.get("conn")
-    _SIDE["proc"] = None
-    _SIDE["conn"] = None
-    _SIDE["key"] = None
-    if conn is not None:
-        try:
-            conn.send({"op": "shutdown"})
-        except Exception:
-            pass
-        try:
-            conn.close()
-        except Exception:
-            pass
-    if proc is not None:
-        proc.join(timeout=2)
-        if proc.is_alive():
-            proc.terminate()
+def _side_close(key: tuple | None = None) -> None:
+    keys = [key] if key is not None else list(_SIDES)
+    for item in keys:
+        slot = _SIDES.pop(item, None)
+        if slot is None:
+            continue
+        proc = slot.get("proc")
+        conn = slot.get("conn")
+        if conn is not None:
+            try:
+                conn.send({"op": "shutdown"})
+            except Exception:
+                pass
+            try:
+                conn.close()
+            except Exception:
+                pass
+        if proc is not None:
+            proc.join(timeout=2)
+            if proc.is_alive():
+                proc.terminate()
 
 
 def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -778,9 +788,13 @@ def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = Non
     if not key[0] or key[1] <= 0 or not key[2]:
         raise RuntimeError("The personal login is not pinned to a terminal.")
     with _SIDE_LOCK:
-        proc = _SIDE.get("proc")
-        if _SIDE.get("key") != key or proc is None or not proc.is_alive():
-            _side_close()
+        slot = _SIDES.get(key)
+        proc = None if slot is None else slot.get("proc")
+        if slot is None or proc is None or not proc.is_alive():
+            for old in list(_SIDES):
+                if old[0] == key[0] and old != key:
+                    _side_close(old)
+            _side_close(key)
             ctx = mp.get_context("spawn")
             parent, child = ctx.Pipe(duplex=True)
             proc = ctx.Process(
@@ -800,13 +814,12 @@ def _side_rpc(pin: dict[str, Any], op: str, payload: dict[str, Any] | None = Non
                 proc.terminate()
                 parent.close()
                 raise RuntimeError(str(ready.get("error") or "The personal terminal refused the login."))
-            _SIDE["proc"] = proc
-            _SIDE["conn"] = parent
-            _SIDE["key"] = key
-        conn = _SIDE["conn"]
+            slot = {"proc": proc, "conn": parent}
+            _SIDES[key] = slot
+        conn = slot["conn"]
         conn.send({"op": op, "payload": payload or {}})
         if not conn.poll(90):
-            _side_close()
+            _side_close(key)
             raise RuntimeError("The personal terminal stopped answering.")
         reply = conn.recv()
     if not reply.get("ok"):
@@ -1053,7 +1066,7 @@ class _SideBook:
         live = _side_rpc(self.pin, "protect", {"ticket": int(row.get("ticket") or 0), "stop": float(price)})
         return bool(live.get("ok")), str(live.get("reason") or "")
 
-    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC) -> dict[str, Any]:
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC, force_market: bool = False) -> dict[str, Any]:
         return _side_rpc(self.pin, "send", {
             "symbol": symbol,
             "entry": float(signal_entry),
@@ -1062,7 +1075,8 @@ class _SideBook:
             "side": "BUY" if "BUY" in str(kind) else "SELL",
             "risk_pct": float(risk),
             "magic": int(magic),
-            "comment": "ZEUS SLEEVE" if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE",
+            "force_market": bool(force_market),
+            "comment": "ZEUS GOLD" if int(magic) in {22004023, 22004024} else ("ZEUS SLEEVE" if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE"),
         })
 
 
@@ -2424,6 +2438,16 @@ def _loop() -> None:
                     except Exception as exc:
                         say(fresh, "Stopped this pass. " + str(exc))
                     store_config(fresh)
+        if host is not None:
+            try:
+                from zeus3.v19.gold_bot import note_error, pass_all
+
+                pass_all(host)
+            except Exception as exc:
+                try:
+                    note_error(str(exc))
+                except Exception:
+                    pass
         time.sleep(20)
 
 
@@ -2524,6 +2548,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
   <a id="tabprivate" class="here" href="/v19/private">Private</a>
   <a id="tabsleeve" href="/v19/private#sleeve">Sleeve</a>
   <a href="/v19/signals">Desk</a>
+  <a href="/v19/gold">Gold</a>
   <a href="/v19/ftmo">FTMO</a>
   <span class="muted" id="arm">OFF</span>
 </header>
