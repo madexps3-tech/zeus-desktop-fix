@@ -213,6 +213,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
   <a id="bookon" href="/v19/private">ON</a>
@@ -1182,7 +1183,7 @@ function speak(text){
 let board={};
 function boardLine(payload){
   const rows=(payload&&payload.rows)||[];
-  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,SCALP:3,SWING:4,ICEBERG:5,LEAVE:6};
+  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,CONTINUATION:3,SCALP:4,SWING:5,ICEBERG:6,LEAVE:7};
   const live=rows.filter(r=>rank[r.chart]!=null);
   const ranked=live.filter(r=>r.side&&r.entry!=null).sort((a,b)=>rank[a.chart]-rank[b.chart]);
   const sweep=rows.find(r=>r.chart==="SWEEP"&&r.side&&r.entry!=null);
@@ -1315,29 +1316,43 @@ function noteHtml(r, late){
   if(cut<0) return `<span class="note">${noteText}</span>`;
   return `<span class="note">${noteText.slice(0,cut)}</span><span class="risk">${noteText.slice(cut)}</span>`;
 }
+const buttonHoldMs=60000;
+const buttonHold={};
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
-  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY"||r.chart==="INTERDAY"||r.chart==="UNFINISHED") return "";
-  if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open") return "";
-  if(r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block) return "";
-  if(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH") return "";
+  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY"||r.chart==="UNFINISHED") return "";
+  if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   const note=String(r.note||"");
-  if(note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0) return "";
-  if(!r.side||r.entry==null||(r.stop==null&&r.risk_stop==null)) return "";
-  const target=liveTarget(r);
-  if(!(target>0)) return "";
-  const quote=(data&&data.quote)||{};
-  const bid=Number(quote.bid), ask=Number(quote.ask);
-  const stop=Number(r.risk_stop!=null?r.risk_stop:r.stop);
-  let market=false;
-  if(bid>0&&ask>0&&stop>0){
-    if(r.side==="SELL") market=stop>ask&&target<bid;
-    if(r.side==="BUY") market=stop<bid&&target>ask;
+  const stay=(r.chart==="EXTREME"||r.chart==="PUSH"||r.chart==="CONTINUATION")&&r.button===true;
+  if((r.chart==="EXTREME"||r.chart==="CONTINUATION")&&!stay) delete buttonHold[r.chart];
+  const refused=!stay&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
+  let fresh="";
+  if(!refused&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)){
+    const target=liveTarget(r);
+    if(target>0){
+      const quote=(data&&data.quote)||{};
+      const bid=Number(quote.bid), ask=Number(quote.ask);
+      const stop=Number(r.risk_stop!=null?r.risk_stop:r.stop);
+      let market=false;
+      if(bid>0&&ask>0&&stop>0){
+        if(r.side==="SELL") market=stop>ask&&target<bid;
+        if(r.side==="BUY") market=stop<bid&&target>ask;
+      }
+      const limit=`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`;
+      const live=market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
+      const why=!market&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
+      fresh=live+limit+why;
+    }
   }
-  const limit=`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`;
-  const live=market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
-  const why=!market&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
-  return live+limit+why;
+  const now=Date.now();
+  if(fresh){
+    const stop=Number(r.risk_stop!=null?r.risk_stop:r.stop);
+    buttonHold[r.chart]={until:now+buttonHoldMs, html:fresh, side:r.side, entry:Number(r.limit_entry!=null?r.limit_entry:r.entry), stop:stop, target:liveTarget(r), reason:r.reason||"", decision:r.decision||""};
+    return fresh;
+  }
+  const held=buttonHold[r.chart];
+  if(held&&now<held.until&&(!r.side||r.side===held.side)) return held.html;
+  return "";
 }
 function paint(){
   paintSessions();
@@ -1417,45 +1432,54 @@ async function closeTicket(ticket){
 async function trade(chartName, mode){
   const pyramid=mode==="PYRAMID";
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
-  if(!row){setStatus("NOT SENT · this row has no order.", 8000);return}
+  const held=buttonHold[chartName];
+  const locked=chartName==="EXTREME"||chartName==="CONTINUATION";
+  const heldOk=!pyramid&&!locked&&held&&Date.now()<held.until;
+  if(!row&&!heldOk){setStatus("NOT SENT · this row has no order.", 8000);return}
+  const snap=heldOk&&(!row||row.button===false||row.late||row.state==="LATE")?held:null;
+  const side=snap?snap.side:row.side;
+  const entryPx=snap?Number(snap.entry):Number(row.limit_entry!=null?row.limit_entry:row.entry);
   const sentKeys=window._sentKeys||(window._sentKeys={});
-  const sentKey=chartName+"|"+row.side+"|"+row.entry+"|"+row.stop;
-  if(sentKeys[sentKey]||row.button===false||row.late||row.state==="LATE"){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
+  const sentKey=chartName+"|"+side+"|"+(snap?snap.entry:row.entry)+"|"+(snap?snap.stop:row.stop)+(pyramid?"|ADD":"");
+  if(!pyramid&&(sentKeys[sentKey]||(!snap&&(row.button===false||row.late||row.state==="LATE")))){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
+  if(pyramid&&sentKeys[sentKey]){setStatus("NOT SENT · this add was already sent.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";
   const quote=(data&&data.quote)||{};
   const bid=Number(quote.bid), ask=Number(quote.ask);
-  const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
-  const target=liveTarget(row);
-  const entryPx=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  const stop=snap?Number(snap.stop):Number(row.risk_stop!=null?row.risk_stop:row.stop);
+  const target=snap?Number(snap.target):liveTarget(row);
+  if(pyramid&&(!side||!(stop>0)||!(target>0))){setStatus("NOT SENT · the add has no stop or target.", 8000);return}
   if(!limit){
-    if(row.side==="SELL" && !(stop>ask && target<bid)){setStatus("NOT SENT · a sell stop must be above the live ask, and the target below the bid.", 12000); return}
-    if(row.side==="BUY" && !(stop<bid && target>ask)){setStatus("NOT SENT · a buy stop must be below the live bid, and the target above the ask.", 12000); return}
+    if(side==="SELL" && !(stop>ask && target<bid)){setStatus("NOT SENT · a sell stop must be above the live ask, and the target below the bid.", 12000); return}
+    if(side==="BUY" && !(stop<bid && target>ask)){setStatus("NOT SENT · a buy stop must be below the live bid, and the target above the ask.", 12000); return}
   }else{
-    if(row.side==="SELL" && !(stop>entryPx && target<entryPx)){setStatus("NOT SENT · a sell limit needs the stop above the entry and the target below it.", 12000); return}
-    if(row.side==="BUY" && !(stop<entryPx && target>entryPx)){setStatus("NOT SENT · a buy limit needs the stop below the entry and the target above it.", 12000); return}
+    if(side==="SELL" && !(stop>entryPx && target<entryPx)){setStatus("NOT SENT · a sell limit needs the stop above the entry and the target below it.", 12000); return}
+    if(side==="BUY" && !(stop<entryPx && target>entryPx)){setStatus("NOT SENT · a buy limit needs the stop below the entry and the target above it.", 12000); return}
   }
   const targets=sendTargets();
   const plans=targets.map(accountPlan);
   const bad=plans.find(plan=>plan.error);
   if(bad){setStatus("NOT SENT · "+bad.error, 8000);return}
   if(plans.length===2 && plans[0].path===plans[1].path){setStatus("NOT SENT · A and B are the same terminal.", 8000);return}
-  const home=((window._terms||[]).find(row=>row.current_runtime)||{}).terminal_path||"";
+  const home=((window._terms||[]).find(item=>item.current_runtime)||{}).terminal_path||"";
   setStatus("SENDING...", 20000);
   const started=performance.now();
   const lines=[];
+  const noteReason=snap?snap.reason:(row.reason||"");
+  const noteDecision=snap?snap.decision:(row.decision||"");
   try{
     await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
     for(const plan of plans){
       const switched=await usePath(plan.path);
       if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
       const sent=await submitOrder({
-        owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:row.chart==="SWING"?"H4":"M1",
-        order_type:limit?(row.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(row.side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
+        owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:(row&&row.chart==="SWING")?"H4":"M1",
+        order_type:limit?(side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
         entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
-        owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+row.reason+" "+row.decision
+        owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
-      if(sent.ok){sentKeys[sentKey]=true; fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:row.side,reason:row.reason,entry:row.entry,stop:row.stop,target:row.target,r:row.r,time:row.time})}).catch(()=>{});}
+      if(sent.ok){sentKeys[sentKey]=true; fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time})}).catch(()=>{});}
     }
     if(home) await usePath(home);
     const ms=Math.round(performance.now()-started);
@@ -1933,7 +1957,7 @@ _ROOTS = {
     "NG-C": ("NGC", "NATGAS", "NGAS", "XNGUSD"),
     "GER40": ("GER40", "GER30", "DE40", "DAX40", "GDAXI", "DAX"),
 }
-_TAIL = {"", "R", "M", "C", "I", "P", "E", "FT", "FUT", "FUTURE", "CASH", "PRO", "RAW", "ECN", "SB", "SC", "STD", "VIP"}
+_TAIL = {"", "R", "M", "C", "I", "P", "E", "FT", "FTR", "FUT", "FUTURE", "CASH", "PRO", "RAW", "ECN", "SB", "SC", "STD", "VIP"}
 
 
 def _flat_name(name: str) -> str:
@@ -2272,6 +2296,7 @@ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
                 "tick_value": tick_value,
                 "tick_size": tick_size,
                 "symbol": symbol,
+                "magic": int(getattr(row, "magic", 0) or 0),
             }
         )
     _attach_manage(found)
@@ -2554,9 +2579,9 @@ def _run_manage(
             "tp": previous.get("tp"),
             "remainder": bool(previous.get("remainder")),
         }
-        from zeus3.v19.desk_rules import book_line, manage_target
-        from zeus3.v19.private_book import past_first, remainder_decision
-        from zeus3.v19.signals_engine import _path_thin, depth_state, next_level
+        from zeus3.v19.desk_rules import book_line
+        from zeus3.v19.private_book import _wall_banks, past_first, remainder_decision
+        from zeus3.v19.signals_engine import BUTTON_R, _path_thin, depth_state, next_past
 
         price = float(bid if side == "BUY" else ask)
         directed = []
@@ -2578,17 +2603,22 @@ def _run_manage(
         further = None
         thin = False
         if first is not None:
-            nxt, _kind = next_level(side, price, book)
+            nxt, _kind = next_past(side, first, book, symbol)
             further = past_first(side, first, nxt)
+            try:
+                stop_px = float(pos.get("stop_loss") or 0)
+            except (TypeError, ValueError):
+                stop_px = 0.0
+            risk_now = abs(entry - stop_px)
+            if further is not None and risk_now > 0 and abs(float(further) - entry) / risk_now + 1e-9 < BUTTON_R:
+                further = None
             if further is not None and view.get("have") and view.get("rows"):
                 thin = _path_thin(view, side, price, further)
         call = {"do": "none"}
         if first is not None:
             call = remainder_decision(side, price, entry, first, line, thin, further, bool(saved.get("remainder")))
-        if call.get("do") == "none":
-            wall = manage_target(symbol, side, entry, bid, ask, book)
-            if wall.get("do") == "bank":
-                call = {"do": "bank"}
+        if call.get("do") != "bank" and _wall_banks(symbol, side, entry, bid, ask, book, first):
+            call = {"do": "bank"}
         if call.get("do") == "bank":
             saved["line"] = "Bank. The whole ticket is closed."
         elif call.get("do") == "keep":
@@ -2683,6 +2713,7 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -3594,6 +3625,7 @@ p{line-height:1.45}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -3870,6 +3902,8 @@ def _present_rows(
                     row["note"] = f"Hit. Next {nxt}. The price has left the entry."
     for row in rows:
         if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
+            continue
+        if str(row.get("state") or "") != "OPEN" and row.get("play") != "open":
             continue
         market = str(row.get("market") or "").upper()
         side = str(row.get("side") or "")
@@ -5139,6 +5173,7 @@ td{padding:8px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -5230,6 +5265,7 @@ td{padding:8px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
@@ -5281,6 +5317,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
 <header>
   <span class="brand">ZEUS</span>
   <a href="/v19/private">Private</a>
+  <a href="/v19/private#sleeve">Sleeve</a>
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/ftmo">FTMO</a>
 </header>
