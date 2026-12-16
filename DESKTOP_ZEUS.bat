@@ -47,7 +47,7 @@ set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 set "PY=%CD%\runtime\python\python.exe"
 echo Starting the server in its own window. Leave that window open.
-start "ZEUS Server" /D "%CD%" cmd /k "set PYTHONPATH=%CD%\src&& "%PY%" -u -m zeus3.v19.web"
+start "ZEUS Server" /D "%CD%" cmd /k ""%PY%" -u -m zeus3.v19.web"
 echo Waiting up to 20 seconds.
 powershell -NoProfile -Command "$ok=$false; foreach($i in 1..20){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
 if errorlevel 1 goto serve_fail
