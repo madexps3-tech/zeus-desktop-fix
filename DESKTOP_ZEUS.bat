@@ -48,15 +48,20 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='py
 timeout /t 2 /nobreak >nul
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-start "ZEUS Server" /D "%CD%" "runtime\python\python.exe" -u -m zeus3.v19.web
+set "PY=%CD%\runtime\python\python.exe"
+echo The pages are already in place. Starting the server.
+echo The wait after this is the server, not the file copy.
+del /q "%CD%\ZEUS_SERVER_OUT.txt" 2>nul
+powershell -NoProfile -Command "$env:PYTHONPATH='%CD%\src'; Start-Process -FilePath '%PY%' -WorkingDirectory '%CD%' -WindowStyle Minimized -ArgumentList '-u','-m','zeus3.v19.web' -RedirectStandardOutput '%CD%\ZEUS_SERVER_OUT.txt' -RedirectStandardError '%CD%\ZEUS_SERVER_ERR.txt'"
 if exist "%CD%\zeus_desktop.py" (
-  "runtime\python\python.exe" "%CD%\zeus_desktop.py"
+  "%PY%" "%CD%\zeus_desktop.py"
 ) else (
   echo zeus_desktop.py was not in the ZEUS folder. The server is started.
   echo Open http://127.0.0.1:8783/v19/private
 )
 echo.
-echo If the Sleeve tab is still there, this was the old file. The new DESKTOP_ZEUS.bat is about 228 KB, not 8 KB.
+echo If this window sat on Still starting, the server did not answer.
+echo The reason is in ZEUS_SERVER_ERR.txt in the ZEUS folder.
 pause
 exit /b 0
 ###PAYLOAD###
