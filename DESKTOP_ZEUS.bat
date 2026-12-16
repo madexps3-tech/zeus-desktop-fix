@@ -46,6 +46,18 @@ timeout /t 2 /nobreak >nul
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 set "PY=%CD%\runtime\python\python.exe"
+if exist "%CD%\zeus_probe.py" (
+  echo Finding MetaTrader.
+  "%PY%" "%CD%\zeus_probe.py"
+)
+if not exist "%CD%\ZEUS_TERMINAL_PATH.txt" goto nomt5
+set /p ZEUS3_MT5_TERMINAL_PATH=<"%CD%\ZEUS_TERMINAL_PATH.txt"
+echo Opening MetaTrader.
+powershell -NoProfile -Command "if (-not (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\")) { Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH }"
+echo Waiting for MetaTrader.
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..25){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 goto nomt5
+echo MetaTrader is open.
 echo Starting the server in its own window. Leave that window open.
 start "ZEUS Server" /D "%CD%" cmd /k ""%PY%" -u -m zeus3.v19.web"
 echo Waiting up to 20 seconds.
@@ -60,6 +72,12 @@ if exist "%CD%\zeus_desktop.py" (
 echo.
 pause
 exit /b 0
+:nomt5
+echo.
+echo MetaTrader did not open. The saved path is ZEUS_TERMINAL_PATH.txt in the ZEUS folder.
+echo Leave this window open.
+pause
+exit /b 1
 :downfail
 echo.
 echo The pages did not copy. Leave this window open.
