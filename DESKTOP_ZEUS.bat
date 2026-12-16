@@ -28,7 +28,7 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/main/amend"
-echo Copying the five pages. This is a small download, not a 200000 character file.
+echo Copying the five pages.
 curl.exe -fsSL -o "%CD%\src\zeus3\v19\private_book.py" "%BASE%/private_book.py"
 if errorlevel 1 goto downfail
 curl.exe -fsSL -o "%CD%\src\zeus3\v19\desk_rules.py" "%BASE%/desk_rules.py"
@@ -46,12 +46,12 @@ timeout /t 2 /nobreak >nul
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 set "PY=%CD%\runtime\python\python.exe"
-echo Starting the server.
-powershell -NoProfile -Command "Start-Process -FilePath '%PY%' -WorkingDirectory '%CD%' -WindowStyle Minimized -ArgumentList '-u','-m','zeus3.v19.web'"
-echo Waiting up to 30 seconds for it to answer.
-powershell -NoProfile -Command "$ok=$false; foreach($i in 1..30){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
+echo Starting the server in its own window. Leave that window open.
+start "ZEUS Server" /D "%CD%" cmd /k "set PYTHONPATH=%CD%\src&& "%PY%" -u -m zeus3.v19.web"
+echo Waiting up to 20 seconds.
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..20){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
 if errorlevel 1 goto serve_fail
-echo Server answered. Opening the window.
+echo Server answered. Opening ZEUS.
 if exist "%CD%\zeus_desktop.py" (
   "%PY%" "%CD%\zeus_desktop.py"
 ) else (
@@ -62,13 +62,12 @@ pause
 exit /b 0
 :downfail
 echo.
-echo The pages did not copy. Leave this window open and send it to me.
+echo The pages did not copy. Leave this window open.
 pause
 exit /b 2
 :serve_fail
 echo.
-echo The server did not answer within 30 seconds. It used to be fast because the old server was already running.
-echo This launcher stops that server so the new pages load. Look for a minimized window titled python or ZEUS.
-echo Leave this window open and send it to me.
+echo The server did not answer. The other window is titled ZEUS Server.
+echo That window has the reason. Leave both windows open.
 pause
 exit /b 1
