@@ -13,11 +13,12 @@ if not exist "%ROOT%runtime\python\python.exe" (
     echo %%F | findstr /i "\runtime\python\python.exe" >nul
     if not errorlevel 1 if not defined ROOT (
       set "PYDIR=%%~dpF"
-      set "ROOT=!PYDIR!..\..\"
+      set "ROOT=!PYDIR!..\.."
     )
   )
 )
-if not exist "%ROOT%runtime\python\python.exe" (
+if defined ROOT if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
+if not exist "%ROOT%\runtime\python\python.exe" (
   echo.
   echo Could not find the ZEUS folder.
   echo Put DESKTOP_ZEUS.bat in the folder that contains the runtime folder, then double-click it again.
@@ -28,18 +29,22 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/main/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@main/amend"
 echo Copying the five pages.
-curl.exe -fsSL -o "%CD%\src\zeus3\v19\private_book.py" "%BASE%/private_book.py"
+call :get private_book.py
 if errorlevel 1 goto downfail
-curl.exe -fsSL -o "%CD%\src\zeus3\v19\desk_rules.py" "%BASE%/desk_rules.py"
+call :get desk_rules.py
 if errorlevel 1 goto downfail
-curl.exe -fsSL -o "%CD%\src\zeus3\v19\signals_engine.py" "%BASE%/signals_engine.py"
+call :get signals_engine.py
 if errorlevel 1 goto downfail
-curl.exe -fsSL -o "%CD%\src\zeus3\v19\gold_bot.py" "%BASE%/gold_bot.py"
+call :get gold_bot.py
 if errorlevel 1 goto downfail
-curl.exe -fsSL -o "%CD%\src\zeus3\v19\signals_page.py" "%BASE%/signals_page.py"
+call :get signals_page.py
 if errorlevel 1 goto downfail
 echo Pages copied.
+echo Checking the five pages.
+"%ROOT%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['private_book.py','desk_rules.py','signals_engine.py','gold_bot.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; print('Pages ok')"
+if errorlevel 1 goto badpages
 echo Stopping the old server so the new pages load.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 timeout /t 2 /nobreak >nul
@@ -72,6 +77,17 @@ if exist "%CD%\zeus_desktop.py" (
 echo.
 pause
 exit /b 0
+:get
+set "NAME=%~1"
+curl.exe -fsSL --retry 2 -o "%CD%\src\zeus3\v19\%NAME%" "%BASE%/%NAME%"
+if not errorlevel 1 exit /b 0
+echo First link failed for %NAME%. Trying the other link.
+curl.exe -fsSL --retry 2 -o "%CD%\src\zeus3\v19\%NAME%" "%ALT%/%NAME%"
+if not errorlevel 1 exit /b 0
+echo Could not copy %NAME%
+echo %BASE%/%NAME%
+echo %ALT%/%NAME%
+exit /b 1
 :nomt5
 echo.
 echo MetaTrader did not open. The saved path is ZEUS_TERMINAL_PATH.txt in the ZEUS folder.
@@ -81,6 +97,11 @@ exit /b 1
 :downfail
 echo.
 echo The pages did not copy. Leave this window open.
+pause
+exit /b 2
+:badpages
+echo.
+echo A page did not read. The server was not restarted. Leave this window open.
 pause
 exit /b 2
 :serve_fail
