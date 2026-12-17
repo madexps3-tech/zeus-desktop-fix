@@ -7,9 +7,9 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED"}
 AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
-RETIRED_CHARTS = {"INTRADAY", "UNFINISHED", "PRIOR", "BALANCE"}
+RETIRED_CHARTS = {"PRIOR", "BALANCE"}
 
 
 def _engine():
@@ -619,7 +619,7 @@ def enforce_desk(
             blocked = line_blocks(side, live) or "The book is changing. Not an order yet."
         else:
             blocked = ""
-        if chart == "EXTREME" and blocked:
+        if chart in {"EXTREME", "UNFINISHED"} and blocked:
             row["auto_order"] = False
             extra = blocked + " Auto does not send. A market or a limit is still your choice."
             note = str(row.get("note") or "")

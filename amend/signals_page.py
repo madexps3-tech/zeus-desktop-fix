@@ -1321,10 +1321,10 @@ const buttonHoldMs=60000;
 const buttonHold={};
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
-  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY"||r.chart==="UNFINISHED") return "";
+  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS"||r.chart==="INTRADAY") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   const note=String(r.note||"");
-  const stay=(r.chart==="EXTREME"||r.chart==="PUSH")&&r.button===true;
+  const stay=(r.chart==="EXTREME"||r.chart==="PUSH"||r.chart==="UNFINISHED")&&r.button===true;
   if(r.chart==="EXTREME"&&!stay) delete buttonHold[r.chart];
   const refused=!stay&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
   let fresh="";
@@ -1340,7 +1340,7 @@ function orderButtons(r){
         if(r.side==="BUY") market=stop<bid&&target>ask;
       }
       const limit=`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`;
-      const live=market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
+      const live=r.chart==="UNFINISHED"||market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
       const why=!market&&r.button_reason?`<div class="muted">${r.button_reason}</div>`:"";
       fresh=live+limit+why;
     }
@@ -1360,7 +1360,7 @@ function paint(){
   paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
-  const rows=data.rows||[];
+  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY");
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
     rows.map(r=>{
       const watch=r.chart==="SWEEP"||r.chart==="DOM";
@@ -4311,7 +4311,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "pools": pools,
         "m5": m5_bands(symbol, bars_by_chart, bid),
         "reaction": reaction(bars_by_chart.get(chart) or [], pools),
-        "rows": [row for row in rows if str(row.get("chart") or "") not in {"INTRADAY", "UNFINISHED", "PRIOR", "BALANCE"}],
+        "rows": [row for row in rows if str(row.get("chart") or "") not in {"PRIOR", "BALANCE"}],
         "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
