@@ -1367,9 +1367,10 @@ def _signal_closed(row: dict[str, Any]) -> bool:
 
 
 def gold_chase_plan(side: str, entry: float, stop: float, bid: float | None, ask: float | None) -> tuple[str | None, float | None, str]:
-    """$0.50 toward the target after the close, or a market while still inside $1. Not a pullback limit.
+    """Market once price has traded $0.50 toward the target. Not a stop, and not a pullback limit.
 
     A stop that trades first is a miss. More than $1 through before the order is also a miss.
+    The broker link does not accept a stop entry, so the book waits and sends the market on the next look.
     """
     try:
         entry_f = float(entry)
@@ -1383,7 +1384,7 @@ def gold_chase_plan(side: str, entry: float, stop: float, bid: float | None, ask
             return None, None, "through the stop"
         chase = entry_f + CHASE
         if ask_f < chase:
-            return "BUY_STOP", chase, ""
+            return None, None, ""
         if ask_f <= entry_f + CHASE_CAP:
             return "MARKET_BUY", None, ""
         return None, None, "more than $1 through"
@@ -1392,7 +1393,7 @@ def gold_chase_plan(side: str, entry: float, stop: float, bid: float | None, ask
             return None, None, "through the stop"
         chase = entry_f - CHASE
         if bid_f > chase:
-            return "SELL_STOP", chase, ""
+            return None, None, ""
         if bid_f >= entry_f - CHASE_CAP:
             return "MARKET_SELL", None, ""
         return None, None, "more than $1 through"
@@ -2547,6 +2548,12 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
                 mark = mark_of(row)
                 done.append(mark)
                 sent[symbol] = done[-40:]
+            else:
+                mark = mark_of(row)
+                waits = cfg.setdefault("chase_wait", {})
+                if waits.get(symbol) != mark:
+                    waits[symbol] = mark
+                    say(cfg, label + " " + chart_name.lower() + " is waiting. Price has not traded $0.50 toward the target.")
             return
     else:
         kind, planned = order_plan(side_name, entry, stop, bid, ask)
