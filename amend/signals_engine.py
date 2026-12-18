@@ -42,6 +42,20 @@ DOM_COOL = {
 }
 DOM_COOL_SECONDS = 300
 GOLD_MIN_STOP = 2.0
+
+
+def _gold_stop(side: str, entry: float, stop: float) -> float:
+    """Gold's order stop is never inside $2. A tighter wick is moved out to $2."""
+    if side not in {"BUY", "SELL"}:
+        return float(stop)
+    risk = abs(float(entry) - float(stop))
+    if risk + 1e-9 >= GOLD_MIN_STOP:
+        return float(stop)
+    if side == "BUY" and float(stop) < float(entry):
+        return round(float(entry) - GOLD_MIN_STOP, 5)
+    if side == "SELL" and float(stop) > float(entry):
+        return round(float(entry) + GOLD_MIN_STOP, 5)
+    return float(stop)
 # The gold bank is a separate rule. It is not armed, so it never sends an order.
 BANK_ARMED = False
 BANK_MIN = 2.0
@@ -1949,7 +1963,8 @@ def _push(
     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
         return None
     if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
-        return None
+        stop = _gold_stop(side, entry, stop)
+        risk = abs(entry - stop)
     ahead: list[float] = []
     for level in zones:
         level_price = float(level["price"])
@@ -2413,8 +2428,10 @@ def _left_value(
     floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
     if floor > 0 and risk + 1e-9 < floor:
         if symbol == "XAUUSD":
-            return _wait("LEAVE", "The stop is inside $2. Not a trade.", state)
-        return _wait("LEAVE", "The stop is under the minimum. Not a trade.", state)
+            stop = _gold_stop(side, entry, stop)
+            risk = abs(entry - stop)
+        else:
+            return _wait("LEAVE", "The stop is under the minimum. Not a trade.", state)
     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
     if room > 0 and risk + 1e-9 < room:
         unit = "$80" if symbol == "BTCUSD" else "80 points"
@@ -2719,7 +2736,25 @@ def _limits(row: dict[str, Any], symbol: str, spread: float) -> None:
         _silence(row, "The stop is about one pip. Not a trade.")
         return
     if symbol == "XAUUSD" and row.get("chart") != "SCALP" and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
-        _silence(row, "The stop is inside $2. Not a trade unless it is the point-of-control scalp.")
+        side = str(row.get("side") or "")
+        entry = float(row["entry"])
+        row["stop"] = _gold_stop(side, entry, float(row["stop"]))
+        if row.get("risk_stop") is not None:
+            row["risk_stop"] = row["stop"]
+        target = row.get("target")
+        if target is None and row.get("targets"):
+            target = row["targets"][0]
+        try:
+            new_risk = abs(entry - float(row["stop"]))
+            if target is not None and new_risk > 0:
+                row["r"] = round(abs(float(target) - entry) / new_risk, 2)
+        except (TypeError, ValueError):
+            pass
+        text = "The wick stop was inside $2. The stop is $2."
+        note = str(row.get("note") or "")
+        if text not in note:
+            row["note"] = (note + " " + text).strip()
+        return
 
 
 TEST_STATE = Path("failed_break_state.json")
@@ -2965,10 +3000,12 @@ def _failed_test(
     floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
     if floor > 0 and risk + 1e-9 < floor:
         if symbol == "XAUUSD":
-            return _wait("RESPONSIVE", "The stop is inside $2. Not a trade.", "")
-        if symbol == "XAGUSD":
+            stop = _gold_stop(side, entry, natural)
+            risk = abs(entry - stop)
+        elif symbol == "XAGUSD":
             return _wait("RESPONSIVE", "The stop is inside 0.20. Not a trade.", "")
-        return _wait("RESPONSIVE", "The stop is under the minimum. Not a trade.", "")
+        else:
+            return _wait("RESPONSIVE", "The stop is under the minimum. Not a trade.", "")
     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
     if room > 0 and risk + 1e-9 < room:
         if symbol == "BTCUSD":
@@ -3123,19 +3160,6 @@ def _failed_test(
             str(row.get("note") or "")
             + f" The nearest level is under 1.5R. The target is the next one, {round(float(targets[0]), 5)} {ratios[0]}R."
         ).strip()
-    room = late_room(entry, stop, spread)
-    against = False
-    if isinstance(live_px, (int, float)) and not isinstance(live_px, bool):
-        if side == "BUY":
-            against = float(live_px) < float(entry) - room
-        else:
-            against = float(live_px) > float(entry) + room
-    if against:
-        row["tradeable"] = False
-        row["state"] = "LATE"
-        row["late"] = True
-        row["note"] = "Entry is late. Not an order."
-        return row
     if side == "SELL" and str(market).upper() == "BULLISH":
         row["high_risk"] = True
         row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still rising. The stop is the exit.").strip()
@@ -3637,6 +3661,11 @@ def _unfinished_row(symbol: str, bars: list[dict[str, Any]], book: dict[str, Any
     pad = max(float(spread or 0.0), float(PIP.get(symbol, 0.0) or 0.0))
     entry = _num(bar, "close")
     stop = extreme - pad if side == "BUY" else extreme + pad
+    if symbol == "XAUUSD":
+        widened = _gold_stop(side, entry, stop)
+        if abs(widened - stop) > 1e-9:
+            text += " The wick stop was inside $2. The stop is $2."
+        stop = widened
     targets: list[float] = []
     if area is not None:
         val, poc, vah = area
@@ -5335,6 +5364,42 @@ def late_room(entry: float, stop: float, spread: float) -> float:
     return room
 
 
+def live_pays(side: str, live: float, stop: float, target: float, floor: float = 1.5) -> bool:
+    """True when this target still pays from the live price back to the original stop."""
+    try:
+        live_f = float(live)
+        stop_f = float(stop)
+        target_f = float(target)
+    except (TypeError, ValueError):
+        return False
+    if side == "BUY" and stop_f < live_f < target_f:
+        risk = live_f - stop_f
+    elif side == "SELL" and target_f < live_f < stop_f:
+        risk = stop_f - live_f
+    else:
+        return False
+    return risk > 0 and abs(target_f - live_f) / risk + 1e-9 >= floor
+
+
+def either_pays(side: str, live: float, stop: float, targets: list[float], floor: float = 1.5) -> bool:
+    """The first target or the next one. A first target just under the floor does not block."""
+    ahead: list[float] = []
+    for raw in targets:
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if side == "BUY" and price > float(live):
+            ahead.append(price)
+        elif side == "SELL" and 0 < price < float(live):
+            ahead.append(price)
+    if side == "BUY":
+        ahead.sort()
+    else:
+        ahead.sort(reverse=True)
+    return any(live_pays(side, live, stop, price, floor) for price in ahead[:2])
+
+
 def _left_entry(side: str, entry: float, stop: float, bid: float | None, ask: float | None, spread: float) -> bool:
     """True once the live price has left the entry by more than a quarter of the stop."""
     live = bid if side == "BUY" else ask
@@ -6955,6 +7020,8 @@ def settle_rows(
             room = late_room(live_entry, live_stop, spread)
             stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
             away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
+            if chart_name in {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}:
+                continue
             if chart_name == "SCALP":
                 if not away:
                     continue
@@ -7185,6 +7252,32 @@ def _offer_missed(
         else:
             row["note"] = "The targets are done."
             row["target_passed"] = True
+        return
+    if str(row.get("chart")) in {"INTERDAY", "RESPONSIVE"}:
+        second = targets[1] if len(targets) > 1 else None
+        allowed = live_pays(side, live, stop, first) or (
+            second is not None and live_pays(side, live, stop, second)
+        )
+        if not allowed:
+            row["late"] = False
+            row["tradeable"] = False
+            row["button"] = False
+            row["note"] = (
+                f"From {round(live, 5)} the stop stays {round(stop, 5)}. "
+                "Neither target pays 1.5R."
+            )
+            return
+        row["late"] = False
+        row["left"] = False
+        row["state"] = "READY"
+        row["tradeable"] = True
+        row["button"] = True
+        row["missed"] = False
+        if second is not None and not live_pays(side, live, stop, first):
+            extra = " The nearest level is under 1.5R. The next one keeps the button."
+            note = str(row.get("note") or "")
+            if extra.strip() not in note:
+                row["note"] = (note + extra).strip()
         return
     risk = abs(live - stop)
     floor = row.get("min_stop")

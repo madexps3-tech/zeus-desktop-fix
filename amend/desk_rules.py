@@ -7,8 +7,9 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY"}
 AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
+HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
 RETIRED_CHARTS = {"PRIOR", "BALANCE"}
 
 
@@ -517,7 +518,7 @@ def enforce_desk(
         if chart == "ICEBERG" and symbol not in engine.ICE_ONLY:
             _refuse(row, "Iceberg is only gold, oil, Nasdaq, and natural gas.")
             continue
-        if row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE":
+        if chart not in HOLD_BUTTONS and (row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE"):
             _refuse(row, "Entry is late. Not an order.")
             continue
         if not row.get("side") or row.get("entry") is None:
@@ -529,9 +530,76 @@ def enforce_desk(
             _refuse(row, "Not a trade.")
             continue
         entry, stop, target = prices
+        if symbol == "XAUUSD" and chart != "SCALP" and _minimum(symbol, entry, stop):
+            side_now = str(row.get("side") or "")
+            stop = engine._gold_stop(side_now, entry, stop)
+            row["stop"] = stop
+            if row.get("risk_stop") is not None:
+                row["risk_stop"] = stop
+            text = "The wick stop was inside $2. The stop is $2."
+            note = str(row.get("note") or "")
+            if text not in note:
+                row["note"] = (note + " " + text).strip()
         risk = abs(entry - stop)
         if _minimum(symbol, entry, stop):
             _refuse(row, "The stop is under the minimum. Not a trade.")
+            continue
+        if chart in HOLD_BUTTONS:
+            side = str(row.get("side") or "")
+            live = ask if side == "BUY" else bid
+            if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
+                live = entry
+            else:
+                live = float(live)
+            ladder: list[float] = []
+            for raw in list(row.get("targets") or []) + [row.get("target")]:
+                try:
+                    price = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if side == "BUY" and not price > entry:
+                    continue
+                if side == "SELL" and not (0 < price < entry):
+                    continue
+                if any(abs(price - kept) <= 1e-8 for kept in ladder):
+                    continue
+                ladder.append(price)
+            if side == "BUY":
+                ladder.sort()
+            else:
+                ladder.sort(reverse=True)
+            if not ladder:
+                _refuse(row, "Not a trade.")
+                continue
+            first = ladder[0]
+            if (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop):
+                _refuse(row, "The stop has printed. Not an order.")
+                continue
+            if (side == "BUY" and live >= first) or (side == "SELL" and live <= first):
+                _refuse(row, "The first target has printed. Not an order.")
+                continue
+            if not engine.either_pays(side, live, stop, ladder[:2]):
+                _refuse(row, "Neither target pays 1.5R from this price. Not an order.")
+                continue
+            if already_sent(symbol, chart, side, entry):
+                _refuse(row, "The same signal was already sent.")
+                continue
+            row["target"] = round(first, 5)
+            row["targets"] = [round(price, 5) for price in ladder]
+            row["next"] = None
+            row["r"] = round(abs(first - entry) / risk, 2) if risk > 0 else None
+            row["late"] = False
+            row["missed"] = False
+            row["tradeable"] = True
+            row["button"] = True
+            if str(row.get("state") or "") == "LATE":
+                row["state"] = "READY"
+            if len(ladder) > 1 and not engine.live_pays(side, live, stop, first):
+                extra = " The nearest level is under 1.5R. The next one keeps the button. The first target is still the exit."
+                note = str(row.get("note") or "")
+                if "keeps the button" not in note:
+                    row["note"] = (note + extra).strip()
+            row["auto_order"] = chart in AUTO_CHARTS
             continue
         floor = engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R
         side = str(row.get("side") or "")
@@ -645,6 +713,9 @@ def enforce_desk(
             note = str(row.get("note") or "")
             if extra not in note:
                 row["note"] = (note + " " + extra).strip()
+            continue
+        if blocked and chart in HOLD_BUTTONS:
+            row["auto_order"] = False
             continue
         if blocked:
             _refuse(row, blocked)

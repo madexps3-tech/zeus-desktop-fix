@@ -18,8 +18,9 @@ ROWS = {
     ("EXTREME", "EXTREME"),
 }
 PICK_ROWS = ("RESPONSIVE", "PUSH", "LEAVE", "EXTREME")
-# Unfinished and intraday are gold only. The other symbols do not get those boxes.
+# Unfinished and intraday are gold only. Responsive is optional on the same gold entry.
 GOLD_BOT = ("UNFINISHED", "INTRADAY")
+GOLD_CHASE = GOLD_BOT + ("RESPONSIVE",)
 CHASE = 0.50
 CHASE_CAP = 1.00
 
@@ -723,12 +724,16 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
         raise RuntimeError("Price is through the stop. Nothing sent.")
     magic = int(payload.get("magic") or MAIN_MAGIC)
     if payload.get("gold_chase"):
+        raw_targets = payload.get("targets") if isinstance(payload.get("targets"), list) else []
+        if payload.get("target") is not None:
+            raw_targets = list(raw_targets) + [payload.get("target")]
         kind, planned, why = gold_chase_plan(
             side,
             float(payload.get("entry") or 0),
             float(payload.get("stop")),
             bid,
             ask,
+            raw_targets,
         )
         if kind is None:
             raise RuntimeError(why or "Nothing sent.")
@@ -987,7 +992,7 @@ class _HostBook:
         why = str(management.get("reason") or "") if isinstance(management, dict) else ""
         return False, why
 
-    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC, chase: bool = False) -> dict[str, Any]:
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC, chase: bool = False, targets: list[float] | None = None) -> dict[str, Any]:
         from zeus3.contracts.market_data import Timeframe
 
         note = ("ZEUS SLEEVE " if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE ") + symbol
@@ -1116,7 +1121,7 @@ class _SideBook:
         live = _side_rpc(self.pin, "protect", {"ticket": int(row.get("ticket") or 0), "stop": float(price)})
         return bool(live.get("ok")), str(live.get("reason") or "")
 
-    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC, force_market: bool = False, chase: bool = False) -> dict[str, Any]:
+    def send(self, symbol: str, broker: str, kind: str, planned: float | None, stop: float, target: float, risk: float, signal_entry: float = 0, magic: int = MAIN_MAGIC, force_market: bool = False, chase: bool = False, targets: list[float] | None = None) -> dict[str, Any]:
         return _side_rpc(self.pin, "send", {
             "symbol": symbol,
             "entry": float(signal_entry),
@@ -1127,6 +1132,7 @@ class _SideBook:
             "magic": int(magic),
             "force_market": bool(force_market),
             "gold_chase": bool(chase),
+            "targets": [float(price) for price in (targets or [])],
             "comment": "ZEUS GOLD" if int(magic) in {22004023, 22004024} else ("ZEUS SLEEVE" if int(magic) == SLEEVE_MAGIC else "ZEUS PRIVATE"),
         })
 
@@ -1366,12 +1372,22 @@ def _signal_closed(row: dict[str, Any]) -> bool:
     return when.astimezone(timezone.utc) + timedelta(minutes=1) <= datetime.now(timezone.utc)
 
 
-def gold_chase_plan(side: str, entry: float, stop: float, bid: float | None, ask: float | None) -> tuple[str | None, float | None, str]:
+def gold_chase_plan(
+    side: str,
+    entry: float,
+    stop: float,
+    bid: float | None,
+    ask: float | None,
+    targets: list[float] | None = None,
+) -> tuple[str | None, float | None, str]:
     """Market once price has traded $0.50 toward the target. Not a stop, and not a pullback limit.
 
-    A stop that trades first is a miss. More than $1 through before the order is also a miss.
-    The broker link does not accept a stop entry, so the book waits and sends the market on the next look.
+    The stop stays where it was set. A later price is still a market while the first target
+    or the next one pays 1.5R from that price back to the stop. The first target printing,
+    or the stop printing, is a miss. A price that has run is not a miss by itself.
     """
+    from zeus3.v19.signals_engine import either_pays
+
     try:
         entry_f = float(entry)
         stop_f = float(stop)
@@ -1379,24 +1395,40 @@ def gold_chase_plan(side: str, entry: float, stop: float, bid: float | None, ask
         ask_f = float(ask)
     except (TypeError, ValueError):
         return None, None, ""
+    ordered: list[float] = []
+    for raw in targets or []:
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if price > 0:
+            ordered.append(price)
     if side == "BUY":
         if bid_f <= stop_f:
             return None, None, "through the stop"
-        chase = entry_f + CHASE
-        if ask_f < chase:
+        first = ordered[0] if ordered else None
+        if first is not None and ask_f >= first:
+            return None, None, "the first target has printed"
+        if ask_f < entry_f + CHASE:
             return None, None, ""
-        if ask_f <= entry_f + CHASE_CAP:
+        if ordered and either_pays("BUY", ask_f, stop_f, ordered[:2]):
             return "MARKET_BUY", None, ""
-        return None, None, "more than $1 through"
+        if not ordered and ask_f <= entry_f + CHASE_CAP:
+            return "MARKET_BUY", None, ""
+        return None, None, "under 1.5R"
     if side == "SELL":
         if bid_f >= stop_f:
             return None, None, "through the stop"
-        chase = entry_f - CHASE
-        if bid_f > chase:
+        first = ordered[0] if ordered else None
+        if first is not None and bid_f <= first:
+            return None, None, "the first target has printed"
+        if bid_f > entry_f - CHASE:
             return None, None, ""
-        if bid_f >= entry_f - CHASE_CAP:
+        if ordered and either_pays("SELL", bid_f, stop_f, ordered[:2]):
             return "MARKET_SELL", None, ""
-        return None, None, "more than $1 through"
+        if not ordered and bid_f >= entry_f - CHASE_CAP:
+            return "MARKET_SELL", None, ""
+        return None, None, "under 1.5R"
     return None, None, ""
 
 
@@ -1483,9 +1515,9 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     interday = chart == "INTERDAY"
     late = bool(row.get("late")) or str(row.get("state") or "") == "LATE"
     under_live = "under" in note and "not an order" in note
-    if late and not under_live and not interday:
+    if late and chart not in GOLD_CHASE and not under_live and not interday:
         return False
-    if not interday and not row.get("tradeable"):
+    if chart not in GOLD_CHASE and not interday and not row.get("tradeable"):
         return False
     entry = signal_entry(row)
     target = first_target(row)
@@ -1498,7 +1530,11 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     risk = stop_distance(entry, stop)
     if risk + 1e-9 < float(min_stop):
         return False
-    if abs(target - entry) / risk + 1e-9 < MIN_R:
+    levels = [target]
+    nxt = further_target(row)
+    if nxt is not None:
+        levels.append(float(nxt))
+    if not any(abs(level - entry) / risk + 1e-9 >= MIN_R for level in levels):
         return False
     return bank_price(str(row.get("side")), entry, target) is not None
 
@@ -1816,7 +1852,7 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
             _adopt(cfg, symbol, item, positions)
             continue
         chart = str(item.get("chart") or "")
-        if symbol == "XAUUSD" and chart in GOLD_BOT:
+        if symbol == "XAUUSD" and chart in GOLD_CHASE:
             missed = False
             try:
                 bid, ask = link.quote(symbol)
@@ -2523,7 +2559,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             continue
         if not row_ok(candidate, min_stop):
             continue
-        if symbol == "XAUUSD" and chart in GOLD_BOT and not _signal_closed(candidate):
+        if symbol == "XAUUSD" and chart in GOLD_CHASE and not _signal_closed(candidate):
             continue
         mark = mark_of(candidate)
         if mark in done or mark in working:
@@ -2539,21 +2575,30 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     entry, stop, bank = levels
     side_name = str(row.get("side") or "")
     chart_name = str(row.get("chart") or "")
-    chase = symbol == "XAUUSD" and chart_name in GOLD_BOT
+    chase = symbol == "XAUUSD" and chart_name in GOLD_CHASE
+    chase_targets: list[float] = []
     if chase:
-        kind, planned, why = gold_chase_plan(side_name, entry, stop, bid, ask)
+        first_px = first_target(row)
+        next_px = further_target(row)
+        if first_px is not None:
+            chase_targets.append(float(first_px))
+        if next_px is not None:
+            chase_targets.append(float(next_px))
+        kind, planned, why = gold_chase_plan(side_name, entry, stop, bid, ask, chase_targets)
         if kind is None:
-            if why:
+            mark = mark_of(row)
+            if why in {"through the stop", "the first target has printed"}:
                 say(cfg, label + " " + chart_name.lower() + " missed. " + why.capitalize() + ".")
-                mark = mark_of(row)
                 done.append(mark)
                 sent[symbol] = done[-40:]
             else:
-                mark = mark_of(row)
                 waits = cfg.setdefault("chase_wait", {})
                 if waits.get(symbol) != mark:
                     waits[symbol] = mark
-                    say(cfg, label + " " + chart_name.lower() + " is waiting. Price has not traded $0.50 toward the target.")
+                    if why == "under 1.5R":
+                        say(cfg, label + " " + chart_name.lower() + " is waiting. Neither target pays 1.5R from this price.")
+                    else:
+                        say(cfg, label + " " + chart_name.lower() + " is waiting. Price has not traded $0.50 toward the target.")
             return
     else:
         kind, planned = order_plan(side_name, entry, stop, bid, ask)
@@ -2563,6 +2608,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         return
     if chase and chart_name == "UNFINISHED":
         target_out = further_target(row) or first_target(row) or bank
+    elif chase and chart_name == "RESPONSIVE":
+        target_out = first_target(row) or bank
     elif chase:
         target_out = first_target(row) or bank
     else:
@@ -2578,10 +2625,11 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             risk,
             entry,
             chase=chase,
+            targets=chase_targets if chase else None,
         )
     except Exception as exc:
         text = str(exc)
-        if chase and ("through the stop" in text or "more than $1" in text):
+        if chase and ("through the stop" in text or "first target has printed" in text):
             say(cfg, label + " " + chart_name.lower() + " missed. " + text)
             mark = mark_of(row)
             done.append(mark)
@@ -2844,7 +2892,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. A responsive that has been 1R green and comes back is banked at 1R. A trade still past 1R is left alone. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. Gold will not take a stop under $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished and Intraday, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target: Unfinished takes half off at the first target and moves the stop on the rest to the fill, and Intraday comes off at the first target.</p>
+      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. A responsive that has been 1R green and comes back is banked at 1R. A trade still past 1R is left alone. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. Gold will not take a stop under $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Responsive, Unfinished, and Intraday, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, and Intraday comes off at the first target. Responsive keeps its own exit: if it has been 1R green and comes back, it is banked at 1R, and a trade still past 1R is left alone.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS. TICK THE ROW THAT SYMBOL MAY TRADE.</label>
