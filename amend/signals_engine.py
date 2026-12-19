@@ -42,6 +42,7 @@ DOM_COOL = {
 }
 DOM_COOL_SECONDS = 300
 GOLD_MIN_STOP = 2.0
+GOLD_WICK_FLOOR = 1.70
 
 
 def _gold_stop(side: str, entry: float, stop: float) -> float:
@@ -2736,6 +2737,9 @@ def _limits(row: dict[str, Any], symbol: str, spread: float) -> None:
         _silence(row, "The stop is about one pip. Not a trade.")
         return
     if symbol == "XAUUSD" and row.get("chart") != "SCALP" and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
+        if str(row.get("chart") or "") == "UNFINISHED" and risk + 1e-9 < GOLD_WICK_FLOOR:
+            _silence(row, "The unfinished wick is under $1.70. Not a trade.")
+            return
         side = str(row.get("side") or "")
         entry = float(row["entry"])
         row["stop"] = _gold_stop(side, entry, float(row["stop"]))
@@ -2750,7 +2754,11 @@ def _limits(row: dict[str, Any], symbol: str, spread: float) -> None:
                 row["r"] = round(abs(float(target) - entry) / new_risk, 2)
         except (TypeError, ValueError):
             pass
-        text = "The wick stop was inside $2. The stop is $2."
+        if str(row.get("chart") or "") == "UNFINISHED":
+            row["wick_half"] = True
+            text = "The wick stop was at least $1.70 and inside $2. The stop is $2."
+        else:
+            text = "The wick stop was inside $2. The stop is $2."
         note = str(row.get("note") or "")
         if text not in note:
             row["note"] = (note + " " + text).strip()
@@ -3661,11 +3669,14 @@ def _unfinished_row(symbol: str, bars: list[dict[str, Any]], book: dict[str, Any
     pad = max(float(spread or 0.0), float(PIP.get(symbol, 0.0) or 0.0))
     entry = _num(bar, "close")
     stop = extreme - pad if side == "BUY" else extreme + pad
-    if symbol == "XAUUSD":
-        widened = _gold_stop(side, entry, stop)
-        if abs(widened - stop) > 1e-9:
-            text += " The wick stop was inside $2. The stop is $2."
-        stop = widened
+    wick = abs(float(entry) - float(stop))
+    wick_half = False
+    wick_refuse = False
+    if symbol == "XAUUSD" and wick + 1e-9 < GOLD_WICK_FLOOR:
+        wick_refuse = True
+    elif symbol == "XAUUSD" and wick + 1e-9 < GOLD_MIN_STOP:
+        stop = _gold_stop(side, entry, stop)
+        wick_half = True
     targets: list[float] = []
     if area is not None:
         val, poc, vah = area
@@ -3673,11 +3684,23 @@ def _unfinished_row(symbol: str, bars: list[dict[str, Any]], book: dict[str, Any
     text = f"Unfinished {'low' if side == 'BUY' else 'high'} {round(level, 5)}. Price traded it and closed back through."
     if not targets:
         text += " Nothing in value is ahead."
+    if wick_half:
+        text += " The wick stop was at least $1.70 and inside $2. The stop is $2."
+    elif wick_refuse:
+        text += " The unfinished wick is under $1.70. Not a trade."
     day = _cash_start(_ny()).date().isoformat()
     frozen = _freeze(symbol, "UNFINISHED", side, level, day, {
         "entry": entry, "stop": stop, "targets": targets, "time": _time(bar), "note": text, "reason": "REVISIT",
+        "wick_half": wick_half, "wick_refuse": wick_refuse,
     })
-    return _auction_order("UNFINISHED", side, "REVISIT", float(frozen["entry"]), float(frozen["stop"]), list(frozen.get("targets") or []), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
+    row = _auction_order("UNFINISHED", side, "REVISIT", float(frozen["entry"]), float(frozen["stop"]), list(frozen.get("targets") or []), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
+    if frozen.get("wick_half"):
+        row["wick_half"] = True
+    if frozen.get("wick_refuse"):
+        row["tradeable"] = False
+        row["button"] = False
+        row["state"] = "SHOWN"
+    return row
 
 
 def _px(value: float) -> str:

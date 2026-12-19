@@ -1371,7 +1371,8 @@ function paint(){
   paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
-  const rows=(data.rows||[]);
+  const rows=(data.rows||[]).filter(r=>!(symbol==="XAUUSD"&&r.chart==="INTRADAY"));
+  if(symbol==="XAUUSD"&&pickedRow==="INTRADAY") pickedRow="INTERDAY";
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
     rows.map(r=>{
       const watch=r.chart==="SWEEP"||r.chart==="DOM";

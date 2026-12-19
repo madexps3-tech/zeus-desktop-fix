@@ -531,15 +531,21 @@ def enforce_desk(
             continue
         entry, stop, target = prices
         if symbol == "XAUUSD" and chart != "SCALP" and _minimum(symbol, entry, stop):
-            side_now = str(row.get("side") or "")
-            stop = engine._gold_stop(side_now, entry, stop)
-            row["stop"] = stop
-            if row.get("risk_stop") is not None:
-                row["risk_stop"] = stop
-            text = "The wick stop was inside $2. The stop is $2."
-            note = str(row.get("note") or "")
-            if text not in note:
-                row["note"] = (note + " " + text).strip()
+            wick = abs(float(entry) - float(stop))
+            if not (chart == "UNFINISHED" and wick + 1e-9 < 1.70):
+                side_now = str(row.get("side") or "")
+                stop = engine._gold_stop(side_now, entry, stop)
+                row["stop"] = stop
+                if row.get("risk_stop") is not None:
+                    row["risk_stop"] = stop
+                if chart == "UNFINISHED":
+                    row["wick_half"] = True
+                    text = "The wick stop was at least $1.70 and inside $2. The stop is $2."
+                else:
+                    text = "The wick stop was inside $2. The stop is $2."
+                note = str(row.get("note") or "")
+                if text not in note:
+                    row["note"] = (note + " " + text).strip()
         risk = abs(entry - stop)
         if _minimum(symbol, entry, stop):
             _refuse(row, "The stop is under the minimum. Not a trade.")
