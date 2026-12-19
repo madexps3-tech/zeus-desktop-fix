@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/ee0de04cade7435c2958624f18bca47ac082c494/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@ee0de04cade7435c2958624f18bca47ac082c494/amend"
-echo Copy ee0de04. Unfinished is unchanged. A gold wick from $1.70 to under $2 is a market order with a $2 stop. Half comes off halfway and the stop on the rest moves to +1R.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/20e272ebf4b61832731e9b34a2359eccd10e3a9d/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@20e272ebf4b61832731e9b34a2359eccd10e3a9d/amend"
+echo Copy 20e272e. Bitcoin Unfinished sends when ticked and comes off at 90 percent. Bitcoin Responsive and Interday lock at 2R. Gold stays at 3R.
 echo Copying the five pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
