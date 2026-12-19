@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/c5148356c736f3d0d7cdb5bb9af317d84646b23a/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@c5148356c736f3d0d7cdb5bb9af317d84646b23a/amend"
-echo Copy c514835. Gold buttons stay while 1.5R is still there. The chart says structure and trend.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/ee0de04cade7435c2958624f18bca47ac082c494/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@ee0de04cade7435c2958624f18bca47ac082c494/amend"
+echo Copy ee0de04. Unfinished is unchanged. A gold wick from $1.70 to under $2 is a market order with a $2 stop. Half comes off halfway and the stop on the rest moves to +1R.
 echo Copying the five pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
