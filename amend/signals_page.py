@@ -302,6 +302,13 @@ const saved={};
 let showZones=localStorage.getItem("sig_zones")!=="0";
 let showM5=localStorage.getItem("sig_m5")==="1";
 function $(id){return document.getElementById(id)}
+function structureWords(word){
+  const text=String(word||"").toUpperCase();
+  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(!text) return "";
+  return "15-minute structure is mixed.";
+}
 function setStatus(text, holdMs){$("status").textContent=text; holdStatusUntil=Date.now()+(holdMs||0)}
 function buttons(){
   $("pairs").innerHTML=PAIRS.map(p=>`<button class="${p[0]===symbol?"on":""}" onclick="setPair('${p[0]}')">${p[1]}</button>`).join("");
@@ -934,20 +941,22 @@ function draw(){
   ctx.font="12px Consolas,monospace";
   ctx.fillStyle=feed.quote_stale?"#ef7f88":"#e7eef5";
   ctx.fillText((feed.quote_stale?"STALE":"LIVE "+(feed.quote_age??"—")+"s")+"   "+(feed.session||""), 12, 18);
-  const headline=String(market||"RANGE").toUpperCase();
-  ctx.font="700 22px Arial,sans-serif";
-  ctx.fillStyle=headline.indexOf("BULL")>=0?"#67d6a3":headline.indexOf("BEAR")>=0?"#ef7f88":"#e9c66b";
-  ctx.fillText(headline, 12, 46);
+  const marketWord=String(market||"RANGE").toUpperCase();
+  const structure=marketWord.indexOf("BULL")>=0?"15-minute structure is up.":marketWord.indexOf("BEAR")>=0?"15-minute structure is down.":"15-minute structure is mixed.";
   const detail=String((data&&data.range_line)||"");
-  const reason=headline.indexOf("BULL")>=0?"The last two 15-minute highs and lows are both rising.":headline.indexOf("BEAR")>=0?"The last two 15-minute highs and lows are both falling.":(detail||"One side is not confirming.");
+  const structureLine=marketWord.indexOf("BULL")<0&&marketWord.indexOf("BEAR")<0&&detail?structure+" "+detail:structure;
+  ctx.font="700 18px Arial,sans-serif";
+  ctx.fillStyle=marketWord.indexOf("BULL")>=0?"#67d6a3":marketWord.indexOf("BEAR")>=0?"#ef7f88":"#e9c66b";
+  ctx.fillText(structureLine, 12, 46);
+  const trend=String((data&&data.price_trend)||"Price is not trending.");
   ctx.font="700 15px Arial,sans-serif";
-  ctx.fillStyle="#d5deea";
-  ctx.fillText(reason, 12, 68);
+  ctx.fillStyle=trend.indexOf(" up")>=0?"#67d6a3":trend.indexOf(" down")>=0?"#ef7f88":"#e9c66b";
+  ctx.fillText(trend, 12, 68);
   const val=Number((data.flow||{}).val), vah=Number((data.flow||{}).vah), mid=Number(q.bid);
   const where=isFinite(val)&&isFinite(mid)&&mid<val?"Price is under the value low.":(isFinite(vah)&&isFinite(mid)&&mid>vah?"Price is over the value high.":"");
   ctx.fillStyle="#e9c66b";
   ctx.fillText(where, 12, 88);
-  const bookLine=headline==="RANGE"?String((data&&data.range_book)||""):"";
+  const bookLine=marketWord==="RANGE"||(marketWord.indexOf("BULL")<0&&marketWord.indexOf("BEAR")<0)?String((data&&data.range_book)||""):"";
   ctx.fillText(bookLine, 12, 108);
   const spoken=String((data&&data.ladder&&(data.ladder.place||data.ladder.line))||"");
   ctx.font="13px Consolas,monospace";
@@ -1415,7 +1424,7 @@ function paint(){
       return `<div class="item ${cls}"><span><span class="tag">${impact||"—"}</span>${name}</span><span class="when">${ev.when||""}</span></div>`;
     }).join("");
   }
-  if(Date.now()>=holdStatusUntil) $("status").textContent=(market?market+" · ":"")+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
+  if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
 }
 function isProtected(position){
   const sl=Number(position.stop_loss), entry=Number(position.price_open);
@@ -2763,6 +2772,13 @@ try{zones=Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem("map_zones
 let data=null, positions=[], drag=null, cursor=null, busy=false;
 const held={};
 function $(id){return document.getElementById(id)}
+function structureWords(word){
+  const text=String(word||"").toUpperCase();
+  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(!text) return "";
+  return "15-minute structure is mixed.";
+}
 function px(v){
   const n=Number(v); if(!isFinite(n)) return "—";
   const a=Math.abs(n); return n.toFixed(a>=100?2:a>=10?3:5);
@@ -2962,7 +2978,7 @@ function draw(){
   }
   window.__scale={lo:lo, hi:hi, plotT:plotT, plotB:plotB, plotL:plotL, plotR:plotR};
   ctx.fillStyle="#d5deea";
-  ctx.fillText(symbol+"  "+chart+"  "+((data&&data.market)||""), 12, 18);
+  ctx.fillText(symbol+"  "+chart+"  "+structureWords(data&&data.market)+"  "+String((data&&data.price_trend)||""), 12, 18);
   paintSessions();
   paintRisk();
 }
@@ -3637,6 +3653,13 @@ p{line-height:1.45}
 </header>
 <main id="board"></main>
 <script>
+function structureWords(word){
+  const text=String(word||"").toUpperCase();
+  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(!text) return "";
+  return "15-minute structure is mixed.";
+}
 function paint(plans){
   const board=document.getElementById("board");
   board.replaceChildren();
@@ -3645,7 +3668,7 @@ function paint(plans){
     card.className="card";
     const title=document.createElement("div");
     title.className="k";
-    title.textContent=plan.name+" · "+plan.market+" · "+plan.session;
+    title.textContent=plan.name+" · "+structureWords(plan.market)+" · "+plan.session;
     const words=document.createElement("p");
     words.textContent=plan.text||"";
     const when=document.createElement("div");
@@ -4134,6 +4157,41 @@ def _near_bands(bars_by_chart: dict[str, list[dict[str, Any]]], anchor: Any, abo
     return [round(price, 5) for price in found[:2]]
 
 
+def _price_trend(symbol: str, bars: list[dict[str, Any]], spread: float) -> str:
+    """The last five closed one-minute bars. A label on the screen. Not a signal."""
+    closes: list[float] = []
+    for bar in bars or []:
+        if not isinstance(bar, dict):
+            continue
+        try:
+            closes.append(float(bar.get("close")))
+        except (TypeError, ValueError):
+            continue
+    if len(closes) < 7:
+        return "Price is not trending."
+    closed = closes[:-1]
+    move = closed[-1] - closed[-6]
+    floors = {
+        "XAUUSD": 1.0,
+        "XAGUSD": 0.05,
+        "BTCUSD": 20.0,
+        "NAS100": 10.0,
+        "GER40": 10.0,
+        "EURUSD": 0.0004,
+        "USDJPY": 0.04,
+        "WTI": 0.08,
+        "NG-C": 0.004,
+    }
+    floor = floors.get(symbol, abs(float(spread or 0.0)) * 4.0)
+    if floor <= 0:
+        return "Price is not trending."
+    if move >= floor:
+        return "Price is trending up."
+    if move <= -floor:
+        return "Price is trending down."
+    return "Price is not trending."
+
+
 def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str, Any]:
     core = host.runtime.projection.market_data
     try:
@@ -4318,6 +4376,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
+        "price_trend": _price_trend(symbol, bars_by_chart.get("M1") or [], spread),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
         "range_book": _range_book(
             (rows[0].get("market") if rows else "RANGE"),
