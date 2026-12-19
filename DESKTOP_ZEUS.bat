@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/1837e406c97c122f14a561643c82fb2c9c92ea06/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@1837e406c97c122f14a561643c82fb2c9c92ea06/amend"
-echo Copy 1837e40. Gold buttons stay while 1.5R is still there.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/c5148356c736f3d0d7cdb5bb9af317d84646b23a/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@c5148356c736f3d0d7cdb5bb9af317d84646b23a/amend"
+echo Copy c514835. Gold buttons stay while 1.5R is still there. The chart says structure and trend.
 echo Copying the five pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
