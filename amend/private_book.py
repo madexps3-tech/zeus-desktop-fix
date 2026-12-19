@@ -20,6 +20,8 @@ ROWS = {
 PICK_ROWS = ("RESPONSIVE", "PUSH", "LEAVE", "EXTREME")
 # Unfinished, interday and responsive are the gold book. Intraday is not.
 GOLD_ROWS = ("UNFINISHED", "INTERDAY", "RESPONSIVE")
+# Bitcoin keeps the four desk rows and adds Interday and Unfinished. Unfinished is sent only when that box is ticked.
+BTC_ROWS = ("RESPONSIVE", "INTERDAY", "UNFINISHED", "PUSH", "LEAVE", "EXTREME")
 GOLD_BOT = ("UNFINISHED", "INTERDAY")
 GOLD_CHASE = GOLD_ROWS
 CHASE = 0.50
@@ -29,6 +31,8 @@ CHASE_CAP = 1.00
 def rows_for(symbol: str) -> tuple[str, ...]:
     if symbol == "XAUUSD":
         return GOLD_ROWS
+    if symbol == "BTCUSD":
+        return BTC_ROWS
     return PICK_ROWS
 BANK = 0.90
 MIN_R = 1.5
@@ -2023,6 +2027,43 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
                 else:
                     say(cfg, label + " unfinished half off. The stop could not be moved to the fill.")
             continue
+        if symbol == "BTCUSD" and chart in {"RESPONSIVE", "INTERDAY"} and risk > 0:
+            if chart == "INTERDAY" and first > 0 and _reached(side, price, first):
+                try:
+                    closed = link.close_ticket(ticket, pos)
+                except Exception:
+                    closed = False
+                if closed:
+                    say(cfg, label + " interday off at the first target.")
+                continue
+            favorable = (price - entry) if side == "BUY" else (entry - price)
+            if not tag.get("locked") and favorable + 1e-9 >= 2.0 * risk:
+                lock = entry + risk if side == "BUY" else entry - risk
+                improves = (side == "BUY" and lock > stop_px + 1e-6) or (side == "SELL" and (stop_px <= 0 or lock < stop_px - 1e-6))
+                if not improves:
+                    tag["locked"] = True
+                else:
+                    keep = float(first) if first else lock
+                    try:
+                        aimed = link.aim(ticket, lock, keep)
+                    except Exception:
+                        aimed = False
+                    if aimed:
+                        tag["locked"] = True
+                        say(cfg, label + " " + chart.lower() + " has been 2R. The stop is at +1R.")
+                    else:
+                        say(cfg, label + " " + chart.lower() + " has been 2R. The stop could not be moved to +1R.")
+            continue
+        if symbol == "BTCUSD" and chart == "UNFINISHED" and first > 0:
+            bank_px = bank_price(side, entry, first)
+            if bank_px is not None and _reached(side, price, bank_px):
+                try:
+                    closed = link.close_ticket(ticket, pos)
+                except Exception:
+                    closed = False
+                if closed:
+                    say(cfg, label + " unfinished off at 90% of the first target.")
+            continue
         if chart == "RESPONSIVE" and risk > 0:
             favorable = (price - entry) if side == "BUY" else (entry - price)
             if not tag.get("locked") and favorable + 1e-9 >= 3.0 * risk:
@@ -2168,6 +2209,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     for candidate in rows:
         chart = str(candidate.get("chart") or "")
         if chart not in allowed:
+            continue
+        if symbol == "BTCUSD" and chart == "UNFINISHED" and not candidate.get("tradeable"):
             continue
         if chart in {"UNFINISHED", "INTERDAY", "RESPONSIVE"} and chart in busy:
             continue
@@ -2512,7 +2555,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. It does not send a second gold order of a row while that row is still open. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. An unfinished gold wick under $1.70 is not sent. An unfinished gold wick from $1.70 to under $2 is sent with a $2 stop: half comes off halfway to the first target and the stop on the rest moves to +1R. Any other gold stop under $2 is still moved out to $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished, Interday, and Responsive, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, unless the wick was under $2 and at least $1.70. Interday comes off at the first target. Responsive is not banked at 1R. Once it has been 3R in favor, the stop moves to +1R and the target stays.</p>
+      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. It does not send a second gold order of a row while that row is still open. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. An unfinished gold wick under $1.70 is not sent. An unfinished gold wick from $1.70 to under $2 is sent with a $2 stop: half comes off halfway to the first target and the stop on the rest moves to +1R. Any other gold stop under $2 is still moved out to $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished, Interday, and Responsive, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, unless the wick was under $2 and at least $1.70. Interday comes off at the first target. Gold Responsive is not banked at 1R. Once it has been 3R in favor, the stop moves to +1R and the target stays. Bitcoin Responsive and Bitcoin Interday use that same lock at 2R, and Bitcoin Interday still comes off at the first target. Bitcoin Unfinished is the Sierra price. When that box is ticked it is sent, one at a time, with the stop beyond the extreme and the order off at 90% of the first target. Gold's half-off and the $1.70 wick are not used. A missing Bitcoin unfinished price is not filled from a swing and is not sent.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS. TICK THE ROW THAT SYMBOL MAY TRADE.</label>

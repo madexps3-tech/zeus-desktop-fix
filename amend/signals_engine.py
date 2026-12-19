@@ -4203,7 +4203,7 @@ def build_rows(
             book["swing_lows"] = []
             book["chart_high"] = None
             book["chart_low"] = None
-        _fill_chart_extreme(book, m15)
+        _fill_chart_extreme(book, m15, symbol)
     _remember_prior(symbol, area)
     intraday = _choose(symbol, "INTRADAY", state, closed, intraday_zones, spread, beyond)
     intraday_note = "No close back from the value low or the value high."
@@ -5040,7 +5040,7 @@ def range_dip(bars: list[dict[str, Any]] | None) -> float | None:
     return average * 2.0
 
 
-LADDER_PAIRS = {"XAUUSD", "WTI", "NAS100"}
+LADDER_PAIRS = {"XAUUSD", "WTI", "NAS100", "BTCUSD"}
 
 
 def _untouched_swing(bars: list[dict[str, Any]], kind: str, banned: float | None) -> float | None:
@@ -5062,8 +5062,11 @@ def _untouched_swing(bars: list[dict[str, Any]], kind: str, banned: float | None
     return None
 
 
-def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
-    """A file unfinished price stays unless it is yesterday. Every other symbol uses the untouched swing."""
+def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]], symbol: str = "") -> None:
+    """A file unfinished price stays unless it is yesterday. Every other symbol uses the untouched swing.
+
+    Bitcoin does not. A missing Sierra price is not a trade, and a swing is not used to fill it.
+    """
     if not isinstance(book, dict):
         return
     y_high = _price_field(book, "yesterday_high")
@@ -5074,6 +5077,8 @@ def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]])
         book["unfinished_high"] = None
     if low is not None and y_low is not None and abs(low - y_low) <= max(abs(low) * 1e-4, 1e-8):
         book["unfinished_low"] = None
+    if symbol == "BTCUSD":
+        return
     if _price_field(book, "unfinished_high") is None:
         found = _untouched_swing(bars, "HIGH", y_high)
         if found is not None:
