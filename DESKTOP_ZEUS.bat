@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/20e272ebf4b61832731e9b34a2359eccd10e3a9d/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@20e272ebf4b61832731e9b34a2359eccd10e3a9d/amend"
-echo Copy 20e272e. Bitcoin Unfinished sends when ticked and comes off at 90 percent. Bitcoin Responsive and Interday lock at 2R. Gold stays at 3R.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/6e713ed21e91f1127cd953dd4865bd374ed2dadd/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@6e713ed21e91f1127cd953dd4865bd374ed2dadd/amend"
+echo Copy 6e713ed. A limit counts only while MetaTrader still has it. Open trades still count. This is every symbol.
 echo Copying the five pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
