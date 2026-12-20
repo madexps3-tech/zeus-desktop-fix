@@ -1660,6 +1660,25 @@ def _pending(cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
     return rows
 
 
+def _working_limits(link: Any, cfg: dict[str, Any], symbol: str) -> list[dict[str, Any]]:
+    """A limit counts only while MetaTrader still has that order. Every symbol uses this."""
+    working = []
+    for item in _pending(cfg, symbol):
+        try:
+            ticket = int(item.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ticket <= 0:
+            continue
+        try:
+            alive = link.order_open(ticket)
+        except Exception:
+            alive = None
+        if alive is True:
+            working.append(item)
+    return working
+
+
 def _ticket(result: Any) -> int | None:
     if not isinstance(result, dict):
         return None
@@ -2191,9 +2210,9 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     allowed = [name for name in ((cfg.get("symbol_rows") or {}).get(symbol) or []) if name in rows_for(symbol)]
     if not allowed:
         return
-    kept = _pending(cfg, symbol)
+    kept = _working_limits(link, cfg, symbol)
     if len(positions) + len(kept) >= int(cfg.get("max_open") or 1):
-        say(cfg, label + " is at the lots set for this symbol. No new order.")
+        say(cfg, label + " has " + str(len(positions)) + " open and " + str(len(kept)) + " working limits. The limit is " + str(int(cfg.get("max_open") or 1)) + ". No new order.")
         return
     bid, ask = link.quote(symbol)
     sent = cfg.setdefault("sent", {})
@@ -2555,7 +2574,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. It does not send a second gold order of a row while that row is still open. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. An unfinished gold wick under $1.70 is not sent. An unfinished gold wick from $1.70 to under $2 is sent with a $2 stop: half comes off halfway to the first target and the stop on the rest moves to +1R. Any other gold stop under $2 is still moved out to $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished, Interday, and Responsive, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, unless the wick was under $2 and at least $1.70. Interday comes off at the first target. Gold Responsive is not banked at 1R. Once it has been 3R in favor, the stop moves to +1R and the target stays. Bitcoin Responsive and Bitcoin Interday use that same lock at 2R, and Bitcoin Interday still comes off at the first target. Bitcoin Unfinished is the Sierra price. When that box is ticked it is sent, one at a time, with the stop beyond the extreme and the order off at 90% of the first target. Gold's half-off and the $1.70 wick are not used. A missing Bitcoin unfinished price is not filled from a swing and is not sent.</p>
+      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. A limit counts only while MetaTrader still has that order. It does not send a second gold order of a row while that row is still open. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. An unfinished gold wick under $1.70 is not sent. An unfinished gold wick from $1.70 to under $2 is sent with a $2 stop: half comes off halfway to the first target and the stop on the rest moves to +1R. Any other gold stop under $2 is still moved out to $2. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished, Interday, and Responsive, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, unless the wick was under $2 and at least $1.70. Interday comes off at the first target. Gold Responsive is not banked at 1R. Once it has been 3R in favor, the stop moves to +1R and the target stays. Bitcoin Responsive and Bitcoin Interday use that same lock at 2R, and Bitcoin Interday still comes off at the first target. Bitcoin Unfinished is the Sierra price. When that box is ticked it is sent, one at a time, with the stop beyond the extreme and the order off at 90% of the first target. Gold's half-off and the $1.70 wick are not used. A missing Bitcoin unfinished price is not filled from a swing and is not sent.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS. TICK THE ROW THAT SYMBOL MAY TRADE.</label>
