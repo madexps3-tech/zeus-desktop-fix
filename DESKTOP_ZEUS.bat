@@ -28,10 +28,10 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/6e713ed21e91f1127cd953dd4865bd374ed2dadd/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@6e713ed21e91f1127cd953dd4865bd374ed2dadd/amend"
-echo Copy 6e713ed. A limit counts only while MetaTrader still has it. Open trades still count. This is every symbol.
-echo Copying the five pages.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/68359834214aeb71898e6495dd4c5d0a48c5d7b2/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@68359834214aeb71898e6495dd4c5d0a48c5d7b2/amend"
+echo Copy 6835983. The state record is included. The swing is the level from the signal. This does not send an order.
+echo Copying the pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
 call :get desk_rules.py
@@ -42,9 +42,13 @@ call :get gold_bot.py
 if errorlevel 1 goto downfail
 call :get signals_page.py
 if errorlevel 1 goto downfail
+call :get state_tape.py
+if errorlevel 1 goto downfail
+call :get web.py
+if errorlevel 1 goto downfail
 echo Pages copied.
-echo Checking the five pages.
-"%ROOT%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['private_book.py','desk_rules.py','signals_engine.py','gold_bot.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; print('Pages ok')"
+echo Checking the pages.
+"%ROOT%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['private_book.py','desk_rules.py','signals_engine.py','gold_bot.py','signals_page.py','state_tape.py','web.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; text=(root/'state_tape.py').read_text(encoding='utf-8'); assert '_structure_level' in text and 'both book clocks have flipped' in text; web=(root/'web.py').read_text(encoding='utf-8'); assert '/v19/state' in web; print('Pages ok')"
 if errorlevel 1 goto badpages
 echo Stopping the old server so the new pages load.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
