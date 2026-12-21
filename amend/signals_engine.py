@@ -1963,6 +1963,7 @@ def _push(
         return None
     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
         return None
+    natural_stop = stop
     if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
         stop = _gold_stop(side, entry, stop)
         risk = abs(entry - stop)
@@ -1996,6 +1997,7 @@ def _push(
             "button": False,
             "entry": round(entry, 5),
             "stop": round(stop, 5),
+            "natural_stop": round(natural_stop, 5),
             "risk_stop": round(stop, 5),
             "target": round(nearest, 5),
             "targets": [round(price, 5) for price in ordered[:4]],
@@ -2030,6 +2032,7 @@ def _push(
                 "button": False,
                 "entry": round(entry, 5),
                 "stop": round(stop, 5),
+                "natural_stop": round(natural_stop, 5),
                 "risk_stop": round(stop, 5),
                 "target": round(nearest, 5),
                 "targets": [round(price, 5) for price in ordered[:4]],
@@ -2055,6 +2058,7 @@ def _push(
             "button": True,
             "entry": round(entry, 5),
             "stop": round(stop, 5),
+            "natural_stop": round(natural_stop, 5),
             "risk_stop": round(stop, 5),
             "target": round(nearest, 5),
             "targets": [round(price, 5) for price in ordered[:4]],
@@ -2082,6 +2086,7 @@ def _push(
             "button": False,
             "entry": round(entry, 5),
             "stop": round(stop, 5),
+            "natural_stop": round(natural_stop, 5),
             "risk_stop": round(stop, 5),
             "target": round(nearest, 5),
             "targets": [round(price, 5) for price in ordered[:4]],
@@ -2106,6 +2111,7 @@ def _push(
         "button": True,
         "entry": round(entry, 5),
         "stop": round(stop, 5),
+        "natural_stop": round(natural_stop, 5),
         "risk_stop": round(stop, 5),
         "target": round(nearest, 5),
         "targets": [round(price, 5) for price in ordered[:4]],
@@ -2736,6 +2742,9 @@ def _limits(row: dict[str, Any], symbol: str, spread: float) -> None:
     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
         _silence(row, "The stop is about one pip. Not a trade.")
         return
+    if symbol == "XAUUSD" and str(row.get("chart") or "") in {"INTERDAY", "RESPONSIVE"} and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
+        _silence(row, "The stop is under $2. Not a trade.")
+        return
     if symbol == "XAUUSD" and row.get("chart") != "SCALP" and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
         if str(row.get("chart") or "") == "UNFINISHED" and risk + 1e-9 < GOLD_WICK_FLOOR:
             _silence(row, "The unfinished wick is under $1.70. Not a trade.")
@@ -3008,8 +3017,7 @@ def _failed_test(
     floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
     if floor > 0 and risk + 1e-9 < floor:
         if symbol == "XAUUSD":
-            stop = _gold_stop(side, entry, natural)
-            risk = abs(entry - stop)
+            return _wait("RESPONSIVE", "The stop is under $2. Not a trade.", "")
         elif symbol == "XAGUSD":
             return _wait("RESPONSIVE", "The stop is inside 0.20. Not a trade.", "")
         else:
@@ -4342,36 +4350,58 @@ def build_rows(
         inter["tradeable"] = False
     else:
         entry = float(intra["entry"])
-        original = float(intra["stop"])
+        raw_stop = intra.get("natural_stop")
+        original = float(raw_stop) if raw_stop not in (None, "") else float(intra["stop"])
         risk = abs(entry - original)
         rest = targets[1:]
-        listed = " · ".join(
-            f"T{index + 2} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
-            if risk > 0 else f"T{index + 2} {round(price, 5)}"
-            for index, price in enumerate(rest)
-        )
-        inter.update({
-            "chart": "INTERDAY",
-            "side": intra.get("side"),
-            "reason": "RUNNER",
-            "entry": entry,
-            "stop": original,
-            "risk_stop": original,
-            "target": rest[0],
-            "targets": [round(price, 5) for price in rest],
-            "r": None,
-            "harvest": listed,
-            "tradeable": True,
-            "button": True,
-            "state": "READY",
-            "market": state,
-            "score_on": "M1",
-            "decision": "—",
-            "higher": "—",
-            "next_vote": "NONE",
-            "guide": guide,
-            "note": f"{listed}. {guide}",
-        })
+        if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
+            inter.update({
+                "chart": "INTERDAY",
+                "side": intra.get("side"),
+                "reason": "RUNNER",
+                "entry": entry,
+                "stop": round(original, 5),
+                "risk_stop": round(original, 5),
+                "target": rest[0],
+                "targets": [round(price, 5) for price in rest],
+                "tradeable": False,
+                "button": False,
+                "state": "SHOWN",
+                "market": state,
+                "score_on": "M1",
+                "decision": "—",
+                "higher": "—",
+                "next_vote": "NONE",
+                "note": "The stop is under $2. Not a trade.",
+            })
+        else:
+            listed = " · ".join(
+                f"T{index + 2} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
+                if risk > 0 else f"T{index + 2} {round(price, 5)}"
+                for index, price in enumerate(rest)
+            )
+            inter.update({
+                "chart": "INTERDAY",
+                "side": intra.get("side"),
+                "reason": "RUNNER",
+                "entry": entry,
+                "stop": original,
+                "risk_stop": original,
+                "target": rest[0],
+                "targets": [round(price, 5) for price in rest],
+                "r": None,
+                "harvest": listed,
+                "tradeable": True,
+                "button": True,
+                "state": "READY",
+                "market": state,
+                "score_on": "M1",
+                "decision": "—",
+                "higher": "—",
+                "next_vote": "NONE",
+                "guide": guide,
+                "note": f"{listed}. {guide}",
+            })
     inter["market"] = state
     live = m1[-1] if m1 else None
     for row in rows:

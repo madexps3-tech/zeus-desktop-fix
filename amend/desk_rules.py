@@ -530,6 +530,9 @@ def enforce_desk(
             _refuse(row, "Not a trade.")
             continue
         entry, stop, target = prices
+        if symbol == "XAUUSD" and chart in {"INTERDAY", "RESPONSIVE"} and _minimum(symbol, entry, stop):
+            _refuse(row, "The stop is under $2. Not a trade.")
+            continue
         if symbol == "XAUUSD" and chart != "SCALP" and _minimum(symbol, entry, stop):
             wick = abs(float(entry) - float(stop))
             if not (chart == "UNFINISHED" and wick + 1e-9 < 1.70):

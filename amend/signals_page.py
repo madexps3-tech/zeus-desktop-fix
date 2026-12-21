@@ -284,6 +284,11 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
     </section>
     <section class="card flow" id="flow" style="margin-top:10px"></section>
     <section class="card" style="margin-top:10px">
+      <div class="muted">STATE · READ ONLY</div>
+      <div id="statetape" class="muted">No state yet. This does not send.</div>
+      <div style="margin-top:8px"><a href="/v19/state" target="_blank">Open the record</a> · <a href="/v19/state.pdf" target="_blank">PDF</a></div>
+    </section>
+    <section class="card" style="margin-top:10px">
       <div class="muted">OPEN TRADES ARE UNDER THE ROWS</div>
       <div id="bookrisk" style="margin:6px 0 8px"></div>
     </section>
@@ -1409,6 +1414,14 @@ function paint(){
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
     <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||"")))}</div>
     <div class="muted">${f.note||""}</div>`;
+  const stateBox=$("statetape");
+  if(stateBox){
+    const rows=(data&&data.state)||[];
+    stateBox.innerHTML=rows.length?rows.map(row=>{
+      const text=String(row.line||"").replace(/&/g,"\u0026amp;").replace(/</g,"\u0026lt;").replace(/>/g,"\u0026gt;");
+      return `<div>${text}</div>`;
+    }).join(""):"No open ticket. The book is still being saved. Not an order.";
+  }
   const row=(data.rows||[]).find(r=>r.chart===pickedRow);
   const news=data.news||{};
   const feed=data.feed||{};
@@ -4453,6 +4466,12 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
     }
     try:
+        from zeus3.v19.state_tape import record
+
+        payload["state"] = record(symbol, bid, ask, book if isinstance(book, dict) else {}, bars_by_chart.get("M1") or [], positions, rows)
+    except Exception:
+        payload["state"] = []
+    try:
         try:
             from zeus3.v19.paper_books import update_paper
         except ImportError:
@@ -4690,6 +4709,21 @@ def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
     return quick
 
 
+async def _watch_symbol(host: Any, symbol: str) -> None:
+    """Read another pair so its shadow is kept while this one is on the screen."""
+    if _ORDER_BUSY.is_set():
+        return
+    locked = _LOCK.acquire(timeout=8)
+    if not locked:
+        return
+    try:
+        await asyncio.to_thread(_payload, symbol, "M1", host, True)
+    except Exception:
+        pass
+    finally:
+        _LOCK.release()
+
+
 async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     _auto_ensure(host)
     symbol = str(request.query.get("symbol") or "XAUUSD").upper()
@@ -4739,6 +4773,16 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     if not scan and payload.get("candles"):
         _LAST[symbol + "|" + chart] = payload
         _VIEW[symbol] = payload
+    try:
+        from zeus3.v19.state_tape import SYMBOLS, _watch_due
+
+        if _watch_due():
+            for other in SYMBOLS:
+                if other == symbol:
+                    continue
+                asyncio.create_task(_watch_symbol(host, other))
+    except Exception:
+        pass
     try:
         from zeus3.v19.telegram_alert import announce, start
 
