@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/68359834214aeb71898e6495dd4c5d0a48c5d7b2/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@68359834214aeb71898e6495dd4c5d0a48c5d7b2/amend"
-echo Copy 6835983. The state record is included. The swing is the level from the signal. This does not send an order.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/0248bc4f4eda8bfbb723490559faf403cbb8e16a/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@0248bc4f4eda8bfbb723490559faf403cbb8e16a/amend"
+echo Copy 0248bc4. Record is in the top bar. The state record is included. This does not send an order.
 echo Copying the pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
