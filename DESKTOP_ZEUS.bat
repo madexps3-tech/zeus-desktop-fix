@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/544641635e29b95f9665fc4d0319b435a6986065/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@544641635e29b95f9665fc4d0319b435a6986065/amend"
-echo Copy 5446416. Record has a way back to the desk. This does not send an order.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/a62d18fa9c4ff8af516afed2d6f93db33b3cffed/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@a62d18fa9c4ff8af516afed2d6f93db33b3cffed/amend"
+echo Copy a62d18f. The market-data loop rests 0.25s. The extra rebuild is gone. This does not send an order.
 echo Copying the pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
