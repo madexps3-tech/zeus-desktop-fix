@@ -785,7 +785,21 @@ def page() -> str:
         "".join("<p>" + _escape(line[:500]) + "</p>" for line in recent) or "<p>No file yet.</p>",
         "<p><a href=\"/v19/state.pdf\">Download the PDF</a></p>",
     ])
-    return "<!doctype html><meta charset=\"utf-8\"><title>ZEUS state</title><body style=\"font-family:sans-serif;max-width:820px;margin:24px\">" + body + "</body>"
+    return (
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>ZEUS state</title>"
+        "<style>body{margin:0;background:#071019;color:#e7eef5;font-family:sans-serif}"
+        "header{display:flex;gap:10px;align-items:center;padding:10px 14px;background:#08131c;border-bottom:1px solid #24384c}"
+        "header a{color:#9fb3c8;text-decoration:none;font-size:12px;font-weight:800}"
+        "header a.here{color:#67d6a3}main{max-width:820px;margin:24px}"
+        "a{color:#69b8ff}</style></head><body>"
+        "<header><span>ZEUS</span>"
+        "<a href=\"/v19/private\">Private</a>"
+        "<a href=\"/v19/signals\">Desk</a>"
+        "<a href=\"/v19/gold\">Gold</a>"
+        "<a href=\"/v19/ftmo\">FTMO</a>"
+        "<a class=\"here\" href=\"/v19/state\">Record</a>"
+        "</header><main>" + body + "</main></body></html>"
+    )
 
 
 def pdf() -> bytes:
