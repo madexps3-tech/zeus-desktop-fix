@@ -217,6 +217,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/gold">Gold</a>
   <a href="/v19/ftmo">FTMO</a>
+  <a href="/v19/state">Record</a>
   <a id="bookon" href="/v19/private">ON</a>
   <span class="muted" id="clock"></span>
 </header>
