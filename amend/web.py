@@ -2101,6 +2101,8 @@ def main() -> int:
         print(str(exc))
         print("Close the other ZEUS research runtime before starting another writer.")
         return 3
+    # The one-minute feed is already read once a second. Waking every 5ms only heats the machine.
+    runtime.market_runtime.loop_sleep_seconds = 0.25
     mapped = runtime.mapped_catalog()
     if not mapped:
         runtime.close()
@@ -2110,6 +2112,7 @@ def main() -> int:
     print("V1.8.1 stable source remains frozen separately.")
     print(f"MT5 terminal: {runtime.worker.config.terminal_path}")
     print(f"Mapped markets: {len(mapped)}")
+    print("Market-data rest: 0.25s")
     print(f"V1.9 URL: http://{args.host}:{args.port}/")
     print("Press Ctrl+C to stop.")
 

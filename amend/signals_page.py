@@ -4710,21 +4710,6 @@ def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
     return quick
 
 
-async def _watch_symbol(host: Any, symbol: str) -> None:
-    """Read another pair so its shadow is kept while this one is on the screen."""
-    if _ORDER_BUSY.is_set():
-        return
-    locked = _LOCK.acquire(timeout=8)
-    if not locked:
-        return
-    try:
-        await asyncio.to_thread(_payload, symbol, "M1", host, True)
-    except Exception:
-        pass
-    finally:
-        _LOCK.release()
-
-
 async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     _auto_ensure(host)
     symbol = str(request.query.get("symbol") or "XAUUSD").upper()
@@ -4774,16 +4759,6 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     if not scan and payload.get("candles"):
         _LAST[symbol + "|" + chart] = payload
         _VIEW[symbol] = payload
-    try:
-        from zeus3.v19.state_tape import SYMBOLS, _watch_due
-
-        if _watch_due():
-            for other in SYMBOLS:
-                if other == symbol:
-                    continue
-                asyncio.create_task(_watch_symbol(host, other))
-    except Exception:
-        pass
     try:
         from zeus3.v19.telegram_alert import announce, start
 
