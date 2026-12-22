@@ -1,4 +1,4 @@
-"""Gold push and gold extreme, on two terminals. This page sends. The wall and the 60-second book do not."""
+"""The old gold page. It does not send Push or Extreme. Those rows stay on the desk."""
 
 from __future__ import annotations
 
@@ -133,6 +133,7 @@ def pass_all(host: Any) -> None:
 
 
 def _one(host: Any, key: str, term: dict[str, Any]) -> bool:
+    """This page no longer sends. A working limit left from the old page is cancelled."""
     dirty = False
 
     def note(text: str) -> None:
@@ -140,7 +141,8 @@ def _one(host: Any, key: str, term: dict[str, Any]) -> bool:
         if say(term, text):
             dirty = True
 
-    if not term.get("armed") or term.get("killed"):
+    pending = term.get("pending") if isinstance(term.get("pending"), dict) else None
+    if not pending and not term.get("armed"):
         return False
     pin = {
         "login": term.get("login"),
@@ -148,144 +150,23 @@ def _one(host: Any, key: str, term: dict[str, Any]) -> bool:
         "terminal_path": term.get("terminal_path") or "",
         "folder": term.get("folder") or "",
     }
-    if not pin["terminal_path"] or not pin["login"] or not pin["server"]:
-        note(term["name"] + " has no login. Nothing sent.")
-        return dirty
-    from zeus3.v19.private_book import _SideBook, _ticket
+    if pending and pin["terminal_path"] and pin["login"] and pin["server"]:
+        from zeus3.v19.private_book import _SideBook
 
-    link = _SideBook(pin)
-    try:
-        account = link.account()
-        bid, ask = link.quote("XAUUSD")
-    except Exception as exc:
-        note(term["name"] + " did not answer. " + str(exc))
-        return dirty
-    equity = float(account.get("equity") or account.get("balance") or 0)
-    if equity <= 0:
-        note(term["name"] + " has no balance yet.")
-        return dirty
-    shown = round(equity, 2)
-    if float(term.get("equity") or 0) != shown:
-        term["equity"] = shown
-        dirty = True
-    if float(term.get("start_balance") or 0) <= 0:
-        term["start_balance"] = round(equity, 2)
-        dirty = True
-    floor = floor_of(term)
-    if floor is not None and equity <= floor:
-        term["killed"] = True
+        try:
+            _cancel(_SideBook(pin), term)
+            note(term["name"] + " cancelled the old limit. This page does not send.")
+        except Exception as exc:
+            note(term["name"] + " could not cancel the old limit. " + str(exc))
+    elif pending:
+        term["pending"] = None
+        note(term["name"] + " dropped the old limit. This page does not send.")
+    if term.get("armed"):
         term["armed"] = False
-        _cancel(link, term)
-        note(term["name"] + " is at the loss floor " + format(floor, ".2f") + ". It is off until you reset.")
-        return True
-    magic = MAGIC[key]
-    try:
-        positions = [row for row in link.positions("XAUUSD") if int(row.get("magic") or 0) == magic]
-    except Exception as exc:
-        note(term["name"] + " could not read positions. " + str(exc))
-        return dirty
-    pending = term.get("pending") if isinstance(term.get("pending"), dict) else None
-    if positions:
-        term["quiet_until"] = 0
-        broken = _inside_fill(positions)
-        if broken:
-            for row in broken:
-                link.close_ticket(int(row.get("ticket") or 0), row)
-            if pending:
-                _cancel(link, term)
-            note(term["name"] + " closed the fill. Under $1 was left to the stop. That is not a trade.")
-            term["quiet_until"] = time.time() + 25
-            return True
-        if pending:
-            _cancel(link, term)
-            note(term["name"] + " has a trade open. The working limit was cancelled.")
-            return True
-        return dirty
-    rows, failed = _rows(host, term)
-    if failed:
-        return True
-    if pending:
-        if not _limit_still(term, pending, bid, ask, rows):
-            _cancel(link, term)
-            note(term["name"] + " cancelled the extreme limit. Price left, or the swing changed.")
-            pending = None
-        else:
-            alive = None
-            try:
-                alive = link.order_open(int(pending.get("ticket") or 0))
-            except Exception:
-                alive = None
-            if alive is False:
-                term["pending"] = None
-                note(term["name"] + " the extreme limit is no longer working.")
-                pending = None
-            else:
-                return dirty
-    if time.time() < float(term.get("quiet_until") or 0):
-        return dirty
-    row = _choose(rows or [], term, bid, ask)
-    if row is None:
-        return dirty
-    side = str(row.get("side") or "")
-    stop = _num(row, "risk_stop", "stop")
-    entry = _num(row, "entry", "limit_entry")
-    if stop is None or entry is None or side not in {"BUY", "SELL"}:
-        return dirty
-    chart = str(row.get("chart") or "")
-    market = chart == "PUSH"
-    price = (ask if side == "BUY" else bid) if market else entry
-    if not isinstance(price, (int, float)):
-        return dirty
-    if not market:
-        if side == "BUY" and isinstance(ask, (int, float)) and float(entry) >= float(ask):
-            note(term["name"] + " did not send the extreme. Price is already through the limit.")
-            return True
-        if side == "SELL" and isinstance(bid, (int, float)) and float(entry) <= float(bid):
-            note(term["name"] + " did not send the extreme. Price is already through the limit.")
-            return True
-    multiple = 2.0 if market else 5.0
-    target = _target(side, float(price), stop, multiple)
-    if target is None:
-        note(term["name"] + " did not send. The stop is inside $2.")
-        return True
-    amount = stake_of(term, equity)
-    if amount <= 0:
-        note(term["name"] + " has no risk set.")
-        return True
-    kind = ("MARKET_BUY" if side == "BUY" else "MARKET_SELL") if market else ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT")
-    try:
-        result = link.send(
-            "XAUUSD",
-            "XAUUSD",
-            kind,
-            None if market else entry,
-            stop,
-            target,
-            amount / equity * 100.0,
-            float(price),
-            magic,
-            force_market=market,
-        )
-    except Exception as exc:
-        note(term["name"] + " was not sent. " + str(exc))
-        return True
-    blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else ["the broker did not answer"]
-    if not isinstance(result, dict) or blockers or not result.get("submitted"):
-        why = " · ".join(blockers) if blockers else "the broker did not accept"
-        note(term["name"] + " was refused by the broker. " + why)
-        return True
-    ticket = _ticket(result)
-    if market:
-        term["quiet_until"] = time.time() + 25
-    elif ticket:
-        term["pending"] = {"ticket": ticket, "entry": entry, "side": side, "stop": stop}
-    else:
-        term["quiet_until"] = time.time() + 25
-        note(term["name"] + " the limit was accepted but it has no ticket.")
-    word = "MARKET" if market else "LIMIT"
-    note(word + " " + term["name"] + " " + side + " " + chart + " at " + format(float(price), ".2f") + " risk $" + format(amount, ".2f"))
+        term["push"] = False
+        term["extreme"] = False
+        note(term["name"] + " is off. Push and Extreme are on the desk. This page does not send.")
     return True
-
 
 def _inside_fill(positions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A fill with under $1 left to the stop is the bad one. A normal $2 stop stays."""
@@ -409,7 +290,7 @@ pre{font:12px Consolas,monospace;white-space:pre-wrap}
   <a href="/v19/signals">Desk</a>
   <a class="here" href="/v19/gold">Gold</a>
 </header>
-<p class="rules">This page sends on the login you pick. Push is a market and the broker target is 2R. Extreme is a limit at the unfinished swing, only while price is inside $2, and the broker target is 5R. The stop is not moved. A wall and the 60-second line do not block these two. Each card is its own terminal, its own risk, and its own loss floor. The floor does not trail. Off sends nothing.</p>
+<p class="rules">This page does not send. Push and Extreme stay on the desk, and the book gate is the same one a manual click uses. An old working limit is cancelled the next time this page is on.</p>
 <main id="board"></main>
 <script>
 let state={terminals:{}};

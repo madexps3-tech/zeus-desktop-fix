@@ -550,7 +550,7 @@ def enforce_desk(
                 if text not in note:
                     row["note"] = (note + " " + text).strip()
         risk = abs(entry - stop)
-        if _minimum(symbol, entry, stop):
+        if not (symbol == "XAUUSD" and chart == "SCALP") and _minimum(symbol, entry, stop):
             _refuse(row, "The stop is under the minimum. Not a trade.")
             continue
         if chart in HOLD_BUTTONS:
@@ -610,7 +610,7 @@ def enforce_desk(
                     row["note"] = (note + extra).strip()
             row["auto_order"] = chart in AUTO_CHARTS
             continue
-        floor = engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R
+        floor = 1.5 if chart == "SCALP" and symbol == "XAUUSD" else (engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R)
         side = str(row.get("side") or "")
         ladder: list[float] = []
         raw_levels = list(row.get("targets") or [])
@@ -689,6 +689,10 @@ def enforce_desk(
         chart = str(row.get("chart") or "")
         if chart not in ORDER_CHARTS or not row.get("button"):
             continue
+        if row.get("book_scalp"):
+            continue
+        if str(row.get("chart") or "") == "ICEBERG":
+            continue
         side = str(row.get("side") or "")
         if confirmed:
             blocked = line_blocks(side, confirmed)
@@ -728,6 +732,12 @@ def enforce_desk(
             continue
         if blocked:
             _refuse(row, blocked)
+    try:
+        from zeus3.v19.book_amend import apply_gates
+
+        apply_gates(symbol, rows, book, bid, ask, spread)
+    except Exception:
+        pass
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
 

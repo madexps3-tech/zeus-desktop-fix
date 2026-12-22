@@ -1931,6 +1931,31 @@ class V19WebApp(ChartWebApp):
 
         return await signals_taken(self, request)
 
+    async def signals_positions(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_positions
+
+        return await signals_positions(self, request)
+
+    async def signals_manage(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_manage
+
+        return await signals_manage(self, request)
+
+    async def signals_ice(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_ice
+
+        return await signals_ice(self, request)
+
+    async def signals_scalp(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_scalp
+
+        return await signals_scalp(self, request)
+
+    async def signals_priority(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_priority
+
+        return await signals_priority(self, request)
+
     async def state_page(self, request: web.Request) -> web.Response:
         from zeus3.v19.state_tape import page
 
@@ -1988,6 +2013,11 @@ class V19WebApp(ChartWebApp):
         app.router.add_get("/v19/state.pdf", self.state_pdf)
         app.router.add_get("/api/v19/signals", self.signals_snapshot)
         app.router.add_post("/api/v19/signals/taken", self.signals_taken)
+        app.router.add_get("/api/v19/signals/positions", self.signals_positions)
+        app.router.add_post("/api/v19/signals/manage", self.signals_manage)
+        app.router.add_post("/api/v19/signals/ice", self.signals_ice)
+        app.router.add_post("/api/v19/signals/scalp", self.signals_scalp)
+        app.router.add_post("/api/v19/signals/priority", self.signals_priority)
         app.router.add_get("/v19/private", self.private_page)
         app.router.add_get("/v19/gold", self.gold_page)
         app.router.add_get("/api/v19/gold", self.gold_state)

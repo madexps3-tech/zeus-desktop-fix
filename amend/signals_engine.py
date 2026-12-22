@@ -1695,7 +1695,7 @@ def _guide(
     open_trade: bool = False,
 ) -> str:
     """An open trade does not say hold until 90% of its own first R is made."""
-    if not row.get("side") or row.get("entry") is None:
+    if not row.get("side") or row.get("entry") is None or row.get("book_scalp"):
         return ""
     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
     if not targets and row.get("target") is not None:
@@ -3017,7 +3017,21 @@ def _failed_test(
     floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
     if floor > 0 and risk + 1e-9 < floor:
         if symbol == "XAUUSD":
-            return _wait("RESPONSIVE", "The stop is under $2. Not a trade.", "")
+            return {
+                "chart": "RESPONSIVE",
+                "side": side,
+                "reason": "RESPONSIVE",
+                "entry": round(float(entry), 5),
+                "stop": round(float(stop), 5),
+                "risk_stop": round(float(stop), 5),
+                "target": None,
+                "targets": [],
+                "tradeable": False,
+                "button": False,
+                "state": "SHOWN",
+                "market": market,
+                "note": "The stop is under $2. Not a trade.",
+            }
         elif symbol == "XAGUSD":
             return _wait("RESPONSIVE", "The stop is inside 0.20. Not a trade.", "")
         else:
@@ -4227,7 +4241,15 @@ def build_rows(
             if outside
             else "Price is in the middle of the value area. Not a trade."
         )
-    scalp = _scalp(symbol, closed, intraday_zones, spread, area, state)
+    if symbol == "XAUUSD":
+        from zeus3.v19.book_amend import gold_scalp
+
+        made = gold_scalp(book, bid, ask, spread)
+        notes_scalp = str(made.get("note") or "No ladder on this price. Not a trade.")
+        scalp = made if made.get("side") else None
+    else:
+        scalp = _scalp(symbol, closed, intraday_zones, spread, area, state)
+        notes_scalp = "The close is not on the point of control."
     swing_levels = {
         "levels": [level for level in (day_levels.get("levels") or []) if str(level.get("name")) == "YESTERDAY"]
     }
@@ -4264,7 +4286,7 @@ def build_rows(
         "ICEBERG": iceberg_note,
         "INTRADAY": intraday_note,
         "INTERDAY": "No intraday trade is still open.",
-        "SCALP": "The close is not on the point of control.",
+        "SCALP": notes_scalp,
         "SWING": swing_miss,
     }
     chosen = {"ICEBERG": iceberg, "INTRADAY": intraday, "SCALP": scalp, "SWING": swing}
@@ -5496,7 +5518,7 @@ def _value_area(
 
 def _use_value_target(row: dict[str, Any], area: tuple[float, float, float] | None) -> None:
     """The other side of value is the first target only when it is closer than the next old level."""
-    if area is None or not row.get("side") or row.get("entry") is None or row.get("stop") is None:
+    if area is None or not row.get("side") or row.get("entry") is None or row.get("stop") is None or row.get("book_scalp"):
         return
     val, _poc, vah = area
     side = str(row["side"])

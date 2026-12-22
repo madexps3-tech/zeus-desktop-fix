@@ -9,6 +9,9 @@ from typing import Any
 
 SYMBOLS = ("XAUUSD", "BTCUSD", "NAS100", "WTI")
 _LAST: dict[str, tuple[float, str]] = {}
+_LADDER_LAST: dict[str, tuple[float, str]] = {}
+_LADDER_REASON: dict[str, str] = {}
+_LADDER_HELD: dict[str, list[dict[str, Any]]] = {}
 _WATCHED = 0.0
 _SEEN: set[str] = set()
 _BOT_MAGIC = {22004021, 22004023, 22004024}
@@ -207,6 +210,107 @@ def _append(row: dict[str, Any]) -> None:
         handle.write(json.dumps(row, default=str) + "\n")
 
 
+def _ladder_levels(symbol: str, book: dict[str, Any], bid: float | None, ask: float | None) -> list[dict[str, Any]]:
+    """Each price the rule can see, with the bid size and the ask size. Not a second copy of every packet."""
+    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
+        return []
+    if float(bid) <= 0 or float(ask) <= 0:
+        return []
+    try:
+        from zeus3.v19.signals_engine import align_ladder
+    except Exception:
+        return []
+    aligned = align_ladder(symbol, book, float(bid), float(ask))
+    levels: list[dict[str, Any]] = []
+    for level in aligned.get("levels") or []:
+        if not isinstance(level, dict):
+            continue
+        price = _num(level.get("price"))
+        if price is None:
+            continue
+        bid_size = _num(level.get("bid_contracts")) or 0.0
+        ask_size = _num(level.get("ask_contracts")) or 0.0
+        levels.append({"p": round(price, 5), "b": bid_size, "a": ask_size})
+    return levels
+
+
+def _ladder_fingerprint(levels: list[dict[str, Any]]) -> str:
+    return json.dumps(levels, default=str)
+
+
+def _write_ladder(
+    symbol: str,
+    bid: float | None,
+    ask: float | None,
+    levels: list[dict[str, Any]],
+    reason: str,
+    chart: str | None = None,
+) -> None:
+    _LADDER_HELD[symbol] = levels
+    row: dict[str, Any] = {
+        "event": "LADDER",
+        "symbol": symbol,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "reason": reason,
+        "bid": bid,
+        "ask": ask,
+        "levels": levels,
+    }
+    if chart:
+        row["chart"] = chart
+    _append(row)
+
+
+def note_click(symbol: str, bid: float | None = None, ask: float | None = None, chart: str | None = None) -> None:
+    """The ladder at the click. The last one read is the book that was on the screen."""
+    levels = list(_LADDER_HELD.get(symbol) or [])
+    _write_ladder(symbol, bid, ask, levels, "clicked", chart)
+
+
+def _ladder_sample(symbol: str, book: dict[str, Any], bid: float | None, ask: float | None) -> None:
+    levels = _ladder_levels(symbol, book, bid, ask)
+    fingerprint = _ladder_fingerprint(levels)
+    now = datetime.now(timezone.utc).timestamp()
+    previous = _LADDER_LAST.get(symbol)
+    if previous is not None:
+        stamp, seen = previous
+        if now - stamp < 15 or fingerprint == seen:
+            _LADDER_HELD[symbol] = levels
+            return
+    _LADDER_LAST[symbol] = (now, fingerprint)
+    _write_ladder(symbol, bid, ask, levels, "The ladder changed.")
+
+
+def _ladder_signals(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    book: dict[str, Any],
+    bid: float | None,
+    ask: float | None,
+) -> None:
+    levels = _ladder_levels(symbol, book, bid, ask)
+    _LADDER_HELD[symbol] = levels
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        key = _signal_key(symbol, row)
+        if key is None:
+            continue
+        refused = str(row.get("book_refused") or "")
+        if refused:
+            reason = "refused: " + refused
+        elif row.get("button"):
+            reason = "shown"
+        else:
+            reason = "shown without a button"
+        if _LADDER_REASON.get(key) == reason:
+            continue
+        _LADDER_REASON[key] = reason
+        if len(_LADDER_REASON) > 2000:
+            _LADDER_REASON.pop(next(iter(_LADDER_REASON)))
+        _write_ladder(symbol, bid, ask, levels, reason, str(row.get("chart") or "") or None)
+
+
 def _market(symbol: str, bid: float | None, ask: float | None, book: dict[str, Any], trades: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "event": "STATE",
@@ -239,17 +343,33 @@ def _signal_key(symbol: str, row: dict[str, Any]) -> str | None:
     if side not in {"BUY", "SELL"} or entry is None:
         return None
     stop = _num(row.get("stop"))
-    target = _num(row.get("target"))
-    if target is None:
-        prices = row.get("targets") if isinstance(row.get("targets"), list) else []
-        target = _num(prices[0]) if prices else None
+    prices = row.get("targets") if isinstance(row.get("targets"), list) else []
+    first = _num(prices[0]) if prices else None
+    target = first if first is not None else _num(row.get("target"))
     return "|".join([
         symbol,
         str(row.get("chart") or ""),
         side,
+        str(_round(symbol, entry)),
         str(_round(symbol, stop)),
         str(_round(symbol, target)),
     ])
+
+
+def _already_open(store: dict[str, Any], symbol: str, row: dict[str, Any]) -> bool:
+    """The same entry and stop are one shadow. A later target number is not a new trade."""
+    side = str(row.get("side") or "")
+    chart = str(row.get("chart") or "")
+    entry = _round(symbol, _num(row.get("entry")))
+    stop = _round(symbol, _num(row.get("stop")))
+    for trade in (store.get("open") or {}).values():
+        if trade.get("symbol") != symbol or str(trade.get("chart") or "") != chart:
+            continue
+        if str(trade.get("side") or "") != side:
+            continue
+        if _round(symbol, _num(trade.get("entry"))) == entry and _round(symbol, _num(trade.get("stop"))) == stop:
+            return True
+    return False
 
 
 def _taken_how(position: dict[str, Any]) -> str:
@@ -594,7 +714,7 @@ def _shadows(symbol: str, rows: list[dict[str, Any]], bars: list[dict[str, Any]]
         if key is None:
             continue
         mark = "shadow|" + key
-        if mark in _SEEN or mark in (store.get("open") or {}):
+        if mark in _SEEN or mark in (store.get("open") or {}) or _already_open(store, symbol, row):
             continue
         entry = _num(row.get("entry"))
         stop = _num(row.get("stop"))
@@ -698,6 +818,8 @@ def record(
             _append(_market(symbol, bid, ask, book, shown))
         for item in _keep_signals(symbol, rows, positions, bid, ask, bars, book):
             _append(item)
+        _ladder_signals(symbol, rows, book, bid, ask)
+        _ladder_sample(symbol, book, bid, ask)
         for item in _shadows(symbol, rows, bars, book):
             if item.get("event") != "SHADOW_NOW":
                 _append(item)

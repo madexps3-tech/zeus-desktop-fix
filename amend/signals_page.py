@@ -710,7 +710,7 @@ function draw(){
   const cv=$("cv"), width=Math.max(700,(cv.parentElement.clientWidth||1100)-8);
   cv.width=width; cv.height=520;
   const ctx=cv.getContext("2d"), rows=windowRows();
-  const plotL=56, plotR=width-78, plotT=146, plotB=490;
+  const plotL=56, plotR=width-78, plotT=172, plotB=490;
   ctx.clearRect(0,0,cv.width,cv.height);
   ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.font="12px Consolas,monospace";
@@ -958,20 +958,24 @@ function draw(){
   ctx.font="700 15px Arial,sans-serif";
   ctx.fillStyle=trend.indexOf(" up")>=0?"#67d6a3":trend.indexOf(" down")>=0?"#ef7f88":"#e9c66b";
   ctx.fillText(trend, 12, 68);
+  const destination=String((data&&data.destination)||"");
+  ctx.font="700 14px Arial,sans-serif";
+  ctx.fillStyle="#d5deea";
+  ctx.fillText(destination, 12, 88);
   const val=Number((data.flow||{}).val), vah=Number((data.flow||{}).vah), mid=Number(q.bid);
   const where=isFinite(val)&&isFinite(mid)&&mid<val?"Price is under the value low.":(isFinite(vah)&&isFinite(mid)&&mid>vah?"Price is over the value high.":"");
   ctx.fillStyle="#e9c66b";
-  ctx.fillText(where, 12, 88);
+  ctx.fillText(where, 12, 108);
   const bookLine=marketWord==="RANGE"||(marketWord.indexOf("BULL")<0&&marketWord.indexOf("BEAR")<0)?String((data&&data.range_book)||""):"";
-  ctx.fillText(bookLine, 12, 108);
+  ctx.fillText(bookLine, 12, 126);
   const spoken=String((data&&data.ladder&&(data.ladder.place||data.ladder.line))||"");
   ctx.font="13px Consolas,monospace";
   ctx.fillStyle="#d5deea";
-  ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 128);
+  ctx.fillText((picked.state||"")+"   "+(feed.session||(data.sessions||{}).current||"")+(feed.candles_stale?"   CANDLES OLD":"")+"   "+marketClocks(new Date()), 12, 148);
   if(spoken){
     ctx.font="700 16px Arial,sans-serif";
     ctx.fillStyle=spoken.indexOf("pushing up")>=0?"#67d6a3":spoken.indexOf("pushing down")>=0?"#ef7f88":"#e9c66b";
-    ctx.fillText(spoken, 12, 148);
+    ctx.fillText(spoken, 12, 168);
   }
   if(isFinite(Number(q.bid))&&Number(q.bid)>=lo&&Number(q.bid)<=hi){
     const yy=y(Number(q.bid));
@@ -1340,7 +1344,8 @@ function orderButtons(r){
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   const note=String(r.note||"");
   const hold=r.chart==="UNFINISHED"||r.chart==="INTERDAY"||r.chart==="RESPONSIVE"||r.chart==="INTRADAY";
-  const stay=(r.chart==="EXTREME"||r.chart==="PUSH"||hold)&&r.button===true;
+  const iceKept=r.chart==="ICEBERG"&&r.button!==false;
+  const stay=(r.chart==="EXTREME"||r.chart==="PUSH"||hold||iceKept)&&r.button===true;
   if(r.chart==="EXTREME"&&!stay) delete buttonHold[r.chart];
   const refused=!stay&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
   let fresh="";
@@ -1439,7 +1444,7 @@ function paint(){
       return `<div class="item ${cls}"><span><span class="tag">${impact||"—"}</span>${name}</span><span class="when">${ev.when||""}</span></div>`;
     }).join("");
   }
-  if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
+  if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(data&&data.destination?" "+data.destination:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
 }
 function isProtected(position){
   const sl=Number(position.stop_loss), entry=Number(position.price_open);
@@ -1458,6 +1463,17 @@ async function closeTicket(ticket){
 }
 async function trade(chartName, mode){
   const pyramid=mode==="PYRAMID";
+  const gated={PUSH:1,INTERDAY:1,PULLBACK:1,RESPONSIVE:1,UNFINISHED:1,EXTREME:1,LEAVE:1,SCALP:1};
+  if(!pyramid&&gated[chartName]){
+    try{
+      const fresh=await fetch("/api/v19/signals/snapshot?symbol="+encodeURIComponent(symbol)+"&chart=M1&scan=1");
+      const body=await fresh.json();
+      const live=(body.rows||[]).find(item=>item.chart===chartName);
+      if(!fresh.ok||!live){setStatus("NOT SENT · the book could not be read.", 8000);return}
+      if(live.button!==true){setStatus("NOT SENT · "+(live.button_reason||live.note||"the book says no."), 12000);return}
+      data=body;
+    }catch(e){setStatus("NOT SENT · the book could not be read.", 8000);return}
+  }
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
   const held=buttonHold[chartName];
   const locked=chartName==="EXTREME";
@@ -4207,6 +4223,34 @@ def _price_trend(symbol: str, bars: list[dict[str, Any]], spread: float) -> str:
     return "Price is not trending."
 
 
+def _destination(
+    symbol: str,
+    bars: list[dict[str, Any]],
+    spread: float,
+    bid: float | None,
+    ask: float | None,
+    book: dict[str, Any] | None,
+    levels: dict[str, Any] | None,
+) -> str:
+    """The next price. It does not change a button or a target."""
+    from zeus3.v19.book_amend import destination_line
+
+    trend = _price_trend(symbol, bars, spread)
+    current = str((levels or {}).get("current") or "")
+    session_high = None
+    session_low = None
+    for level in (levels or {}).get("levels") or []:
+        if not isinstance(level, dict) or str(level.get("name") or "") != current:
+            continue
+        try:
+            session_high = float(level.get("high"))
+            session_low = float(level.get("low"))
+        except (TypeError, ValueError):
+            session_high = None
+            session_low = None
+    return destination_line(trend, bid, ask, book if isinstance(book, dict) else {}, session_high, session_low)
+
+
 def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str, Any]:
     core = host.runtime.projection.market_data
     try:
@@ -4392,6 +4436,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
         "price_trend": _price_trend(symbol, bars_by_chart.get("M1") or [], spread),
+        "destination": _destination(symbol, bars_by_chart.get("M1") or [], spread, bid, ask, book, levels),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
         "range_book": _range_book(
             (rows[0].get("market") if rows else "RANGE"),
@@ -4591,7 +4636,7 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
         return
     side = str(row.get("side") or "")
     market = str(row.get("market") or payload.get("market") or "").upper()
-    if (side == "SELL" and "BULL" in market) or (side == "BUY" and "BEAR" in market):
+    if symbol != "XAUUSD" and ((side == "SELL" and "BULL" in market) or (side == "BUY" and "BEAR" in market)):
         return
     try:
         multiple = float(row.get("r") or 0)
@@ -4602,7 +4647,11 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
         return
     if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
         return
-    if not auto_stop_ok(symbol, entry, stop):
+    if symbol == "XAUUSD":
+        distance = abs(entry - stop)
+        if distance + 1e-9 < 0.50 or distance > 2.0 + 1e-9:
+            return
+    elif not auto_stop_ok(symbol, entry, stop):
         return
     if symbol == "BTCUSD":
         quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
@@ -4797,6 +4846,15 @@ async def signals_taken(host: Any, request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "message": "bad json"}, status=400)
     try:
         research = mark_taken(body if isinstance(body, dict) else {})
+        try:
+            from zeus3.v19.state_tape import note_click
+
+            note_click(
+                str((body or {}).get("symbol") or ""),
+                chart=str((body or {}).get("chart") or "") or None,
+            )
+        except Exception:
+            pass
     except ValueError as exc:
         return web.json_response({"ok": False, "message": str(exc)}, status=400)
     return web.json_response({"ok": True, "research": research})
