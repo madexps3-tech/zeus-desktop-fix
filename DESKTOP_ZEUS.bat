@@ -28,9 +28,9 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/082d7a2074b6404da66d60690f517dbef5b95a50/amend"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@082d7a2074b6404da66d60690f517dbef5b95a50/amend"
-echo Copy 082d7a2. The open trades, the depth, and the destination are in this copy. This does not send an order.
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/b1ce1652f2dfc69b2d6f21b3e913eafaafa489b2/amend"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@b1ce1652f2dfc69b2d6f21b3e913eafaafa489b2/amend"
+echo Copy b1ce165. A market or limit click sends the row on the screen. A placed limit is counted as sent. This does not send an order.
 echo Copying the pages.
 call :get private_book.py
 if errorlevel 1 goto downfail
@@ -48,9 +48,13 @@ call :get web.py
 if errorlevel 1 goto downfail
 call :get book_amend.py
 if errorlevel 1 goto downfail
+if not exist "%CD%\src\zeus3\broker" mkdir "%CD%\src\zeus3\broker"
+curl.exe -fsSL --retry 2 -o "%CD%\src\zeus3\broker\worker_process.py" "%BASE%/worker_process.py"
+if errorlevel 1 curl.exe -fsSL --retry 2 -o "%CD%\src\zeus3\broker\worker_process.py" "%ALT%/worker_process.py"
+if errorlevel 1 goto downfail
 echo Pages copied.
 echo Checking the pages.
-"%ROOT%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['private_book.py','desk_rules.py','signals_engine.py','gold_bot.py','signals_page.py','state_tape.py','web.py','book_amend.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; text=(root/'state_tape.py').read_text(encoding='utf-8'); assert '_structure_level' in text and 'both book clocks have flipped' in text; web=(root/'web.py').read_text(encoding='utf-8'); assert '/v19/state' in web and '/api/v19/signals/positions' in web; assert 'gold_scalp' in (root/'signals_engine.py').read_text(encoding='utf-8'); assert 'link.send' not in (root/'gold_bot.py').read_text(encoding='utf-8'); print('Pages ok')"
+"%ROOT%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['private_book.py','desk_rules.py','signals_engine.py','gold_bot.py','signals_page.py','state_tape.py','web.py','book_amend.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; text=(root/'state_tape.py').read_text(encoding='utf-8'); assert '_structure_level' in text and 'both book clocks have flipped' in text; web=(root/'web.py').read_text(encoding='utf-8'); assert '/v19/state' in web and '/api/v19/signals/positions' in web; eng=(root/'signals_engine.py').read_text(encoding='utf-8'); assert 'gold_scalp' in eng and 'gold wall scalp only' in eng; page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'seen[text]=1' in page and 'the click sends the row on the screen' in page and 'the book says no' not in page; worker=(root.parent/'broker'/'worker_process.py').read_text(encoding='utf-8'); assert '10009, 10010, 10008' in worker; assert 'link.send' not in (root/'gold_bot.py').read_text(encoding='utf-8'); print('Pages ok')"
 if errorlevel 1 goto badpages
 echo Stopping the old server so the new pages load.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
