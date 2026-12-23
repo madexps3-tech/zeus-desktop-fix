@@ -1469,18 +1469,8 @@ async function closeTicket(ticket){
   if(!r.ok||!((j.management||{}).ok)) throw Error(((j.management||{}).reason)||j.message||"the close was rejected");
 }
 async function trade(chartName, mode){
+  // the click sends the row on the screen
   const pyramid=mode==="PYRAMID";
-  const gated={PUSH:1,INTERDAY:1,PULLBACK:1,RESPONSIVE:1,UNFINISHED:1,EXTREME:1,LEAVE:1,SCALP:1};
-  if(!pyramid&&gated[chartName]){
-    try{
-      const fresh=await fetch("/api/v19/signals/snapshot?symbol="+encodeURIComponent(symbol)+"&chart=M1&scan=1");
-      const body=await fresh.json();
-      const live=(body.rows||[]).find(item=>item.chart===chartName);
-      if(!fresh.ok||!live){setStatus("NOT SENT · the book could not be read.", 8000);return}
-      if(live.button!==true){setStatus("NOT SENT · "+(live.button_reason||live.note||"the book says no."), 12000);return}
-      data=body;
-    }catch(e){setStatus("NOT SENT · the book could not be read.", 8000);return}
-  }
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
   const held=buttonHold[chartName];
   const locked=chartName==="EXTREME";
