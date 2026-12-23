@@ -1422,7 +1422,14 @@ function paint(){
     <div class="muted">${f.note||""}</div>`;
   const stateBox=$("statetape");
   if(stateBox){
-    const rows=(data&&data.state)||[];
+    const rows=[];
+    const seen={};
+    ((data&&data.state)||[]).forEach(function(row){
+      const text=String(row.line||"");
+      if(!text||seen[text]) return;
+      seen[text]=1;
+      rows.push(row);
+    });
     stateBox.innerHTML=rows.length?rows.map(row=>{
       const text=String(row.line||"").replace(/&/g,"\u0026amp;").replace(/</g,"\u0026lt;").replace(/>/g,"\u0026gt;");
       return `<div>${text}</div>`;

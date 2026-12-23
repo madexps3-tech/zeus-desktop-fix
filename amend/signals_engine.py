@@ -5623,6 +5623,11 @@ def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, li
             continue
         key = symbol + "|" + chart
         held = active.get(key)
+        if chart == "SCALP" and symbol == "XAUUSD" and held and not held.get("book_scalp"):
+            # gold wall scalp only. A point-of-control scalp is not kept.
+            active.pop(key, None)
+            changed = True
+            held = None
         if chart == "SWING":
             if held:
                 active.pop(key, None)
