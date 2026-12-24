@@ -4722,6 +4722,104 @@ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
 
 
+def _extreme_guard_path() -> Path:
+    return Path.cwd() / "extreme_guards.json"
+
+
+def remember_extreme_guard(body: dict[str, Any]) -> None:
+    """A manual extreme click. The open ticket is protected later, not at the click."""
+    if str(body.get("chart") or "") != "EXTREME":
+        return
+    try:
+        stop = float(body.get("stop"))
+        entry = float(body.get("entry"))
+    except (TypeError, ValueError):
+        return
+    side = str(body.get("side") or "")
+    symbol = str(body.get("symbol") or "").upper()
+    if side not in {"BUY", "SELL"} or symbol not in PAIRS or stop <= 0 or entry <= 0:
+        return
+    path = _extreme_guard_path()
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        saved = []
+    if not isinstance(saved, list):
+        saved = []
+    saved.append({
+        "symbol": symbol,
+        "side": side,
+        "entry": entry,
+        "stop": stop,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        "done": False,
+    })
+    path.write_text(json.dumps(saved[-40:]), encoding="utf-8")
+
+
+def protect_extreme_tickets(host: Any, positions: list[dict[str, Any]]) -> None:
+    """One original stop in favor moves that extreme ticket to the entry plus the buffer."""
+    from zeus3.v19.private_book import extreme_buffer_stop
+
+    path = _extreme_guard_path()
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(saved, list):
+        return
+    changed = False
+    quotes: dict[str, tuple[float | None, float | None]] = {}
+    for guard in saved:
+        if not isinstance(guard, dict) or guard.get("done"):
+            continue
+        try:
+            opened = datetime.strptime(str(guard.get("at") or ""), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        except ValueError:
+            opened = None
+        if opened is not None and (datetime.now(timezone.utc) - opened).total_seconds() > 2 * 86400:
+            guard["done"] = True
+            changed = True
+            continue
+        symbol = str(guard.get("symbol") or "")
+        side = str(guard.get("side") or "")
+        try:
+            remembered = float(guard.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        tolerance = max(abs(remembered) * 1e-5, 1e-4)
+        if symbol not in quotes:
+            quotes[symbol] = _broker_quote(host, symbol)
+        bid, ask = quotes[symbol]
+        for pos in positions:
+            if str(pos.get("symbol") or symbol) not in {"", symbol}:
+                continue
+            if str(pos.get("side") or "") != side:
+                continue
+            try:
+                current = float(pos.get("stop_loss") or 0)
+                entry = float(pos.get("price_open") or 0)
+                ticket = int(pos.get("ticket") or 0)
+            except (TypeError, ValueError):
+                continue
+            if ticket <= 0 or entry <= 0 or abs(current - remembered) > tolerance:
+                continue
+            mark = bid if side == "BUY" else ask
+            if not isinstance(mark, (int, float)) or isinstance(mark, bool):
+                continue
+            locked = extreme_buffer_stop(symbol, side, entry, current, float(mark), bid, ask, current)
+            if locked is None:
+                continue
+            result = _ticket_by_volume(host, ticket, "BREAK_EVEN", None, None, None)
+            management = result.get("management") if isinstance(result, dict) else {}
+            if isinstance(management, dict) and management.get("ok"):
+                guard["done"] = True
+                changed = True
+                break
+    if changed:
+        path.write_text(json.dumps(saved[-40:]), encoding="utf-8")
+
+
 async def signals_positions(host: Any, request: web.Request) -> web.Response:
     """Profit from the broker snapshot already in memory. No chart rebuild."""
     symbol = str(request.query.get("symbol") or "").upper()
@@ -4731,10 +4829,19 @@ async def signals_positions(host: Any, request: web.Request) -> web.Response:
             for row in _positions(host, name):
                 row["symbol"] = name
                 found.append(row)
+        try:
+            protect_extreme_tickets(host, found)
+        except Exception:
+            pass
         return web.json_response({"ok": True, "positions": found})
     if symbol not in PAIRS:
         return web.json_response({"ok": False, "message": "unknown pair"}, status=400)
-    return web.json_response({"ok": True, "positions": _positions(host, symbol)})
+    found = _positions(host, symbol)
+    try:
+        protect_extreme_tickets(host, found)
+    except Exception:
+        pass
+    return web.json_response({"ok": True, "positions": found})
 
 
 def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
@@ -4843,6 +4950,10 @@ async def signals_taken(host: Any, request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "message": "bad json"}, status=400)
     try:
         research = mark_taken(body if isinstance(body, dict) else {})
+        try:
+            remember_extreme_guard(body if isinstance(body, dict) else {})
+        except Exception:
+            pass
         try:
             from zeus3.v19.state_tape import note_click
 

@@ -1118,6 +1118,34 @@ def stop_distance(entry: float, stop: float) -> float:
     return abs(float(entry) - float(stop))
 
 
+def extreme_buffer_stop(
+    symbol: str,
+    side: str,
+    entry: float,
+    original_stop: float,
+    price: float,
+    bid: float | None,
+    ask: float | None,
+    current_stop: float,
+) -> float | None:
+    """After one original stop in favor, the open extreme locks the small buffer. None means the stop stays."""
+    from zeus3.v19.signals_engine import break_even_price
+
+    try:
+        risk = abs(float(entry) - float(original_stop))
+        mark = float(price)
+        entry_px = float(entry)
+    except (TypeError, ValueError):
+        return None
+    if risk <= 0 or side not in {"BUY", "SELL"}:
+        return None
+    favorable = (mark - entry_px) if side == "BUY" else (entry_px - mark)
+    if favorable + 1e-9 < risk:
+        return None
+    locked, _why = break_even_price(symbol, side, entry_px, bid, ask, current_stop)
+    return locked
+
+
 def r_multiple(symbol: str, chart: str) -> float | None:
     """Gold push banks 2R. Gold extreme banks 5R. Every other row stays on the 90% bank."""
     if symbol != "XAUUSD":
@@ -1469,6 +1497,8 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
         if reason in {"", "NO_SIGNAL", "WAIT"}:
             return False
     elif (chart, reason) not in ROWS:
+        return False
+    if row.get("book_refused") or row.get("button") is False:
         return False
     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
         return False
@@ -2102,9 +2132,38 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
                     else:
                         say(cfg, label + " responsive has been 3R. The stop could not be moved to +1R.")
             continue
+        if chart == "EXTREME" and not tag.get("extreme_be"):
+            try:
+                stored = float(tag.get("risk_stop") or 0)
+            except (TypeError, ValueError):
+                stored = 0.0
+            if stored <= 0 and stop_px > 0 and (
+                (side == "BUY" and stop_px < entry) or (side == "SELL" and stop_px > entry)
+            ):
+                tag["risk_stop"] = stop_px
+                stored = stop_px
+            origin = stored if stored > 0 else stop_px
+            locked = extreme_buffer_stop(symbol, side, entry, origin, price, bid, ask, stop_px) if origin > 0 else None
+            if locked is not None:
+                keep = float(first) if first > 0 else float(pos.get("take_profit") or locked)
+                try:
+                    aimed = link.aim(ticket, locked, keep)
+                except Exception:
+                    aimed = False
+                if aimed:
+                    tag["extreme_be"] = True
+                    say(cfg, label + " extreme stop is at the entry.")
         multiple = r_multiple(symbol, chart)
         if multiple is not None:
-            decision = gold_r_decision(side, price, entry, stop_px, multiple, bool(tag.get("saw_1r")))
+            stop_for_r = stop_px
+            if chart == "EXTREME":
+                try:
+                    stored = float(tag.get("risk_stop") or 0)
+                except (TypeError, ValueError):
+                    stored = 0.0
+                if stored > 0:
+                    stop_for_r = stored
+            decision = gold_r_decision(side, price, entry, stop_for_r, multiple, bool(tag.get("saw_1r")))
             if decision.get("do") == "mark":
                 tag["saw_1r"] = True
                 continue
