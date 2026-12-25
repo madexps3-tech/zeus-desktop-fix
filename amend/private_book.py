@@ -30,7 +30,7 @@ CHASE_CAP = 1.00
 
 def rows_for(symbol: str) -> tuple[str, ...]:
     if symbol == "XAUUSD":
-        return GOLD_ROWS
+        return GOLD_ROWS + ("EXTREME",)
     if symbol == "BTCUSD":
         return BTC_ROWS
     return PICK_ROWS
@@ -1118,6 +1118,20 @@ def stop_distance(entry: float, stop: float) -> float:
     return abs(float(entry) - float(stop))
 
 
+def quick_bank_due(side: str, entry: float, stop: float, price: float) -> bool:
+    """Responsive and extreme bank the whole trade after one stop. Unfinished does not."""
+    try:
+        risk = abs(float(entry) - float(stop))
+        mark = float(price)
+        entry_px = float(entry)
+    except (TypeError, ValueError):
+        return False
+    if risk <= 0 or side not in {"BUY", "SELL"}:
+        return False
+    favorable = (mark - entry_px) if side == "BUY" else (entry_px - mark)
+    return favorable + 1e-9 >= risk
+
+
 def extreme_buffer_stop(
     symbol: str,
     side: str,
@@ -1992,6 +2006,15 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
 
             thin = _path_thin(view, side, price, level)
         chart = str(tag.get("chart") or "")
+        if chart in {"RESPONSIVE", "EXTREME"}:
+            if risk > 0 and quick_bank_due(side, entry, stop_px, price):
+                try:
+                    closed = link.close_ticket(ticket, pos)
+                except Exception:
+                    closed = False
+                if closed:
+                    say(cfg, label + " " + chart.lower() + " banked. One stop.")
+            continue
         if symbol == "XAUUSD" and chart == "UNFINISHED" and tag.get("wick_half"):
             if first > 0 and risk > 0:
                 half_px = entry + 0.5 * (first - entry) if side == "BUY" else entry - 0.5 * (entry - first)
@@ -2290,7 +2313,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             continue
         if symbol == "BTCUSD" and chart == "UNFINISHED" and not candidate.get("tradeable"):
             continue
-        if chart in {"UNFINISHED", "INTERDAY", "RESPONSIVE"} and chart in busy:
+        if chart in {"UNFINISHED", "INTERDAY", "RESPONSIVE", "EXTREME"} and chart in busy:
             continue
         if not row_ok(candidate, min_stop):
             continue
