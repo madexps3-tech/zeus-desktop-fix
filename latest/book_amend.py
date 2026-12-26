@@ -194,8 +194,19 @@ def gold_scalp(
     return wall_scalp("XAUUSD", book, bid, ask, spread)
 
 
+def _covers(rows: list[tuple[float, float, float]], price: float, band: float) -> bool:
+    """The ladder reached this price. A stop outside the book is not an empty offer."""
+    if not rows:
+        return False
+    low = min(row[0] for row in rows)
+    high = max(row[0] for row in rows)
+    return low - band <= float(price) <= high + band
+
+
 def _wick_block(symbol: str, side: str, stop: float, rows: list[tuple[float, float, float]], mark: float, band: float) -> str:
     index = 1 if side == "BUY" else 2
+    if not _covers(rows, stop, band):
+        return ""
     size = _near(rows, stop, band, index)
     if size <= 0:
         return "The bid behind the stop is empty. Not a trade." if side == "BUY" else "The offer behind the stop is empty. Not a trade."
