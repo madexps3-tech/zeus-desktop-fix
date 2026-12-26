@@ -97,6 +97,7 @@ ICE_TICK = {
 }
 WING = 2
 LOG = Path("signal_research_v2.jsonl")
+CHECK_LOG = Path("signal_check.jsonl")
 BANK_LOG = Path("gold_bank.log")
 SCAN_LOG = Path("scan_bank.log")
 SCAN_PAIRS = ("WTI", "EURUSD", "USDJPY")
@@ -6153,9 +6154,132 @@ def note_placed(row: dict[str, Any]) -> None:
     })
 
 
+_CHECK_SEEN: set[str] = set()
+_CHECK_EVENTS = {"SHOWN", "IF_TAKEN", "AUTO", "TAKEN", "SENT", "PLACED", "WIN", "LOSS", "BOTH", "DOM_SCALP", "DOM_DONE", "REFUSED"}
+_CHECK_DAYS = {"", "BALANCE", "TREND UP", "TREND DOWN"}
+
+
+def _check_price(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_signal(row: dict[str, Any]) -> list[str]:
+    """What is wrong with one logged signal. Empty means the line can be trusted."""
+    if not isinstance(row, dict):
+        return ["not a signal"]
+    event = str(row.get("event") or "")
+    if event not in _CHECK_EVENTS:
+        return []
+    problems: list[str] = []
+    symbol = str(row.get("symbol") or "")
+    if symbol not in PAIRS:
+        problems.append("symbol")
+    side = str(row.get("side") or "")
+    if event != "REFUSED" and side not in {"BUY", "SELL"}:
+        problems.append("side")
+    entry = _check_price(row.get("entry"))
+    stop = _check_price(row.get("stop"))
+    target = _check_price(row.get("target"))
+    if event != "REFUSED":
+        if entry is None or entry <= 0:
+            problems.append("entry")
+        if stop is None or stop <= 0:
+            problems.append("stop")
+    if entry is not None and stop is not None and side == "BUY" and stop >= entry:
+        problems.append("stop side")
+    if entry is not None and stop is not None and side == "SELL" and stop <= entry:
+        problems.append("stop side")
+    if entry is not None and target is not None and side == "BUY" and target <= entry:
+        problems.append("target side")
+    if entry is not None and target is not None and side == "SELL" and target >= entry:
+        problems.append("target side")
+    if entry is not None and stop is not None and target is not None and entry != stop:
+        risk = abs(entry - stop)
+        reward = abs(target - entry)
+        written = _check_price(row.get("r"))
+        if written is not None and risk > 0:
+            spread = _check_price(row.get("spread")) or 0.0
+            raw = reward / risk
+            net = (reward - spread) / risk
+            if min(abs(written - raw), abs(written - net)) > 0.25:
+                problems.append("r")
+    if event == "DOM_SCALP" and symbol in DOM_RETIRED:
+        problems.append("retired touch")
+    if event == "DOM_SCALP" and symbol == "BTCUSD":
+        if row.get("placement") != "front" or _check_price(row.get("wall")) is None or _check_price(row.get("wall_size")) is None:
+            problems.append("not a front limit")
+        if row.get("button") or row.get("tradeable"):
+            problems.append("sent")
+    if event == "DOM_DONE" and str(row.get("result") or "") not in {"target", "stop", "both", "expired", "cancelled", "missed"}:
+        problems.append("result")
+    if event == "REFUSED" and not str(row.get("why") or row.get("note") or "").strip():
+        problems.append("why")
+    if event in {"SHOWN", "IF_TAKEN", "AUTO"}:
+        if "day" not in row or str(row.get("day") or "") not in _CHECK_DAYS:
+            problems.append("day")
+        if "spread" not in row:
+            problems.append("spread")
+        if not isinstance(row.get("depth_rows"), int) or isinstance(row.get("depth_rows"), bool):
+            problems.append("depth")
+        if "delta_5s" not in row or "delta_60s" not in row:
+            problems.append("book clocks")
+        if not isinstance(row.get("button"), bool):
+            problems.append("button")
+        if row.get("button") is False and not str(row.get("note") or row.get("why") or "").strip():
+            problems.append("why")
+        chart = str(row.get("chart") or "")
+        if chart in {"SCALP", "DOM"} and row.get("depth_rows") == 0:
+            problems.append("book")
+    return problems
+
+
+def _write_check(row: dict[str, Any], problems: list[str]) -> None:
+    key = "|".join((
+        str(row.get("event") or ""),
+        str(row.get("symbol") or ""),
+        str(row.get("chart") or ""),
+        str(row.get("side") or ""),
+        str(row.get("entry") or ""),
+        str(row.get("stop") or ""),
+        ",".join(problems),
+    ))
+    if key in _CHECK_SEEN:
+        return
+    _CHECK_SEEN.add(key)
+    if len(_CHECK_SEEN) > 5000:
+        _CHECK_SEEN.clear()
+    line = {
+        "event": "CHECK",
+        "at": row.get("at") or row.get("opened") or row.get("closed") or "",
+        "of": row.get("event"),
+        "symbol": row.get("symbol"),
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "problems": problems,
+    }
+    with CHECK_LOG.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
 def _append(row: dict[str, Any]) -> None:
+    try:
+        problems = check_signal(row)
+    except Exception:
+        problems = []
     with LOG.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
+    if problems:
+        try:
+            _write_check(row, problems)
+        except Exception:
+            pass
 
 
 def _empty_bucket() -> dict[str, int]:
@@ -7045,6 +7169,20 @@ def record(
             continue
         market = str(row.get("market") or "").strip() or "not read"
         flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
+        try:
+            from zeus3.v19.desk_rules import book_fact
+
+            fact = book_fact(symbol, book, bid, ask, str(row.get("side") or ""), entry, row.get("target"))
+        except Exception:
+            fact = {}
+        targets: list[float] = []
+        for price in list(row.get("targets") or [])[:2]:
+            try:
+                targets.append(round(float(price), 5))
+            except (TypeError, ValueError):
+                continue
+        risk = abs(entry - stop)
+        second = round(abs(targets[1] - entry) / risk, 2) if len(targets) >= 2 and risk > 0 else None
         stored = {**row, "symbol": symbol, "opened": now, "market": market}
         if_open[key] = stored
         if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
@@ -7067,6 +7205,12 @@ def record(
             "flow": flow,
             "delta_5s": delta_5s,
             "delta_60s": delta_60s,
+            "targets": targets or row.get("targets") or [],
+            "r2": second,
+            "chase": bool(row.get("chase_early") or row.get("chase")),
+            "button": bool(row.get("button")),
+            "note": row.get("note") or "",
+            **fact,
         })
         plan = gold_bank(symbol, row, book)
         if plan is not None and key not in state.setdefault("bank_open", {}):
