@@ -29,7 +29,7 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 echo Close the window titled ZEUS Server if it is open.
 echo.
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/04fba20/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/96cdf92/latest"
 powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_engine.py' -OutFile '%CD%\src\zeus3\v19\signals_engine.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_page.py' -OutFile '%CD%\src\zeus3\v19\signals_page.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/desk_rules.py' -OutFile '%CD%\src\zeus3\v19\desk_rules.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/book_amend.py' -OutFile '%CD%\src\zeus3\v19\book_amend.py'"
 if errorlevel 1 (
   echo The new page did not download. You need an internet connection once.
