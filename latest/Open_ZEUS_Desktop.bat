@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title ZEUS
 echo.
-echo ZEUS. This writes the new page, then opens the window.
+echo ZEUS. This writes the new page, opens MetaTrader if it is closed, then opens the window.
 echo.
 
 set "ROOT=%~dp0"
@@ -44,6 +44,38 @@ if errorlevel 1 (
 )
 echo The signals page is the new one. Early chase is in the file.
 echo.
+echo Checking MetaTrader.
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
+if not errorlevel 1 (
+  echo MetaTrader is already open. It was left as it is.
+  goto aftermt5
+)
+echo MetaTrader is not open. Opening it.
+set "TERM="
+if exist "%CD%\ZEUS_TERMINAL_PATH.txt" set /p TERM=<"%CD%\ZEUS_TERMINAL_PATH.txt"
+if defined TERM if exist "!TERM!" goto openmt5
+set "TERM=C:\Users\madex\OneDrive\Desktop\MetaTrader 5 - Copy\terminal64.exe"
+if exist "!TERM!" goto openmt5
+set "TERM=C:\MT5\terminal64.exe"
+if exist "!TERM!" goto openmt5
+set "TERM=%ProgramFiles%\MetaTrader 5\terminal64.exe"
+if exist "!TERM!" goto openmt5
+echo MetaTrader was not found, so it was not opened.
+echo Log into MetaTrader yourself. ZEUS will still open.
+goto aftermt5
+:openmt5
+echo Opening !TERM!
+set "ZEUS3_MT5_TERMINAL_PATH=!TERM!"
+powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
+echo Waiting for MetaTrader.
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..25){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 (
+  echo MetaTrader did not show. Log in yourself. ZEUS will still open.
+) else (
+  echo MetaTrader is open. Log in if it asks.
+)
+:aftermt5
+echo.
 set "ZEUS3_PYTHON=%CD%\runtime\python\python.exe"
 "%ZEUS3_PYTHON%" -c "import webview" >nul 2>&1
 if errorlevel 1 (
@@ -73,6 +105,5 @@ start "ZEUS Server" /D "%CD%" "%ZEUS3_PYTHON%" -u -m zeus3.v19.web
 echo.
 echo The window has closed. ZEUS Server is still running, so orders can continue.
 echo Close the window titled ZEUS Server when you want it to stop.
-echo MetaTrader must stay logged in on this machine.
 pause
 exit /b 0
