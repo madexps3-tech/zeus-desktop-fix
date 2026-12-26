@@ -1490,7 +1490,8 @@ async function trade(chartName, mode){
   const side=snap?snap.side:row.side;
   const entryPx=snap?Number(snap.entry):Number(row.limit_entry!=null?row.limit_entry:row.entry);
   const sentKeys=window._sentKeys||(window._sentKeys={});
-  const sentKey=chartName+"|"+side+"|"+(snap?snap.entry:row.entry)+"|"+(snap?snap.stop:row.stop)+(pyramid?"|ADD":"");
+  const ident=snap?snap.entry:(row.limit_entry!=null?row.limit_entry:row.entry);
+  const sentKey=chartName+"|"+side+"|"+ident+"|"+(snap?snap.stop:row.stop)+(pyramid?"|ADD":"");
   if(!pyramid&&(sentKeys[sentKey]||(!snap&&(row.button===false||row.late||row.state==="LATE")))){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
   if(pyramid&&sentKeys[sentKey]){setStatus("NOT SENT · this add was already sent.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";

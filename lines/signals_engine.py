@@ -7250,6 +7250,71 @@ def settle_rows(
         enforce_desk(symbol, rows, book, bid, ask, spread)
     except Exception:
         pass
+    _show_unfinished_chase(by_name.get("UNFINISHED"), bid, ask, spread)
+
+
+def _show_unfinished_chase(
+    row: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    spread: float,
+) -> None:
+    """A missed unfinished shows the live price while a target still pays 1.5R.
+
+    The stop stays. The limit stays on the original unfinished price. Under 1.5R
+    is not a new price. The first target printing is still a miss.
+    """
+    if not isinstance(row, dict):
+        return
+    if str(row.get("chart") or "") != "UNFINISHED":
+        return
+    if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+        return
+    if row.get("button") is not True:
+        return
+    side = str(row.get("side") or "")
+    if side not in {"BUY", "SELL"} or row.get("entry") is None:
+        return
+    try:
+        original = float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+    except (TypeError, ValueError):
+        return
+    if row.get("limit_entry") is None:
+        row["limit_entry"] = round(original, 5)
+    live = ask if side == "BUY" else bid
+    if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
+        return
+    live = float(live)
+    toward = (side == "BUY" and live > original) or (side == "SELL" and live < original)
+    if not toward or not _left_entry(side, original, stop, bid, ask, spread):
+        return
+    raw_targets = list(row.get("targets") or [])
+    if row.get("target") is not None:
+        raw_targets.insert(0, row.get("target"))
+    chosen = None
+    shown = None
+    for raw in raw_targets:
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if not live_pays(side, live, stop, price):
+            continue
+        chosen = price
+        shown = _r_multiple(live, stop, price)
+        break
+    if chosen is None or shown is None:
+        return
+    row["entry"] = round(live, 5)
+    row["r"] = shown
+    row["chase"] = True
+    note = (
+        f"Missed {round(original, 5)}. Chase {round(live, 5)}. "
+        f"The stop stays {round(stop, 5)}. {round(chosen, 5)} is still {shown}R."
+    )
+    if note not in str(row.get("note") or ""):
+        row["note"] = note
 
 
 def _offer_missed(
