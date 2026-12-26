@@ -205,6 +205,9 @@ td.big{font-size:15px;font-weight:800}
 #newsline .item.high .when{color:#ffb4b4}
 #newsline .empty{font:700 16px Arial,sans-serif;color:#8ea3b8;padding:4px 2px}
 .watchlabel{margin:4px 0 6px;letter-spacing:.08em}
+#mood{float:right;width:340px;margin:0 0 12px 16px;padding:12px 14px;background:#071018;border:1px solid #24384c;border-radius:8px;font:13px Consolas,monospace;line-height:1.45}
+#mood b{display:block;font-size:15px;letter-spacing:.08em;margin-bottom:6px}
+#lanes{clear:both}
 #alerts{max-height:88px;overflow:auto;margin:6px 0}
 .pairq{padding:7px 0;border-top:1px solid #1a2c3c;cursor:pointer}
 .pairq b{display:block;font-size:12px;letter-spacing:.04em}
@@ -271,6 +274,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
     </div>
     <canvas id="cv" width="1100" height="520"></canvas>
     <div id="status" class="muted"></div>
+    <div id="mood"></div>
     <div id="newsline"></div>
     <div class="muted watchlabel">WATCHER</div>
     <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
@@ -1388,7 +1392,33 @@ function orderButtons(r){
   if(held&&now<held.until&&(!r.side||r.side===held.side)) return held.html;
   return "";
 }
+function paintMood(){
+  const box=$("mood");
+  if(!box) return;
+  const name=(PAIRS.find(function(p){return p[0]===symbol})||["",symbol])[1];
+  const day=String((data&&data.day)||"—");
+  const f=(data&&data.flow)||{};
+  const structure=structureWords(data&&data.market);
+  const trend=String((data&&data.price_trend)||"");
+  const hit=String(f.stepping||"—");
+  const q=(data&&data.quote)||{};
+  const bid=Number(q.bid), ask=Number(q.ask);
+  const mid=bid>0&&ask>0?(bid+ask)/2:0;
+  const vah=Number(f.vah), poc=Number(f.poc), val=Number(f.val);
+  let place="";
+  if(mid>0&&vah>0&&poc>0&&val>0){
+    if(mid>vah) place="Price is above value.";
+    else if(mid<val) place="Price is below value.";
+    else if(mid>=poc) place="Price is inside value, above the point of control.";
+    else place="Price is inside value, under the point of control.";
+  }
+  const row=(data&&data.rows||[]).find(function(r){return r.chart===pickedRow});
+  const note=row&&row.note?String(row.note):"";
+  function esc(text){return String(text).replace(/&/g,"\u0026amp;").replace(/</g,"\u003c").replace(/>/g,"\u003e");}
+  box.innerHTML="<b>"+esc(name)+"</b><div>"+esc(day)+"</div><div>"+esc(structure)+(trend?" "+esc(trend):"")+"</div><div>Who is hitting: "+esc(hit)+"</div>"+(place?"<div>"+esc(place)+"</div>":"")+(note?"<div class=\"muted\">"+esc(note)+"</div>":"");
+}
 function paint(){
+  paintMood();
   paintSessions();
   paintRisk();
   paintLanes();
