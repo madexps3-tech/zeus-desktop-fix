@@ -593,8 +593,8 @@ def enforce_desk(
             if (side == "BUY" and live >= first) or (side == "SELL" and live <= first):
                 _refuse(row, "The first target has printed. Not an order.")
                 continue
-            if not engine.either_pays(side, live, stop, ladder[:2]):
-                _refuse(row, "Neither target pays 1.5R from this price. Not an order.")
+            if not engine.either_pays(side, live, stop, ladder[:3]):
+                _refuse(row, "None of the first three targets pay 1.5R from this price. Not an order.")
                 continue
             if already_sent(symbol, chart, side, entry):
                 _refuse(row, "The same signal was already sent.")
@@ -610,7 +610,7 @@ def enforce_desk(
             if str(row.get("state") or "") == "LATE":
                 row["state"] = "READY"
             if len(ladder) > 1 and not engine.live_pays(side, live, stop, first):
-                extra = " The nearest level is under 1.5R. The next one keeps the button. The first target is still the exit."
+                extra = " The nearest level is under 1.5R. A further one keeps the button. The first target is still the exit."
                 note = str(row.get("note") or "")
                 if "keeps the button" not in note:
                     row["note"] = (note + extra).strip()
