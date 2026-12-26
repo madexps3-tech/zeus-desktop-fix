@@ -1391,8 +1391,8 @@ def gold_chase_plan(
 ) -> tuple[str | None, float | None, str]:
     """Market once price has traded $0.50 toward the target. Not a stop, and not a pullback limit.
 
-    The stop stays where it was set. A later price is still a market while one of the
-    first three targets pays 1.5R from that price back to the stop. The first target printing,
+    The stop stays where it was set. A later price is still a market while the first target
+    or the next one pays 1.5R from that price back to the stop. The first target printing,
     or the stop printing, is a miss. A price that has run is not a miss by itself.
     """
     from zeus3.v19.signals_engine import either_pays
@@ -1420,7 +1420,7 @@ def gold_chase_plan(
             return None, None, "the first target has printed"
         if ask_f < entry_f + CHASE:
             return None, None, ""
-        if ordered and either_pays("BUY", ask_f, stop_f, ordered[:3]):
+        if ordered and either_pays("BUY", ask_f, stop_f, ordered[:2]):
             return "MARKET_BUY", None, ""
         if not ordered and ask_f <= entry_f + CHASE_CAP:
             return "MARKET_BUY", None, ""
@@ -1433,7 +1433,7 @@ def gold_chase_plan(
             return None, None, "the first target has printed"
         if bid_f > entry_f - CHASE:
             return None, None, ""
-        if ordered and either_pays("SELL", bid_f, stop_f, ordered[:3]):
+        if ordered and either_pays("SELL", bid_f, stop_f, ordered[:2]):
             return "MARKET_SELL", None, ""
         if not ordered and bid_f >= entry_f - CHASE_CAP:
             return "MARKET_SELL", None, ""
@@ -2354,7 +2354,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
                 if waits.get(symbol) != mark:
                     waits[symbol] = mark
                     if why == "under 1.5R":
-                        say(cfg, label + " " + chart_name.lower() + " is waiting. None of the first three targets pay 1.5R from this price.")
+                        say(cfg, label + " " + chart_name.lower() + " is waiting. Neither target pays 1.5R from this price.")
                     else:
                         say(cfg, label + " " + chart_name.lower() + " is waiting. Price has not traded $0.50 toward the target.")
             return

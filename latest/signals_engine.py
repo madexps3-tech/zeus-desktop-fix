@@ -5598,7 +5598,7 @@ def live_pays(side: str, live: float, stop: float, target: float, floor: float =
 
 
 def either_pays(side: str, live: float, stop: float, targets: list[float], floor: float = 1.5) -> bool:
-    """The first three targets ahead. A near one under the floor does not block a further one."""
+    """The first target or the next one. A first target just under the floor does not block."""
     ahead: list[float] = []
     for raw in targets:
         try:
@@ -5613,7 +5613,7 @@ def either_pays(side: str, live: float, stop: float, targets: list[float], floor
         ahead.sort()
     else:
         ahead.sort(reverse=True)
-    return any(live_pays(side, live, stop, price, floor) for price in ahead[:3])
+    return any(live_pays(side, live, stop, price, floor) for price in ahead[:2])
 
 
 def _left_entry(side: str, entry: float, stop: float, bid: float | None, ask: float | None, spread: float) -> bool:
@@ -7540,13 +7540,13 @@ def _offer_missed(
             row["target_passed"] = True
         return
     if str(row.get("chart")) in {"INTERDAY", "RESPONSIVE"}:
-        if not either_pays(side, live, stop, targets[:3]):
+        if not either_pays(side, live, stop, targets[:2]):
             row["late"] = False
             row["tradeable"] = False
             row["button"] = False
             row["note"] = (
                 f"From {round(live, 5)} the stop stays {round(stop, 5)}. "
-                "None of the first three targets pay 1.5R."
+                "Neither target pays 1.5R."
             )
             return
         row["late"] = False
@@ -7556,7 +7556,7 @@ def _offer_missed(
         row["button"] = True
         row["missed"] = False
         if not live_pays(side, live, stop, first):
-            extra = " The nearest level is under 1.5R. A further one keeps the button. The first target is still the exit."
+            extra = " The nearest level is under 1.5R. The next one keeps the button. The first target is still the exit."
             note = str(row.get("note") or "")
             if "keeps the button" not in note:
                 row["note"] = (note + extra).strip()

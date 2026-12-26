@@ -1499,7 +1499,7 @@ function chasePays(side, live, stop, targets){
   const ahead=targets.filter(price=>side==="BUY"?price>live:price<live).sort((a,b)=>side==="BUY"?a-b:b-a);
   const risk=side==="BUY"?live-stop:stop-live;
   if(!(risk>0)) return false;
-  return ahead.slice(0,3).some(price=>Math.abs(price-live)/risk+1e-9>=1.5);
+  return ahead.slice(0,2).some(price=>Math.abs(price-live)/risk+1e-9>=1.5);
 }
 function chaseLevel(job){
   const flow=(data&&data.flow)||{};
