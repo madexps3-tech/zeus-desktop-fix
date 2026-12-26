@@ -1,10 +1,5 @@
-These five files are the 26 December code. Copy each one over the file of the same name.
-
-signals_engine.py  ->  src\zeus3\v19\signals_engine.py
-signals_page.py    ->  src\zeus3\v19\signals_page.py
-desk_rules.py      ->  src\zeus3\v19\desk_rules.py
-book_amend.py      ->  src\zeus3\v19\book_amend.py
-Open_ZEUS_Desktop.bat stays in the ZEUS folder.
-
-The copies at the top of this GitHub repo are older. Use this latest folder only.
-The engine file must contain the words chase_early.
+Open_ZEUS_Desktop.bat in this folder contains the four page files.
+Put that one file in the ZEUS folder and double-click it.
+It writes signals_engine.py, signals_page.py, desk_rules.py and book_amend.py, then opens the window.
+The other copies in this folder are the same code if you need to look at one file.
+The files at the top of the repo are older. Do not use those.
