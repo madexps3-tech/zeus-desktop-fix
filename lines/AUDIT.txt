@@ -1,0 +1,18 @@
+ZEUS unfinished lines. 26 Dec 2026.
+
+This folder is the chart copy. It is not the old root files.
+
+signals_engine.py
+  bytes 310659
+  sha256 ed34f0cba0739486ca44ba6176600c23ff5b847a5be49b759c292a1709bcf423
+  has Every pair: True
+  has chart_unfinished: True
+  has A swing is not used: True
+
+signals_page.py
+  bytes 277113
+  sha256 ad6ed9d27f58929ecfa8ce95c3277076d9dad3129e000d833cd385b1cd37cdd9
+  calls chart_unfinished: True
+
+The line is the Sierra unfinished high and low. A swing is not used to fill a missing price.
+Euro, yen, gas, and DAX stay blank until Sierra writes a price for them.
