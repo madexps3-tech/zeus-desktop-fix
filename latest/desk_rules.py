@@ -1,0 +1,864 @@
+"""The confirmed desk. A refused row has no button. A shown row is not a win."""
+
+from __future__ import annotations
+
+from typing import Any
+
+_PUSH_HELD: dict[str, dict[str, Any]] = {}
+_EXTREME_LOCK: dict[str, dict[str, Any]] = {}
+_EXTREME_COOL: dict[str, dict[str, Any]] = {}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY"}
+AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
+HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
+RETIRED_CHARTS = {"PRIOR", "BALANCE"}
+
+
+def _engine():
+    from zeus3.v19 import signals_engine as engine
+
+    return engine
+
+
+def book_line(view: dict[str, Any] | None) -> str:
+    """The only book sentences. A missing book is not a flip and it is not chopping."""
+    if not isinstance(view, dict) or not view.get("have"):
+        return ""
+    kind = str(view.get("kind") or "")
+    hit = str(view.get("hit") or "")
+    if kind == "split":
+        return "The 5-second and the 60-second do not agree."
+    if kind == "flip_up":
+        return "Price is pushing up."
+    if kind == "flip_down":
+        return "Price is pushing down."
+    if hit == "BUYERS" and kind == "wall":
+        return "Wall above. Not a buy."
+    if hit == "SELLERS" and kind == "wall":
+        return "Wall below. Not a sell."
+    if hit == "BUYERS":
+        return "Buy coming. Not an order yet."
+    if hit == "SELLERS":
+        return "Sell coming. Not an order yet."
+    return "Price is chopping. Not a trade."
+
+
+def book_place(view: dict[str, Any] | None) -> str:
+    """The same sentence, plus the wall price. The button still uses the short sentence."""
+    line = book_line(view)
+    if not line or not isinstance(view, dict):
+        return line
+    above = line in {"Wall above. Not a buy.", "Price is pushing up.", "Buy coming. Not an order yet."}
+    below = line in {"Wall below. Not a sell.", "Price is pushing down.", "Sell coming. Not an order yet."}
+    price = view.get("thick_ask") if above else view.get("thick_bid") if below else None
+    size = view.get("thick_ask_size") if above else view.get("thick_bid_size") if below else None
+    if not isinstance(price, (int, float)) or isinstance(price, bool):
+        return line
+    shown = format(float(price), ".2f")
+    name = "offer" if above else "bid"
+    if isinstance(size, (int, float)) and not isinstance(size, bool) and float(size) > 0:
+        amount = format(float(size), ".0f") if float(size) >= 10 else format(float(size), ".1f")
+        return line + " The " + name + " is " + shown + ", " + amount + " resting."
+    return line + " The " + name + " is " + shown + "."
+
+
+_BUY_BLOCK = {
+    "Price is pushing down.",
+    "Wall above. Not a buy.",
+    "Sell coming. Not an order yet.",
+    "Price is chopping. Not a trade.",
+    "The 5-second and the 60-second do not agree.",
+}
+_SELL_BLOCK = {
+    "Price is pushing up.",
+    "Wall below. Not a sell.",
+    "Buy coming. Not an order yet.",
+    "Price is chopping. Not a trade.",
+    "The 5-second and the 60-second do not agree.",
+}
+
+
+def gold_note_only(symbol: str, chart: str, line: str) -> bool:
+    """Gold push keeps a wall and a clock disagreement. They do not take that button off. Extreme reads them."""
+    if symbol != GOLD or not line:
+        return False
+    if chart == "PUSH" and (line in WALL_NOTE or line == CLOCK_NOTE):
+        return True
+    return False
+
+
+def line_blocks(side: str, line: str) -> str:
+    """The sentence that keeps this side's button off. No sentence means the book was not read."""
+    if side == "BUY" and line in _BUY_BLOCK:
+        return line
+    if side == "SELL" and line in _SELL_BLOCK:
+        return line
+    return ""
+
+
+GOLD = "XAUUSD"
+WALL_NOTE = {"Wall above. Not a buy.", "Wall below. Not a sell."}
+CLOCK_NOTE = "The 5-second and the 60-second do not agree."
+_HELD_LINE: dict[str, dict[str, str]] = {}
+
+
+def held_line(symbol: str, line: str) -> str:
+    """The line that can move a button. A new sentence has to come back once. One fast tick does not."""
+    slot = _HELD_LINE.setdefault(symbol, {"last": "", "held": ""})
+    if not line:
+        slot["last"] = ""
+        slot["held"] = ""
+        return ""
+    if line == slot.get("last"):
+        slot["held"] = line
+    else:
+        slot["last"] = line
+    return str(slot.get("held") or "")
+
+
+def _saved_view(symbol: str, book: dict[str, Any] | None, bid: float | None, ask: float | None) -> dict[str, Any]:
+    """One read of the book. A second read of the same prices is not a new flip."""
+    ready = book.get("depth_view") if isinstance(book, dict) else None
+    if isinstance(ready, dict) and "kind" in ready:
+        return ready
+    view = _engine().depth_state(symbol, book, bid, ask)
+    if isinstance(book, dict):
+        book["depth_view"] = view
+    return view
+
+
+def manage_target(
+    symbol: str,
+    side: str,
+    entry: float,
+    bid: float | None,
+    ask: float | None,
+    book: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """At a thick wall the price has reached, bank. This does not move the target."""
+    engine = _engine()
+    ready = book.get("depth_view") if isinstance(book, dict) else None
+    view = ready if isinstance(ready, dict) and ready.get("rows") else engine.depth_state(symbol, book, bid, ask)
+    if not view.get("have") or side not in {"BUY", "SELL"}:
+        return {"do": "none"}
+    try:
+        price = float(bid if side == "BUY" else ask)
+        float(entry)
+    except (TypeError, ValueError):
+        return {"do": "none"}
+    if price <= 0:
+        return {"do": "none"}
+    rows = [row for row in (view.get("rows") or []) if isinstance(row, tuple) and len(row) >= 3]
+    pad = float(engine.PIP.get(symbol, 0.0) or 0.0) * 2.0
+    if side == "BUY":
+        sizes = [row[2] for row in rows if row[2] > 0]
+        walls = sorted(row[0] for row in rows if sizes and row[0] >= price - pad and row[2] >= max(sizes) * 0.5)
+    else:
+        sizes = [row[1] for row in rows if row[1] > 0]
+        walls = sorted((row[0] for row in rows if sizes and row[0] <= price + pad and row[1] >= max(sizes) * 0.5), reverse=True)
+    if not walls:
+        return {"do": "none"}
+    first = float(walls[0])
+    reached = abs(price - first) <= max(pad, 1e-6)
+    if reached and str(view.get("kind") or "") == "wall":
+        return {"do": "bank", "at": first}
+    return {"do": "none"}
+
+
+def book_fact(
+    symbol: str,
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    side: str = "",
+    entry: float | None = None,
+    target: float | None = None,
+) -> dict[str, Any]:
+    engine = _engine()
+    view = engine.depth_state(symbol, book, bid, ask)
+    thin = None
+    if view.get("have") and side in {"BUY", "SELL"} and entry is not None and target is not None:
+        thin = engine._path_thin(view, side, float(entry), float(target))
+    source = book if isinstance(book, dict) else {}
+    return {
+        "line": book_line(view),
+        "kind": "missing" if not view.get("have") else str(view.get("kind") or ""),
+        "hit": "" if not view.get("have") else str(view.get("hit") or ""),
+        "delta_5s": source.get("delta_5s"),
+        "delta_60s": source.get("delta_60s"),
+        "thick_bid": view.get("thick_bid"),
+        "thick_bid_size": view.get("thick_bid_size"),
+        "thick_ask": view.get("thick_ask"),
+        "thick_ask_size": view.get("thick_ask_size"),
+        "path_thin": thin,
+    }
+
+
+def _price(book: dict[str, Any] | None, name: str) -> float | None:
+    try:
+        value = float((book or {}).get(name))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _prices(row: dict[str, Any]) -> tuple[float, float, float] | None:
+    try:
+        entry = float(row["entry"])
+        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row["stop"])
+        target = row.get("target")
+        if target is None:
+            target = (row.get("targets") or [None])[0]
+        target = float(target)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return entry, stop, target
+
+
+def _at_extreme(symbol: str, price: float, level: float | None) -> bool:
+    """Close enough to the unfinished price for this symbol's own minimum stop to fit."""
+    engine = _engine()
+    if level is None:
+        return False
+    room = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    return room > 0 and abs(float(price) - float(level)) <= room + 1e-9
+
+
+def _near(symbol: str, price: float, level: float | None) -> bool:
+    engine = _engine()
+    if level is None:
+        return False
+    step = float(engine.PIP.get(symbol, 0.0) or 0.0) * 5.0
+    return step > 0 and abs(float(price) - float(level)) <= step + 1e-9
+
+
+def _minimum(symbol: str, entry: float, stop: float) -> bool:
+    engine = _engine()
+    floor = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    return floor > 0 and abs(entry - stop) + 1e-9 < floor
+
+
+def _refuse(row: dict[str, Any], text: str) -> None:
+    row["button"] = False
+    row["tradeable"] = False
+    row["auto_order"] = False
+    if str(row.get("state") or "") not in {"OPEN", "LATE", "SHOWN"}:
+        row["state"] = "SHOWN"
+    note = str(row.get("note") or "")
+    if text not in note:
+        row["note"] = (note + " " + text).strip()
+
+
+def _put(rows: list[dict[str, Any]], made: dict[str, Any]) -> None:
+    chart = str(made.get("chart") or "")
+    for index, row in enumerate(rows):
+        if str(row.get("chart") or "") == chart:
+            rows[index] = made
+            return
+    rows.append(made)
+
+
+def _on_this_chart(symbol: str, side: str, entry: float, risk: float, book: dict[str, Any] | None) -> list[float]:
+    """A target at least 1.5R. The unfinished price when that clears it, otherwise the next swing that does."""
+    engine = _engine()
+    chosen, _nearest, _kind = engine._ahead_target(symbol, side, entry, risk, book)
+    if chosen is None:
+        return []
+    return [round(float(chosen), 5)]
+
+
+def _extreme(
+    symbol: str,
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    spread: float,
+    market: str,
+) -> dict[str, Any]:
+    """Written once. A higher or lower print does not make another one. The next one on that side waits until price has left and come back."""
+    engine = _engine()
+    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
+        return engine._wait("EXTREME", "No live price. Not a trade.", market)
+    mid = (float(bid) + float(ask)) / 2.0
+    floor = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    high = _price(book, "unfinished_high")
+    low = _price(book, "unfinished_low")
+    lock = _EXTREME_LOCK.get(symbol)
+    if isinstance(lock, dict) and floor > 0:
+        level = float(lock["level"])
+        side = str(lock["side"])
+        stop = float(lock["stop"])
+        failed = (side == "SELL" and mid > stop) or (side == "BUY" and mid < stop)
+        left = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        if failed:
+            _EXTREME_LOCK.pop(symbol, None)
+            _EXTREME_COOL[symbol] = {"side": side, "level": level}
+            lock = None
+        elif left:
+            _EXTREME_LOCK.pop(symbol, None)
+            lock = None
+    cool = _EXTREME_COOL.get(symbol)
+    if isinstance(cool, dict) and floor > 0:
+        level = float(cool["level"])
+        side = str(cool["side"])
+        away = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        if away:
+            _EXTREME_COOL.pop(symbol, None)
+            cool = None
+    cooled = str(cool.get("side")) if isinstance(cool, dict) else ""
+    if not isinstance(lock, dict) and floor > 0:
+        near_low = low is not None and 0 <= mid - float(low) <= floor + 1e-9 and cooled != "BUY"
+        near_high = high is not None and 0 <= float(high) - mid <= floor + 1e-9 and cooled != "SELL"
+        if near_low and near_high:
+            if abs(mid - float(low)) <= abs(float(high) - mid):
+                near_high = False
+            else:
+                near_low = False
+        if near_low and low is not None:
+            level = float(low)
+            lock = {"side": "BUY", "level": level, "entry": level, "stop": level - floor}
+            _EXTREME_LOCK[symbol] = lock
+        elif near_high and high is not None:
+            level = float(high)
+            lock = {"side": "SELL", "level": level, "entry": level, "stop": level + floor}
+            _EXTREME_LOCK[symbol] = lock
+    if not isinstance(lock, dict):
+        return engine._wait("EXTREME", "Waiting for the unfinished high or the unfinished low. Not a trade.", market)
+    side = str(lock["side"])
+    level = float(lock["level"])
+    entry = float(lock["entry"])
+    stop = float(lock["stop"])
+    risk = abs(entry - stop)
+    chosen, nearest, _kind = engine._ahead_target(symbol, side, entry, risk, book)
+    held = str((book or {}).get("_held_line") or "")
+    pushed = (side == "BUY" and held == "Price is pushing up.") or (
+        side == "SELL" and held == "Price is pushing down."
+    )
+    view_line = book_line(engine.depth_state(symbol, book, bid, ask)) if isinstance(book, dict) else ""
+    wall_line = "Wall below. Not a sell." if side == "SELL" else "Wall above. Not a buy."
+    wall = held == wall_line or view_line == wall_line
+    button = chosen is not None
+    shown = chosen if chosen is not None else nearest
+    text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it. Auto does not send. The limit and the market stay."
+    if chosen is None:
+        if shown is None:
+            text += " The first target is under 1.5R. Not a trade."
+        else:
+            near_r = abs(float(shown) - entry) / risk if risk > 0 else 0.0
+            text += (
+                " The nearest price is "
+                + format(round(float(shown), 5), ".5f")
+                + " "
+                + format(round(near_r, 2), ".2f")
+                + "R. The first target is under 1.5R. Not a trade."
+            )
+    elif wall:
+        text += " " + wall_line + " Auto does not send."
+    elif symbol == GOLD and (held == CLOCK_NOTE or view_line == CLOCK_NOTE):
+        text += " " + CLOCK_NOTE + " Auto does not send."
+    elif pushed:
+        text += " The book has pushed. Auto does not send."
+    ratio = None if shown is None or risk <= 0 else round(abs(float(shown) - entry) / risk, 2)
+    return {
+        "chart": "EXTREME",
+        "side": side,
+        "reason": "EXTREME",
+        "r": ratio,
+        "decision": "—",
+        "note": text,
+        "book_line": held,
+        "state": "READY" if button else "SHOWN",
+        "tradeable": button,
+        "button": button,
+        "auto_order": False,
+        "entry": round(entry, 5),
+        "limit_entry": round(entry, 5),
+        "stop": round(stop, 5),
+        "risk_stop": round(stop, 5),
+        "target": None if shown is None else round(float(shown), 5),
+        "targets": [] if not button or shown is None else [round(float(shown), 5)],
+        "market": market,
+        "score_on": "M1",
+        "zone": round(level, 5),
+    }
+
+
+def _hold_push(
+    symbol: str,
+    live: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    spread: float,
+) -> dict[str, Any] | None:
+    engine = _engine()
+    if isinstance(live, dict) and live.get("side") and live.get("entry") is not None:
+        _PUSH_HELD[symbol] = dict(live)
+        return dict(live)
+    held = _PUSH_HELD.get(symbol)
+    if not isinstance(held, dict) or not held.get("side") or held.get("entry") is None:
+        return None
+    side = str(held.get("side") or "")
+    try:
+        entry = float(held["entry"])
+        stop = float(held.get("risk_stop") if held.get("risk_stop") is not None else held["stop"])
+        target = float(held.get("target"))
+    except (TypeError, ValueError):
+        _PUSH_HELD.pop(symbol, None)
+        return None
+    if engine._first_printed(side, target, bid, ask) or engine._left_entry(side, entry, stop, bid, ask, spread):
+        _PUSH_HELD.pop(symbol, None)
+        return None
+    if engine._stop_was_traded(held, bid, ask):
+        _PUSH_HELD.pop(symbol, None)
+        return None
+    return dict(held)
+
+
+def already_sent(symbol: str, chart: str, side: str, entry: float) -> bool:
+    engine = _engine()
+    try:
+        import json
+
+        state = json.loads(engine.STATE.read_text(encoding="utf-8"))
+    except (OSError, Exception):
+        return False
+    sent = state.get("sent_keys") if isinstance(state.get("sent_keys"), dict) else {}
+    return "|".join((str(symbol), str(chart), str(side), str(round(float(entry), 5)))) in sent
+
+
+def remember_send(symbol: str, chart: str, side: str, entry: float) -> bool:
+    """True when this is the first send. False when the same signal was already sent."""
+    engine = _engine()
+    state = engine._load_state()
+    sent = state.setdefault("sent_keys", {})
+    key = "|".join((str(symbol), str(chart), str(side), str(round(float(entry), 5))))
+    if key in sent:
+        return False
+    from datetime import datetime, timezone
+
+    sent[key] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    engine._save_state(state)
+    return True
+
+
+def enforce_desk(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    spread: float,
+) -> None:
+    engine = _engine()
+    if isinstance(book, dict):
+        live = book_line(_saved_view(symbol, book, bid, ask))
+        book["_live_line"] = live
+        book["_held_line"] = held_line(symbol, live)
+    market = next((str(row.get("market") or "") for row in rows if row.get("market")), "")
+    intra = next((row for row in rows if str(row.get("chart") or "") == "INTRADAY"), None)
+    live_push = intra if isinstance(intra, dict) and (intra.get("push") or str(intra.get("reason") or "") == "PUSH") else None
+    held = _hold_push(symbol, live_push, bid, ask, spread)
+    if isinstance(held, dict) and held.get("side"):
+        push = dict(held)
+        push["chart"] = "PUSH"
+        push["reason"] = "PUSH"
+        push["push"] = True
+        push["tradeable"] = False
+        push["auto_order"] = False
+        push["market"] = market or push.get("market") or ""
+        prices = _prices(push)
+        multiple = None
+        if prices is not None and abs(prices[0] - prices[1]) > 0:
+            multiple = abs(prices[2] - prices[0]) / abs(prices[0] - prices[1])
+        tight = prices is not None and _minimum(symbol, prices[0], prices[1])
+        under = multiple is None or multiple + 1e-9 < engine.BUTTON_R
+        push["button"] = False
+        push["state"] = "SHOWN"
+        if tight:
+            push["note"] = "The stop is under the minimum. Not a trade."
+        elif under:
+            push["note"] = "Price is chopping. Not a trade." if str(market).upper() == "RANGE" else "The next swing is under 1.5R. Not a trade."
+        else:
+            push["button"] = True
+            push["tradeable"] = True
+            push["auto_order"] = True
+            push["state"] = "READY"
+            push["note"] = "Close back out of a middle swing. The stop is the wick."
+        push["book_line"] = book_line(engine.depth_state(symbol, book, bid, ask))
+        _put(rows, push)
+    else:
+        _put(rows, engine._wait("PUSH", "No close back out of a middle swing. Not a trade.", market))
+    _put(rows, _extreme(symbol, book, bid, ask, spread, market))
+    extreme = next((row for row in rows if str(row.get("chart") or "") == "EXTREME"), None)
+    extreme_live = (
+        isinstance(extreme, dict)
+        and bool(extreme.get("button"))
+        and str(extreme.get("side") or "") in {"BUY", "SELL"}
+    )
+    for row in rows:
+        chart = str(row.get("chart") or "")
+        if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+            row["button"] = False
+            row["auto_order"] = False
+            continue
+        if row.get("chase_early"):
+            row["button"] = False
+            row["tradeable"] = False
+            row["auto_order"] = False
+            row["state"] = "SHOWN"
+            continue
+        if chart in RETIRED_CHARTS:
+            row["button"] = False
+            row["tradeable"] = False
+            row["auto_order"] = False
+            if row.get("side") and str(row.get("state") or "") in {"READY", "HIGH RISK"}:
+                row["state"] = "SHOWN"
+            note = str(row.get("note") or "")
+            if row.get("side") and "Not an order" not in note and "Not a trade" not in note:
+                row["note"] = (note + " Not an order.").strip()
+            continue
+        if chart not in ORDER_CHARTS or chart in {"EXTREME", "PUSH"}:
+            if chart not in ORDER_CHARTS:
+                row["button"] = False
+                row["auto_order"] = False
+            continue
+        if chart == "ICEBERG" and symbol not in engine.ICE_ONLY:
+            _refuse(row, "Iceberg is only gold, oil, Nasdaq, and natural gas.")
+            continue
+        if chart not in HOLD_BUTTONS and (row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE"):
+            _refuse(row, "Entry is late. Not an order.")
+            continue
+        if not row.get("side") or row.get("entry") is None:
+            row["button"] = False
+            row["auto_order"] = False
+            continue
+        prices = _prices(row)
+        if prices is None:
+            _refuse(row, "Not a trade.")
+            continue
+        entry, stop, target = prices
+        if symbol == "XAUUSD" and chart in {"INTERDAY", "RESPONSIVE"} and _minimum(symbol, entry, stop):
+            _refuse(row, "The stop is under $2. Not a trade.")
+            continue
+        if symbol == "XAUUSD" and chart != "SCALP" and _minimum(symbol, entry, stop):
+            wick = abs(float(entry) - float(stop))
+            if not (chart == "UNFINISHED" and wick + 1e-9 < 1.70):
+                side_now = str(row.get("side") or "")
+                stop = engine._gold_stop(side_now, entry, stop)
+                row["stop"] = stop
+                if row.get("risk_stop") is not None:
+                    row["risk_stop"] = stop
+                if chart == "UNFINISHED":
+                    row["wick_half"] = True
+                    text = "The wick stop was at least $1.70 and inside $2. The stop is $2."
+                else:
+                    text = "The wick stop was inside $2. The stop is $2."
+                note = str(row.get("note") or "")
+                if text not in note:
+                    row["note"] = (note + " " + text).strip()
+        risk = abs(entry - stop)
+        if not (symbol == "XAUUSD" and chart == "SCALP") and _minimum(symbol, entry, stop):
+            _refuse(row, "The stop is under the minimum. Not a trade.")
+            continue
+        if chart in HOLD_BUTTONS:
+            side = str(row.get("side") or "")
+            live = ask if side == "BUY" else bid
+            if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
+                live = entry
+            else:
+                live = float(live)
+            ladder: list[float] = []
+            for raw in list(row.get("targets") or []) + [row.get("target")]:
+                try:
+                    price = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if side == "BUY" and not price > entry:
+                    continue
+                if side == "SELL" and not (0 < price < entry):
+                    continue
+                if any(abs(price - kept) <= 1e-8 for kept in ladder):
+                    continue
+                ladder.append(price)
+            if side == "BUY":
+                ladder.sort()
+            else:
+                ladder.sort(reverse=True)
+            if not ladder:
+                _refuse(row, "Not a trade.")
+                continue
+            first = ladder[0]
+            if (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop):
+                _refuse(row, "The stop has printed. Not an order.")
+                continue
+            if (side == "BUY" and live >= first) or (side == "SELL" and live <= first):
+                _refuse(row, "The first target has printed. Not an order.")
+                continue
+            if not engine.either_pays(side, live, stop, ladder[:2]):
+                _refuse(row, "Neither target pays 1.5R from this price. Not an order.")
+                continue
+            if already_sent(symbol, chart, side, entry):
+                _refuse(row, "The same signal was already sent.")
+                continue
+            row["target"] = round(first, 5)
+            row["targets"] = [round(price, 5) for price in ladder]
+            row["next"] = None
+            row["r"] = round(abs(first - entry) / risk, 2) if risk > 0 else None
+            row["late"] = False
+            row["missed"] = False
+            row["tradeable"] = True
+            row["button"] = True
+            if str(row.get("state") or "") == "LATE":
+                row["state"] = "READY"
+            if len(ladder) > 1 and not engine.live_pays(side, live, stop, first):
+                extra = " The nearest level is under 1.5R. The next one keeps the button. The first target is still the exit."
+                note = str(row.get("note") or "")
+                if "keeps the button" not in note:
+                    row["note"] = (note + extra).strip()
+            row["auto_order"] = chart in AUTO_CHARTS
+            continue
+        floor = 1.5 if chart == "SCALP" and symbol == "XAUUSD" else (engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R)
+        side = str(row.get("side") or "")
+        ladder: list[float] = []
+        raw_levels = list(row.get("targets") or [])
+        if row.get("target") is not None:
+            raw_levels.append(row.get("target"))
+        for raw in raw_levels:
+            try:
+                price = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if side == "BUY" and not price > entry:
+                continue
+            if side == "SELL" and not (0 < price < entry):
+                continue
+            if any(abs(price - kept) <= 1e-8 for kept in ladder):
+                continue
+            ladder.append(price)
+        if side == "BUY":
+            ladder.sort()
+        else:
+            ladder.sort(reverse=True)
+        picked = None
+        if risk > 0:
+            for price in ladder:
+                if abs(price - entry) / risk + 1e-9 >= floor:
+                    picked = price
+                    break
+        if picked is not None:
+            target = picked
+            further = [
+                round(price, 5)
+                for price in ladder
+                if (price > picked if side == "BUY" else price < picked)
+            ]
+            row["target"] = round(picked, 5)
+            row["targets"] = [round(picked, 5)] + further
+            row["r"] = round(abs(picked - entry) / risk, 2)
+            if ladder and abs(ladder[0] - picked) > 1e-8:
+                word = "1R" if chart == "SCALP" else "1.5R"
+                row["note"] = (
+                    str(row.get("note") or "")
+                    + " The nearest level is under "
+                    + word
+                    + ". The target is the next one, "
+                    + format(round(picked, 5), ".5f")
+                    + "."
+                ).strip()
+        reward = abs(target - entry)
+        if risk <= 0 or reward / risk + 1e-9 < floor:
+            _refuse(row, "The first target is under 1R. Not a trade." if chart == "SCALP" else "The first target is under 1.5R. Not a trade.")
+            continue
+        if chart == "RESPONSIVE":
+            if extreme_live and str((extreme or {}).get("side") or "") != str(row.get("side") or ""):
+                _refuse(row, "The other side is still pushing. Not an order.")
+                continue
+            if (
+                extreme_live
+                and isinstance(extreme, dict)
+                and str(extreme.get("side") or "") == str(row.get("side") or "")
+                and extreme.get("entry") is not None
+                and _near(symbol, float(extreme["entry"]), entry)
+            ):
+                _refuse(row, "The extreme row has this price. Not an order.")
+                continue
+            if row.get("high_risk") and "Bank the first target." not in str(row.get("note") or ""):
+                row["note"] = (str(row.get("note") or "") + " Bank the first target.").strip()
+        if already_sent(symbol, chart, str(row.get("side") or ""), entry):
+            _refuse(row, "The same signal was already sent.")
+            continue
+        row["button"] = True
+        if not (chart == "EXTREME" and row.get("auto_order") is False):
+            row["auto_order"] = chart in AUTO_CHARTS
+    live = str(book.get("_live_line") or "") if isinstance(book, dict) else ""
+    confirmed = str(book.get("_held_line") or "") if isinstance(book, dict) else ""
+    for row in rows:
+        chart = str(row.get("chart") or "")
+        if chart not in ORDER_CHARTS or not row.get("button"):
+            continue
+        if row.get("book_scalp"):
+            continue
+        if str(row.get("chart") or "") == "ICEBERG":
+            continue
+        side = str(row.get("side") or "")
+        if confirmed:
+            blocked = line_blocks(side, confirmed)
+        elif live:
+            blocked = line_blocks(side, live) or "The book is changing. Not an order yet."
+        else:
+            blocked = ""
+        if chart in {"EXTREME", "UNFINISHED"} and blocked:
+            row["auto_order"] = False
+            extra = blocked + " Auto does not send. A market or a limit is still your choice."
+            note = str(row.get("note") or "")
+            if "still your choice" not in note:
+                row["note"] = (note + " " + extra).strip()
+            continue
+        if blocked in {"Price is pushing up.", "Price is pushing down."} or (
+            not confirmed and live in {"Price is pushing up.", "Price is pushing down."}
+        ):
+            row["auto_order"] = False
+            extra = "Price is pushing. The button stays. This can be a reentry. Auto does not send."
+            note = str(row.get("note") or "")
+            if "This can be a reentry." not in note:
+                row["note"] = (note + " " + extra).strip()
+            continue
+        if blocked and gold_note_only(symbol, chart, blocked):
+            if blocked in WALL_NOTE:
+                extra = "Wall above. The buy stays." if side == "BUY" else "Wall below. The sell stays."
+            elif blocked == CLOCK_NOTE:
+                extra = CLOCK_NOTE + " The trade stays."
+            else:
+                extra = blocked
+            note = str(row.get("note") or "")
+            if extra not in note:
+                row["note"] = (note + " " + extra).strip()
+            continue
+        if blocked and chart in HOLD_BUTTONS:
+            row["auto_order"] = False
+            continue
+        if blocked:
+            _refuse(row, blocked)
+    _session_gate(symbol, rows, book)
+    try:
+        from zeus3.v19.book_amend import apply_gates
+
+        apply_gates(symbol, rows, book, bid, ask, spread)
+    except Exception:
+        pass
+    rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
+
+
+def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] | None) -> None:
+    """The day turns the wrong row off. A loud minute turns a quick row off. The stop is not widened."""
+    day = str(book.get("day") or "") if isinstance(book, dict) else ""
+    loud = None
+    if isinstance(book, dict):
+        try:
+            loud = float(book.get("_loud_bar"))
+        except (TypeError, ValueError):
+            loud = None
+        if loud is not None and loud <= 0:
+            loud = None
+    for row in rows:
+        if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+            continue
+        chart = str(row.get("chart") or "")
+        if chart == "INTRADAY":
+            _refuse(row, "Intraday is not the order. Interday holds it.")
+            continue
+        if day == "BALANCE" and chart in {"INTERDAY", "LEAVE"} and row.get("button"):
+            _refuse(row, "Balance day. This row stays off.")
+        elif day in {"TREND UP", "TREND DOWN"} and chart in {"SCALP", "RESPONSIVE"} and row.get("button"):
+            _refuse(row, "Trend day. This row stays off.")
+        if chart not in {"SCALP", "EXTREME", "RESPONSIVE"} or not row.get("button") or loud is None:
+            continue
+        try:
+            entry = float(row.get("entry"))
+            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        if abs(entry - stop) + 1e-9 < loud:
+            _refuse(row, "The last minute is bigger than the stop. Not a trade.")
+
+
+def log_desk(
+    state: dict[str, Any],
+    symbol: str,
+    rows: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+    now: str,
+) -> None:
+    """Shown is not a result. Auto is the paper order. The book is the line, not a zero."""
+    engine = _engine()
+    shown = state.setdefault("shown_keys", {})
+    autos = state.setdefault("auto_keys", {})
+    auto_open: dict[str, dict[str, Any]] = state.setdefault("auto_open", {})
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None:
+            continue
+        try:
+            entry = round(float(row["entry"]), 5)
+            stop = round(float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop")), 5)
+        except (TypeError, ValueError):
+            continue
+        chart = str(row.get("chart") or "")
+        side = str(row.get("side") or "")
+        target = row.get("target")
+        try:
+            target_num = None if target is None else float(target)
+        except (TypeError, ValueError):
+            target_num = None
+        fact = book_fact(symbol, book, bid, ask, side, entry, target_num)
+        key = "|".join((now[:10], symbol, chart, side, str(entry), str(stop)))
+        if key not in shown:
+            shown[key] = now
+            engine._append({
+                "event": "SHOWN",
+                "book": "shown",
+                "symbol": symbol,
+                "at": now,
+                "chart": chart,
+                "side": side,
+                "entry": entry,
+                "stop": stop,
+                "target": target,
+                "r": row.get("r"),
+                "note": row.get("note") or "",
+                "button": bool(row.get("button")),
+                **fact,
+            })
+        if not row.get("auto_order"):
+            continue
+        if key in autos:
+            opened = auto_open.get(key)
+            if isinstance(opened, dict):
+                opened["book_last"] = fact
+            continue
+        autos[key] = now
+        stored = {
+            "symbol": symbol,
+            "chart": chart,
+            "reason": row.get("reason"),
+            "side": side,
+            "entry": entry,
+            "stop": stop,
+            "target": target,
+            "targets": row.get("targets"),
+            "r": row.get("r"),
+            "time": str(row.get("time") or now),
+            "opened": now,
+            "market": str(row.get("market") or "").strip() or "not read",
+            "book_last": fact,
+        }
+        auto_open[key] = stored
+        engine._append({
+            "event": "AUTO",
+            "book": "auto",
+            "order": "paper",
+            "symbol": symbol,
+            "at": now,
+            **{name: stored[name] for name in ("chart", "side", "entry", "stop", "target", "r")},
+            **fact,
+        })
