@@ -29,7 +29,7 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 echo Close the window titled ZEUS Server if it is open.
 echo.
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/5e75c8694534b8e7f9d21386b643188538dfe14e/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/25d16acbc9a14aaf95ca09e6ee2ec0b5a9866c32/latest"
 powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_engine.py' -OutFile '%CD%\src\zeus3\v19\signals_engine.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_page.py' -OutFile '%CD%\src\zeus3\v19\signals_page.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/desk_rules.py' -OutFile '%CD%\src\zeus3\v19\desk_rules.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/book_amend.py' -OutFile '%CD%\src\zeus3\v19\book_amend.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/private_book.py' -OutFile '%CD%\src\zeus3\v19\private_book.py'"
 if errorlevel 1 (
   echo The new page did not download. You need an internet connection once.
@@ -43,6 +43,12 @@ if errorlevel 1 (
   exit /b 2
 )
 findstr /C:"The old touch is off" "%CD%\src\zeus3\v19\signals_engine.py" >nul
+if errorlevel 1 (
+  echo The download was not the new page.
+  pause
+  exit /b 2
+)
+findstr /C:"def check_signal" "%CD%\src\zeus3\v19\signals_engine.py" >nul
 if errorlevel 1 (
   echo The download was not the new page.
   pause
