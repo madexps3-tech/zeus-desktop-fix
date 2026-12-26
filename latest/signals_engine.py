@@ -28,17 +28,22 @@ PIP = {
     "NG-C": 0.01,
     "GER40": 1.0,
 }
-# A ladder scalp. The near and far distance are that market's own. Not gold's dollars on oil.
+# A ladder scalp. Bitcoin is the only one still written, and only as a limit in front of
+# the wall. Gold, oil and Nasdaq stay in the map so an open log can finish. They do not open a new one.
 DOM_RANGE = {
     "XAUUSD": (1.0, 3.0),
     "WTI": (0.10, 0.30),
     "NAS100": (10.0, 30.0),
+    "BTCUSD": (100.0, 300.0),
 }
+# The touch into the wall is finished on these. The loss was the same on all three.
+DOM_RETIRED = {"XAUUSD", "WTI", "NAS100"}
 # After a stop, the same side is not written again inside this distance for 5 minutes.
 DOM_COOL = {
     "XAUUSD": 2.0,
     "WTI": 0.30,
     "NAS100": 30.0,
+    "BTCUSD": 200.0,
 }
 DOM_COOL_SECONDS = 300
 GOLD_MIN_STOP = 2.0
@@ -4704,11 +4709,14 @@ def _sweep_row(
 
 
 def gold_dom_setup(symbol: str, book: dict[str, Any] | None, bid: Any, ask: Any, spread: Any, reason: dict[str, str] | None = None) -> dict[str, Any] | None:
-    """A ladder scalp on gold, oil, or Nasdaq. The distance is that market's own, and only at 1R. Not an order."""
+    """Bitcoin only. A limit one step in front of a thick price, after price has come off it. Not an order."""
     def idle(text: str) -> None:
         if reason is not None:
             reason["text"] = text
 
+    if symbol in DOM_RETIRED:
+        idle("The old touch is off. It was taken while the wall was being hit. Not logged.")
+        return None
     band = DOM_RANGE.get(symbol)
     if band is None or not isinstance(book, dict):
         return None
@@ -4748,8 +4756,11 @@ def gold_dom_setup(symbol: str, book: dict[str, Any] | None, bid: Any, ask: Any,
     if not levels:
         idle("The ladder file has no prices.")
         return None
-    buy = _dom_side("BUY", ask_f, pad, levels, near, far)
-    sell = _dom_side("SELL", bid_f, pad, levels, near, far)
+    front = float(PIP.get(symbol, 0.0) or 0.0)
+    if front <= 0:
+        return None
+    buy = _dom_side("BUY", ask_f, pad, levels, near, far, front=front)
+    sell = _dom_side("SELL", bid_f, pad, levels, near, far, front=front)
     if buy and sell:
         buy_size = float(buy.get("size") or 0)
         sell_size = float(sell.get("size") or 0)
@@ -4763,7 +4774,7 @@ def gold_dom_setup(symbol: str, book: dict[str, Any] | None, bid: Any, ask: Any,
     else:
         chosen = buy or sell
     if chosen is None:
-        idle("No size inside this market's own distance.")
+        idle("Price has not come off a thick wall, or the next thick price does not pay 1.5R. Not logged.")
         return None
     longer = book.get("delta_60s")
     short = book.get("delta_5s")
@@ -4778,6 +4789,25 @@ def gold_dom_setup(symbol: str, book: dict[str, Any] | None, bid: Any, ask: Any,
     return chosen
 
 
+def _next_thick(levels: list[tuple[float, float, float]], side: str, lo: float, hi: float) -> tuple[float, float] | None:
+    """The nearest price in the band that still holds at least half of the largest size on its side."""
+    if side == "BUY":
+        pool = [row for row in levels if lo <= row[0] <= hi and row[2] > 0]
+        if not pool:
+            return None
+        biggest = max(row[2] for row in pool)
+        thick = [row for row in pool if row[2] + 1e-9 >= biggest * 0.5]
+        price, _bid, size = min(thick, key=lambda row: row[0])
+        return price, size
+    pool = [row for row in levels if lo <= row[0] <= hi and row[1] > 0]
+    if not pool:
+        return None
+    biggest = max(row[1] for row in pool)
+    thick = [row for row in pool if row[1] + 1e-9 >= biggest * 0.5]
+    price, size, _ask = max(thick, key=lambda row: row[0])
+    return price, size
+
+
 def _dom_side(
     side: str,
     entry: float,
@@ -4785,43 +4815,69 @@ def _dom_side(
     levels: list[tuple[float, float, float]],
     near: float,
     far: float,
+    *,
+    front: float = 0.0,
 ) -> dict[str, Any] | None:
-    """The holding size, a thin book in front, and a target inside this market's own distance."""
+    """Limit one step in front of the thick price, and only after price has come off it.
+
+    The touch is not a trade. The size has to still be there. The target is the next
+    thick price, and it has to pay 1.5R after the spread. Nothing here is sent.
+    """
+    if front <= 0:
+        return None
     hold = near * 2.0
+    live = entry
     if side == "BUY":
-        holding = [row for row in levels if entry - hold <= row[0] < entry and row[1] > 0]
+        holding = [row for row in levels if live - hold <= row[0] < live and row[1] > 0]
         if not holding:
             return None
         price, size, _ask = max(holding, key=lambda row: (row[1], row[0]))
+        book_max = max(row[1] for row in levels)
+        if book_max <= 0 or size + 1e-9 < book_max * 0.5:
+            return None
+        if not (price + 2.0 * front <= live <= price + near):
+            return None
+        entry = price + front
+        if not (price < entry < live):
+            return None
         stop = price - pad
         if stop >= entry:
             return None
-        ahead = [row for row in levels if entry + near <= row[0] <= entry + far and row[2] > 0]
-        if not ahead:
+        found = _next_thick(levels, side, entry + near, entry + far)
+        if found is None:
             return None
-        target, _bid, target_size = min(ahead, key=lambda row: row[0])
+        target, target_size = found
         between = [row for row in levels if entry < row[0] < target and row[2] >= size / 3.0]
         reward = target - entry
         risk = entry - stop
     else:
-        holding = [row for row in levels if entry < row[0] <= entry + hold and row[2] > 0]
+        holding = [row for row in levels if live < row[0] <= live + hold and row[2] > 0]
         if not holding:
             return None
         price, _bid, size = max(holding, key=lambda row: (row[2], -row[0]))
+        book_max = max(row[2] for row in levels)
+        if book_max <= 0 or size + 1e-9 < book_max * 0.5:
+            return None
+        if not (price - near <= live <= price - 2.0 * front):
+            return None
+        entry = price - front
+        if not (live < entry < price):
+            return None
         stop = price + pad
         if stop <= entry:
             return None
-        ahead = [row for row in levels if entry - far <= row[0] <= entry - near and row[1] > 0]
-        if not ahead:
+        found = _next_thick(levels, side, entry - far, entry - near)
+        if found is None:
             return None
-        target, target_size, _ask = max(ahead, key=lambda row: row[0])
+        target, target_size = found
         between = [row for row in levels if target < row[0] < entry and row[1] >= size / 3.0]
         reward = entry - target
         risk = stop - entry
-    if between or risk <= 0 or reward + 1e-9 < risk:
+    needed = risk * 1.5 + pad
+    if between or risk <= 0 or reward + 1e-9 < needed:
         return None
-    ratio = round(reward / risk, 2)
-    return {
+    ratio = round((reward - pad) / risk, 2)
+    row = {
         "chart": "DOM",
         "side": side,
         "reason": "DOM",
@@ -4837,8 +4893,12 @@ def _dom_side(
         "target_size": target_size,
         "tradeable": False,
         "button": False,
-        "note": f"Ladder. Stop {stop:.10g}. Target {target:.10g} is {ratio:.2f}R. Logged. Not an order.",
+        "placement": "front",
+        "wall": round(price, 5),
+        "wall_size": size,
+        "note": f"Test. Limit {entry:.10g} is in front of the wall. Not sent. Stop {stop:.10g}. Target {target:.10g} is {ratio:.2f}R.",
     }
+    return row
 
 
 def _dom_book(side: str, market: str) -> str:
@@ -4895,16 +4955,61 @@ def _dom_row_note(
             return "Logged. The stop printed. The target did not."
         if result == "both":
             return "Logged. The target and the stop both printed. Not counted as a win."
+        if result == "cancelled":
+            return "Test. The wall dropped. The limit was cancelled. Not sent."
+        if result == "missed":
+            return "Test. Price left before the limit. Not a fill."
         return "Logged. Neither printed. It expired."
     for saved in open_rows.values():
         if _dom_same(symbol, row, saved, step):
+            if saved.get("placement") == "front" and not saved.get("filled"):
+                return "Test. The limit is working in front of the wall. Not sent."
             return "Logged. Open. Neither the target nor the stop has printed."
     if not allow:
         return idle or "Not logged."
     return "Logged. Open. Neither the target nor the stop has printed."
 
 
-def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market: str = "") -> dict[str, Any] | None:
+def _dom_wall_size(book: dict[str, Any] | None, bid: float, ask: float, wall: float, side: str) -> float | None:
+    """Size still resting at the wall. No ladder is not the same as a wall that has gone."""
+    if not isinstance(book, dict):
+        return None
+    levels = book.get("levels")
+    if not isinstance(levels, list) or not levels:
+        return None
+    futures = None
+    try:
+        futures = (float(book.get("futures_bid")) + float(book.get("futures_ask"))) / 2.0
+    except (TypeError, ValueError):
+        last = book.get("last")
+        if isinstance(last, (int, float)) and not isinstance(last, bool) and float(last) > 0:
+            futures = float(last)
+    shift = 0.0
+    if futures and bid > 0 and ask > 0:
+        shift = ((bid + ask) / 2.0) - futures
+    found = False
+    best = 0.0
+    for level in levels:
+        if not isinstance(level, dict):
+            continue
+        try:
+            price = float(level.get("price")) + shift
+            bid_size = float(level.get("bid_contracts") or 0)
+            ask_size = float(level.get("ask_contracts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if abs(price - wall) > 15:
+            continue
+        found = True
+        size = bid_size if side == "BUY" else ask_size
+        if size > best:
+            best = size
+    if not found:
+        return 0.0
+    return best
+
+
+def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market: str = "", book: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Keep each ladder scalp until a price prints. Both in one check is not called a win."""
     if symbol not in DOM_RANGE:
         return None
@@ -4987,6 +5092,10 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
                 "iceberg": bool(row.get("iceberg")),
                 "market": market or str(row.get("market") or ""),
                 "book": book_name,
+                "placement": row.get("placement") or "market",
+                "wall": row.get("wall"),
+                "wall_size": row.get("wall_size"),
+                "filled": row.get("placement") != "front",
                 "opened": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                 "mfe": 0.0,
                 "target_hit": False,
@@ -5014,6 +5123,35 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
         except (TypeError, ValueError):
             continue
         side = str(saved.get("side") or "")
+        if str(saved.get("placement") or "") == "front" and not saved.get("filled"):
+            try:
+                seen = float(saved.get("wall_size"))
+                wall = float(saved.get("wall"))
+            except (TypeError, ValueError):
+                seen = wall = 0.0
+            size_now = _dom_wall_size(book, bid_f, ask_f, wall, side) if seen > 0 else None
+            early = None
+            if size_now is not None and size_now < seen * 0.70:
+                early = "cancelled"
+            elif side == "BUY" and bid_f > 0 and bid_f <= entry:
+                saved["filled"] = True
+            elif side == "SELL" and ask_f > 0 and ask_f >= entry:
+                saved["filled"] = True
+            elif side == "BUY" and bid_f >= target:
+                early = "missed"
+            elif side == "SELL" and ask_f > 0 and ask_f <= target:
+                early = "missed"
+            elif (now - opened).total_seconds() >= 1800:
+                early = "expired"
+            else:
+                continue
+            if early:
+                saved["result"] = early
+                saved["closed"] = now.strftime("%Y-%m-%d %H:%M:%S")
+                summary[early] = int(summary.get(early) or 0) + 1
+                _append({"event": "DOM_DONE", **saved})
+                done.append(saved)
+                continue
         if side == "BUY" and bid_f > 0:
             saved["mfe"] = round(max(float(saved.get("mfe") or 0.0), bid_f - entry), 5)
             if bid_f >= target:
@@ -5071,6 +5209,8 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
         "stop": int(summary.get("stop") or 0),
         "both": int(summary.get("both") or 0),
         "open": int(summary.get("open") or 0),
+        "cancelled": int(summary.get("cancelled") or 0),
+        "missed": int(summary.get("missed") or 0),
         "with": _dom_bucket(summary, "with"),
         "against": _dom_bucket(summary, "against"),
         "range": _dom_bucket(summary, "range"),

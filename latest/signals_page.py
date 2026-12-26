@@ -1416,7 +1416,7 @@ function paint(){
     ${f.ts_records!=null?`<div class="muted">${f.ts_records} time and sales records. ${f.ts_used||0} counted.</div>`:""}
     <div>WHO IS HITTING</div><b class="${f.stepping==="BUYERS"?"good":(f.stepping==="SELLERS"?"bad":"")}">${f.stepping||"—"}</b>
     ${f.walk?`<div>WALK</div><b>${f.walk}</b>`:""}
-    ${f.dom_day?`<div>LADDER</div><b>${f.dom_day.logged||0} logged · ${f.dom_day.target||0} target · ${f.dom_day.stop||0} stop · ${f.dom_day.both||0} both · ${f.dom_day.open||0} open</b>
+    ${f.dom_day?`<div>LADDER</div><b>${f.dom_day.logged||0} logged · ${f.dom_day.target||0} target · ${f.dom_day.stop||0} stop · ${f.dom_day.both||0} both · ${f.dom_day.cancelled||0} cancelled · ${f.dom_day.missed||0} missed · ${f.dom_day.open||0} open</b>
     <div>WITH THE 15-MINUTE</div><b>${(f.dom_day.with&&f.dom_day.with.logged)||0} logged · ${(f.dom_day.with&&f.dom_day.with.target)||0} target · ${(f.dom_day.with&&f.dom_day.with.stop)||0} stop</b>
     <div>AGAINST IT</div><b>${(f.dom_day.against&&f.dom_day.against.logged)||0} logged · ${(f.dom_day.against&&f.dom_day.against.target)||0} target · ${(f.dom_day.against&&f.dom_day.against.stop)||0} stop</b>
     <div>RANGE</div><b>${(f.dom_day.range&&f.dom_day.range.logged)||0} logged · ${(f.dom_day.range&&f.dom_day.range.target)||0} target · ${(f.dom_day.range&&f.dom_day.range.stop)||0} stop</b>
@@ -4650,7 +4650,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if dom is not None:
         rows.append(dom)
     market = next((str(item.get("market") or "") for item in rows if item.get("market")), "")
-    dom_day = note_dom(symbol, dom, bid, ask, market)
+    dom_day = note_dom(symbol, dom, bid, ask, market, book)
     if isinstance(dom_day, dict) and not dom_day.get("idle") and dom_reason.get("text"):
         dom_day["idle"] = dom_reason["text"]
     _broker_protection(rows, positions)
