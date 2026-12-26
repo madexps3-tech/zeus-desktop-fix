@@ -29,7 +29,7 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 echo Close the window titled ZEUS Server if it is open.
 echo.
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/69af37d/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/5e75c8694534b8e7f9d21386b643188538dfe14e/latest"
 powershell -NoProfile -Command "Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_engine.py' -OutFile '%CD%\src\zeus3\v19\signals_engine.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/signals_page.py' -OutFile '%CD%\src\zeus3\v19\signals_page.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/desk_rules.py' -OutFile '%CD%\src\zeus3\v19\desk_rules.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/book_amend.py' -OutFile '%CD%\src\zeus3\v19\book_amend.py'; Invoke-WebRequest -UseBasicParsing -Uri '%BASE%/private_book.py' -OutFile '%CD%\src\zeus3\v19\private_book.py'"
 if errorlevel 1 (
   echo The new page did not download. You need an internet connection once.
@@ -42,7 +42,13 @@ if errorlevel 1 (
   pause
   exit /b 2
 )
-echo The signals page is the new one. Early chase is in the file.
+findstr /C:"The old touch is off" "%CD%\src\zeus3\v19\signals_engine.py" >nul
+if errorlevel 1 (
+  echo The download was not the new page.
+  pause
+  exit /b 2
+)
+echo The signals page is the new one. The old wall touch is off. Early chase is in the file.
 echo.
 echo Checking MetaTrader.
 powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
