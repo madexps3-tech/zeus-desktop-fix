@@ -192,12 +192,18 @@ def book_fact(
             width = round(high - low, 5)
     except (TypeError, ValueError):
         width = None
+    short = source.get("delta_5s")
+    longer = source.get("delta_60s")
+    agree = None
+    if isinstance(short, (int, float)) and isinstance(longer, (int, float)) and not isinstance(short, bool) and not isinstance(longer, bool):
+        agree = abs(float(short)) >= 10 and abs(float(longer)) >= 10 and ((float(short) > 0 and float(longer) > 0) or (float(short) < 0 and float(longer) < 0))
     return {
         "line": book_line(view),
         "kind": "missing" if not view.get("have") else str(view.get("kind") or ""),
         "hit": "" if not view.get("have") else str(view.get("hit") or ""),
-        "delta_5s": source.get("delta_5s"),
-        "delta_60s": source.get("delta_60s"),
+        "delta_5s": short,
+        "delta_60s": longer,
+        "agree": agree,
         "thick_bid": view.get("thick_bid"),
         "thick_bid_size": view.get("thick_bid_size"),
         "thick_ask": view.get("thick_ask"),
@@ -830,19 +836,53 @@ def log_desk(
         except (TypeError, ValueError):
             target_num = None
         fact = book_fact(symbol, book, bid, ask, side, entry, target_num)
-        targets: list[float] = []
-        for price in list(row.get("targets") or [])[:2]:
+        prices: list[float] = []
+        for price in list(row.get("targets") or []):
             try:
-                targets.append(round(float(price), 5))
+                prices.append(round(float(price), 5))
             except (TypeError, ValueError):
                 continue
+            if len(prices) == 2:
+                break
+        if not prices and target_num is not None:
+            prices = [round(target_num, 5)]
         risk = abs(entry - stop)
-        second = round(abs(targets[1] - entry) / risk, 2) if len(targets) >= 2 and risk > 0 else None
-        extra = {
-            "targets": targets,
-            "r2": second,
+        first_r = round(abs(prices[0] - entry) / risk, 2) if prices and risk > 0 else row.get("r")
+        second_r = round(abs(prices[1] - entry) / risk, 2) if len(prices) > 1 and risk > 0 else None
+        button = bool(row.get("button"))
+        why = "" if button else str(row.get("button_reason") or row.get("note") or "").strip()
+        extra: dict[str, Any] = {
+            "target": prices[0] if prices else target,
+            "target2": prices[1] if len(prices) > 1 else None,
+            "targets": prices,
+            "r": first_r,
+            "r2": second_r,
+            "button": button,
+            "why": why,
             "chase": bool(row.get("chase_early") or row.get("chase")),
         }
+        if chart == "UNFINISHED":
+            unfinished = row.get("limit_entry")
+            if unfinished is None:
+                unfinished = row.get("zone")
+            if unfinished is None and isinstance(book, dict):
+                unfinished = book.get("unfinished_low" if side == "BUY" else "unfinished_high")
+            try:
+                unfinished_px = round(float(unfinished), 5)
+            except (TypeError, ValueError):
+                unfinished_px = None
+            remembered = state.setdefault("unfinished_lines", {})
+            mark = symbol + "|" + side
+            previous = remembered.get(mark)
+            moved = False
+            if unfinished_px is not None:
+                try:
+                    moved = previous is not None and abs(float(previous) - unfinished_px) > 1e-8
+                except (TypeError, ValueError):
+                    moved = False
+                remembered[mark] = unfinished_px
+            extra["unfinished"] = unfinished_px
+            extra["line_moved"] = moved
         key = "|".join((now[:10], symbol, chart, side, str(entry), str(stop)))
         if key not in shown:
             shown[key] = now
@@ -855,10 +895,7 @@ def log_desk(
                 "side": side,
                 "entry": entry,
                 "stop": stop,
-                "target": target,
-                "r": row.get("r"),
                 "note": row.get("note") or "",
-                "button": bool(row.get("button")),
                 **extra,
                 **fact,
             })
@@ -877,15 +914,15 @@ def log_desk(
             "side": side,
             "entry": entry,
             "stop": stop,
-            "target": target,
-            "r": row.get("r"),
+            "target": extra.get("target"),
+            "r": extra.get("r"),
             "time": str(row.get("time") or now),
             "opened": now,
             "market": str(row.get("market") or "").strip() or "not read",
             "book_last": fact,
-            "targets": targets,
-            "r2": second,
-            "chase": extra["chase"],
+            "targets": extra.get("targets"),
+            "r2": extra.get("r2"),
+            "chase": extra.get("chase"),
         }
         auto_open[key] = stored
         engine._append({

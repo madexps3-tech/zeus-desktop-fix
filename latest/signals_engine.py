@@ -5096,6 +5096,7 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
                 "placement": row.get("placement") or "market",
                 "wall": row.get("wall"),
                 "wall_size": row.get("wall_size"),
+                "limit": row.get("entry") if row.get("placement") == "front" else None,
                 "filled": row.get("placement") != "front",
                 "opened": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                 "mfe": 0.0,
@@ -7196,7 +7197,7 @@ def record(
         bucket = if_summary.setdefault(row["chart"], _empty_bucket())
         bucket["open"] = int(bucket.get("open") or 0) + 1
         _append({
-            **{k: row[k] for k in row if k not in ("note", "market")},
+            **{k: row[k] for k in row if k not in ("note", "market", "levels", "rows", "ladder", "depth", "depth_view")},
             "event": "IF_TAKEN",
             "order": "no",
             "symbol": symbol,
