@@ -30,8 +30,8 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/f084db4/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@f084db4/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/e274b281bef0b8ee86e457b95a1daff769899b17/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@e274b281bef0b8ee86e457b95a1daff769899b17/latest"
 echo Copying the page.
 call :get desk_rules.py
 if errorlevel 1 goto downfail
@@ -42,7 +42,7 @@ if errorlevel 1 goto downfail
 call :get signals_page.py
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'market_on = bool(pushed)' in desk; assert 'The next one keeps the row.' in engine; assert 'r.market_on===true' in page; print('Page ok')"
+"%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'market_on = bool(pushed)' in desk; assert 'BOOK_CHARTS' in desk; assert 'signal_levels.jsonl' in engine; assert 'def _append_level' in engine; assert 'The next one keeps the row.' in engine; assert 'r.market_on===true' in page; print('Page ok')"
 if errorlevel 1 goto badpages
 echo Stopping the old ZEUS window so this page loads.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
