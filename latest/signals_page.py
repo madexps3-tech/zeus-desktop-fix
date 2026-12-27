@@ -283,7 +283,6 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
     <div id="newsline"></div>
     <div class="muted watchlabel">WATCHER</div>
     <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
-    <div id="play"></div>
     <div id="lanes"></div>
     <table id="grid"></table>
     <div class="muted" style="margin-top:12px">OPEN TRADES · EVERY SYMBOL</div>
@@ -295,6 +294,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
       <div id="board"></div>
     </section>
     <section class="card flow" id="flow" style="margin-top:10px"></section>
+    <section class="card" id="play" style="margin-top:10px"></section>
     <section class="card" style="margin-top:10px">
       <div class="muted">STATE · READ ONLY</div>
       <div id="statetape" class="muted">No state yet. This does not send.</div>
