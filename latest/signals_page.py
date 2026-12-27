@@ -414,7 +414,7 @@ async function load(force, view){
       const scalp=$("scalp");
       if(scalp){scalp.dataset.on=j.scalp_auto?"1":"0";scalp.textContent=j.scalp_auto?"SCALP AUTO ON":"SCALP AUTO OFF";}
     }
-    draw(); paint(); consider(j); chaseTick(); pullTick(); sweepTick();
+    draw(); paint(); consider(j); chaseTick(); pullTick(); sweepTick(); armSwitches();
   }catch(e){
     if(e.name!=="AbortError" && id===loadId){
       $("status").textContent="CHART ERROR · "+e.message;
@@ -544,6 +544,49 @@ async function submitOrder(body){
   const nested=(broker.result||broker.broker_result)||{};
   const ticket=Number(broker.order_id||broker.order||nested.order_id||nested.order||ex.order||j.order||0);
   return {ok:ok, ticket:ticket>0?ticket:0, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
+}
+async function toggleSwitch(name){
+  const sw=(data&&data.switches)||{};
+  const on=!sw[name];
+  try{
+    const r=await fetch("/api/v19/signals/switch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:name,on:on})});
+    const j=await r.json();
+    if(!r.ok||!j.ok)throw Error(j.message||"the switch was not saved");
+    if(!data.switches) data.switches={};
+    data.switches[name]=!!j.on;
+    if(name==="ice"){
+      const ice=$("ice");
+      if(ice){ice.dataset.on=j.on?"1":"0";ice.textContent=j.on?"ICE AUTO ON":"ICE AUTO OFF";}
+    }
+    paint();
+    armSwitches();
+  }catch(e){
+    setStatus("SWITCH NOT SAVED · "+e.message, 8000);
+  }
+}
+function armSwitches(){
+  const sw=(data&&data.switches)||{};
+  if(!sw.sweep&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
+  if(!sw.pullback&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
+  if(!sw.unfinished&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
+  if(sw.sweep&&!sweepJob) runSweep();
+  const pull=pullRow();
+  const sweep=sweepRow();
+  const same=pull&&sweep&&pull.entry!=null&&sweep.entry!=null&&Math.abs(Number(pull.entry)-Number(sweep.entry))<1e-6;
+  if(sw.pullback&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready") runPull(pull);
+  const extreme=((data&&data.rows)||[]).find(r=>r.chart==="EXTREME");
+  if(sw.extreme&&extreme&&extreme.button===true&&extreme.market_on===true&&(extreme.side==="BUY"||extreme.side==="SELL")){
+    const key="EXTREME|"+extreme.side+"|"+extreme.entry+"|"+extreme.stop;
+    window._switchSent=window._switchSent||{};
+    if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
+  }
+  const unfinished=((data&&data.rows)||[]).find(r=>r.chart==="UNFINISHED");
+  if(sw.unfinished&&unfinished&&(unfinished.button===true||unfinished.chase_early)&&(unfinished.side==="BUY"||unfinished.side==="SELL")){
+    const ident=unfinished.limit_entry!=null?unfinished.limit_entry:unfinished.entry;
+    const key="UNFINISHED|"+unfinished.side+"|"+ident+"|"+(unfinished.risk_stop!=null?unfinished.risk_stop:unfinished.stop);
+    window._switchSent=window._switchSent||{};
+    if(!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
+  }
 }
 async function toggleIce(){
   const button=$("ice");
@@ -1441,27 +1484,50 @@ function paintPlay(){
   if(!box) return;
   const name=(PAIRS.find(function(p){return p[0]===symbol})||["",symbol])[1];
   const day=String((data&&data.day)||"").toUpperCase();
+  const f=(data&&data.flow)||{};
+  const sw=(data&&data.switches)||{};
+  const accepted=String((data&&data.accepted)||"");
   function esc(text){return String(text).replace(/&/g,"\u0026amp;").replace(/</g,"\u003c").replace(/>/g,"\u003e");}
+  const structure=structureWords(data&&data.market);
+  const hit=String(f.stepping||"—");
+  const q=(data&&data.quote)||{};
+  const bid=Number(q.bid), ask=Number(q.ask);
+  const mid=bid>0&&ask>0?(bid+ask)/2:0;
+  const vah=Number(f.vah), poc=Number(f.poc), val=Number(f.val);
+  let place="Where price is: the value area is not in yet.";
+  if(mid>0&&vah>0&&poc>0&&val>0){
+    if(mid>vah) place="Price is above the value high.";
+    else if(mid<val) place="Price is under the value low.";
+    else if(mid>=poc) place="Price is inside value, above the point of control.";
+    else place="Price is inside value, under the point of control.";
+  }
   let head, on, off;
   if(day==="BALANCE"){
-    head="The map is tight. This is the only day that buys the value low and sells the value high. One side, not both.";
-    on=["Responsive. Sell the value high or buy the value low, back to the point of control.","Scalp. Only while a wall is still there.","Unfinished. Stays on either day."];
-    off=["Leave. A balance day does not trade the break.","Interday. The same.","Intraday. It is not the order. Interday holds it."];
+    head="The map is tight. Buying the value low and selling the value high is only this day. One side, not both.";
+    on=["Responsive, unless acceptance has turned the fade off.","Scalp, only while a wall is still there.","Unfinished. Stays on either day."];
+    off=["Leave, except the first close that has been accepted.","Interday.","Intraday. Swing is off on every symbol."];
   }else if(day==="TREND UP"){
     head="Value is wide and the point of control is at the top. Trade with the rise. One side.";
     on=["Leave. A buy while price holds above value.","Interday. With the trend.","Unfinished. Stays on either day."];
-    off=["Responsive. A trend day does not fade.","Scalp. Off on a trend day.","Intraday. It is not the order. Interday holds it."];
+    off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
   }else if(day==="TREND DOWN"){
     head="Value is wide and the point of control is at the bottom. Trade with the fall. One side.";
     on=["Leave. A sell while price holds under value.","Interday. With the trend.","Unfinished. Stays on either day."];
-    off=["Responsive. A trend day does not fade.","Scalp. Off on a trend day.","Intraday. It is not the order. Interday holds it."];
+    off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
   }else{
     head="The map is not in yet, so the day has not turned a row off.";
     on=["Unfinished. Stays on either day."];
-    off=["Intraday. It is not the order. Interday holds it."];
+    off=["Intraday. Swing is off on every symbol."];
   }
+  if(accepted==="BUY") head+=" Acceptance: the first close is above value and the buyers agree. The leave buy stays. The responsive sell is off.";
+  if(accepted==="SELL") head+=" Acceptance: the first close is under value and the sellers agree. The leave sell stays. The responsive buy is off.";
   const line=function(items){return items.map(function(text){return "<div>"+esc(text)+"</div>";}).join("");};
-  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div class='muted'>Extreme, swing, pullback, sweep and iceberg are not chosen by the day. The same read is on every symbol.</div>";
+  const names=[["sweep","SWEEP"],["pullback","PULLBACK"],["ice","ICEBERG"],["extreme","EXTREME"],["unfinished","UNFINISHED"]];
+  const switches=names.map(function(item){
+    const onNow=!!sw[item[0]];
+    return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleSwitch('"+item[0]+"')\">"+item[1]+" "+(onNow?"ON":"OFF")+"</button>";
+  }).join(" ");
+  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute structure is not in yet.")+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div class='muted'>The five switches. On sends. Off cancels and does not send. Responsive and push do not send themselves.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
 }
 function paint(){
   paintMood();
@@ -1470,7 +1536,7 @@ function paint(){
   paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
-  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY");
+  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY"&&r.chart!=="SWING");
   if(pickedRow==="INTRADAY") pickedRow="INTERDAY";
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
     rows.map(r=>{
@@ -5102,11 +5168,13 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "pools": pools,
         "m5": m5_bands(symbol, bars_by_chart, bid),
         "reaction": reaction(bars_by_chart.get(chart) or [], pools),
-        "rows": [row for row in rows if str(row.get("chart") or "") not in {"PRIOR", "BALANCE"}],
+        "rows": [row for row in rows if str(row.get("chart") or "") not in {"PRIOR", "BALANCE", "SWING"}],
         "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
         "day": str(book.get("day") or ""),
+        "accepted": str(book.get("accepted") or ""),
+        "switches": row_switches(),
         "price_trend": _price_trend(symbol, bars_by_chart.get("M1") or [], spread),
         "destination": _destination(symbol, bars_by_chart.get("M1") or [], spread, bid, ask, book, levels),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
@@ -5219,6 +5287,52 @@ async def signals_manage(host: Any, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "on": manage_enabled()})
     set_manage(bool(payload.get("on")))
     return web.json_response({"ok": True, "on": manage_enabled()})
+
+
+def row_switches() -> dict[str, bool]:
+    """The five switches. Off until it is turned on. Ice uses the switch it already had."""
+    found = {"sweep": False, "pullback": False, "extreme": False, "unfinished": False, "ice": ice_enabled()}
+    path = Path.cwd() / "row_switches.txt"
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "=" not in line:
+                continue
+            name, value = line.split("=", 1)
+            name = name.strip().lower()
+            if name in {"sweep", "pullback", "extreme", "unfinished"}:
+                found[name] = value.strip().lower() == "on"
+    except Exception:
+        pass
+    return found
+
+
+def set_row_switch(name: str, on: bool) -> bool:
+    name = str(name or "").strip().lower()
+    if name == "ice":
+        set_ice(bool(on))
+        return ice_enabled()
+    if name not in {"sweep", "pullback", "extreme", "unfinished"}:
+        raise ValueError("unknown switch")
+    current = row_switches()
+    current[name] = bool(on)
+    lines = [key + "=" + ("on" if current[key] else "off") for key in ("sweep", "pullback", "extreme", "unfinished")]
+    (Path.cwd() / "row_switches.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return bool(on)
+
+
+async def signals_switch(host: Any, request: web.Request) -> web.Response:
+    """One of the five. On sends. Off cancels and does not send."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict) or "name" not in payload:
+        return web.json_response({"ok": True, "switches": row_switches()})
+    try:
+        on = set_row_switch(str(payload.get("name") or ""), bool(payload.get("on")))
+    except ValueError as exc:
+        return web.json_response({"ok": False, "message": str(exc)}, status=400)
+    return web.json_response({"ok": True, "on": on, "switches": row_switches()})
 
 
 def ice_enabled() -> bool:
@@ -5753,6 +5867,15 @@ def _auto_hit(side: str, target: float, bid: float, ask: float) -> bool:
 
 def _auto_choose(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     for row in rows:
+        chart = str(row.get("chart") or "")
+        if chart in {"RESPONSIVE", "PUSH", "SWING", "LEAVE", "INTRADAY", "SWEEP", "PULLBACK"}:
+            continue
+        if chart == "EXTREME" and not row_switches().get("extreme"):
+            continue
+        if chart == "UNFINISHED" and not row_switches().get("unfinished"):
+            continue
+        if chart == "ICEBERG" and not ice_enabled():
+            continue
         if not row.get("tradeable") or not row.get("button"):
             continue
         if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):

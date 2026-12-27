@@ -7,12 +7,12 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
 BOOK_CHARTS = {"SCALP", "EXTREME", "SWEEP", "PULLBACK", "UNFINISHED"}
 _BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
-AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
+AUTO_CHARTS: set[str] = set()
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
-RETIRED_CHARTS = {"PRIOR", "BALANCE"}
+RETIRED_CHARTS = {"PRIOR", "BALANCE", "SWING"}
 
 
 def _engine():
@@ -939,9 +939,43 @@ def enforce_desk(
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
 
+def _agree(book: dict[str, Any] | None, side: str) -> bool:
+    """Both clocks the same way, and more than 10 contracts. Opposite clocks are not agreement."""
+    if not isinstance(book, dict) or side not in {"BUY", "SELL"}:
+        return False
+    short = book.get("delta_5s")
+    longer = book.get("delta_60s")
+    if isinstance(short, bool) or isinstance(longer, bool):
+        return False
+    if not isinstance(short, (int, float)) or not isinstance(longer, (int, float)):
+        return False
+    if abs(float(short)) < 10 or abs(float(longer)) < 10 or float(short) * float(longer) <= 0:
+        return False
+    if side == "BUY":
+        return float(short) > 0 and float(longer) > 0
+    return float(short) < 0 and float(longer) < 0
+
+
+def _accepted_side(rows: list[dict[str, Any]], book: dict[str, Any] | None) -> str:
+    """The first close outside value, and only while the book agrees. The next bar is not a new price."""
+    for row in rows:
+        if str(row.get("chart") or "") != "LEAVE" or not row.get("button"):
+            continue
+        side = str(row.get("side") or "")
+        note = str(row.get("note") or "")
+        if "left the value area" not in note or "Not a trade" in note:
+            continue
+        if side in {"BUY", "SELL"} and _agree(book, side):
+            return side
+    return ""
+
+
 def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] | None) -> None:
-    """The day turns the wrong row off. A loud minute turns a quick row off. The stop is not widened."""
+    """The day turns the wrong row off. Acceptance turns the fade off before the word changes."""
     day = str(book.get("day") or "") if isinstance(book, dict) else ""
+    accepted = _accepted_side(rows, book)
+    if isinstance(book, dict):
+        book["accepted"] = accepted
     loud = None
     if isinstance(book, dict):
         try:
@@ -954,10 +988,19 @@ def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] 
         if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
             continue
         chart = str(row.get("chart") or "")
+        side = str(row.get("side") or "")
         if chart == "INTRADAY":
             _refuse(row, "Intraday is not the order. Interday holds it.")
             continue
-        if day == "BALANCE" and chart in {"INTERDAY", "LEAVE"} and row.get("button"):
+        if chart == "SWING":
+            _refuse(row, "Swing is off.")
+            continue
+        if accepted and chart == "RESPONSIVE" and side and side != accepted and row.get("button"):
+            _refuse(row, "Price has accepted outside value. The fade stays off.")
+            continue
+        if day == "BALANCE" and chart == "INTERDAY" and row.get("button"):
+            _refuse(row, "Balance day. This row stays off.")
+        elif day == "BALANCE" and chart == "LEAVE" and row.get("button") and side != accepted:
             _refuse(row, "Balance day. This row stays off.")
         elif day in {"TREND UP", "TREND DOWN"} and chart in {"SCALP", "RESPONSIVE"} and row.get("button"):
             _refuse(row, "Trend day. This row stays off.")
@@ -1030,6 +1073,7 @@ def _forward_levels(watch: dict[str, Any], bid: float, ask: float) -> list[str]:
             return ["LATE"]
         watch["armed"] = True
         return []
+    _remember_favor(watch, float(bid), float(ask))
     if at_stop():
         watch["closed"] = True
         fresh = [i for i, price in enumerate(targets) if i not in done and at_target(price)]
@@ -1044,6 +1088,45 @@ def _forward_levels(watch: dict[str, Any], bid: float, ask: float) -> list[str]:
         names.append(f"TP{i + 1}")
     watch["done"] = sorted(done)
     return names
+
+
+def _remember_favor(watch: dict[str, Any], bid: float, ask: float) -> None:
+    """How far price went the right way. A later stop does not wipe it."""
+    try:
+        entry = float(watch.get("entry"))
+    except (TypeError, ValueError):
+        return
+    side = str(watch.get("side") or "")
+    if side == "BUY":
+        favor = float(bid) - entry
+    elif side == "SELL":
+        favor = entry - float(ask)
+    else:
+        return
+    if favor < 0:
+        favor = 0.0
+    try:
+        prior = float(watch.get("mfe") or 0.0)
+    except (TypeError, ValueError):
+        prior = 0.0
+    if favor > prior:
+        watch["mfe"] = round(favor, 5)
+
+
+def _live_write(row: dict[str, Any]) -> None:
+    """One truthful line. A shown signal is not a fill. Favor is kept when the stop prints."""
+    import json
+    from pathlib import Path
+    from threading import Lock
+
+    lock = getattr(_live_write, "lock", None)
+    if lock is None:
+        lock = Lock()
+        setattr(_live_write, "lock", lock)
+    line = json.dumps(row, default=str, separators=(",", ":"))
+    with lock:
+        with Path("signal_live.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
 
 
 def _mark_levels(
@@ -1096,7 +1179,31 @@ def _mark_levels(
                 "order": "not sent",
                 "same_quote": bool(watch.get("same_quote")) if name == "SL" else False,
                 "day": fact.get("day"),
+                "favor": watch.get("mfe"),
                 "note": "Price printed this after the signal was shown. It is not a fill.",
+            })
+            _live_write({
+                "event": name,
+                "order": "price",
+                "fill": False,
+                "symbol": watch.get("symbol"),
+                "at": now,
+                "chart": watch.get("chart"),
+                "side": watch.get("side"),
+                "entry": watch.get("entry"),
+                "stop": watch.get("stop"),
+                "target": target,
+                "r": multiple,
+                "favor": watch.get("mfe"),
+                "why": watch.get("why") or "",
+                "day": fact.get("day"),
+                "note": (
+                    "Price reversed and hit the stop. Favor is how far it went the right way before that."
+                    if name == "SL"
+                    else "The first quote was already through. Nothing is awarded."
+                    if name == "LATE"
+                    else "Price printed this target. It is not a fill."
+                ),
             })
 
 
@@ -1234,8 +1341,29 @@ def log_desk(
                     "armed": False,
                     "closed": False,
                     "done": [],
+                    "mfe": 0.0,
+                    "why": str(row.get("note") or why or "").strip(),
                     "fact": {"day": fact.get("day")},
                 }
+            _live_write({
+                "event": "SIGNAL",
+                "order": "shown",
+                "fill": False,
+                "symbol": symbol,
+                "at": now,
+                "chart": chart,
+                "side": side,
+                "entry": entry,
+                "stop": stop,
+                "target": prices[0] if prices else None,
+                "target2": prices[1] if len(prices) > 1 else None,
+                "r": first_r,
+                "r2": second_r,
+                "day": fact.get("day"),
+                "button": button,
+                "why": str(row.get("note") or why or "").strip(),
+                "note": "The signal was shown. This is not a fill.",
+            })
     if saw_book:
         _remember_ladder(symbol, ladder_now)
     _mark_levels(state, symbol, bid, ask, now)

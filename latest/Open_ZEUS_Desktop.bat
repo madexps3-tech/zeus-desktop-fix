@@ -45,6 +45,8 @@ call :get signals_engine.py "%CD%\src\zeus3\v19\signals_engine.py"
 if errorlevel 1 goto downfail
 call :get signals_page.py "%CD%\src\zeus3\v19\signals_page.py"
 if errorlevel 1 goto downfail
+call :get web.py "%CD%\src\zeus3\v19\web.py"
+if errorlevel 1 goto downfail
 call :get mbo_book.py "%CD%\src\gold_shadow\mbo_book.py"
 if errorlevel 1 goto downfail
 call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
