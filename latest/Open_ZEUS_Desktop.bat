@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title ZEUS
 echo.
-echo ZEUS. This file copies the page and the book, then opens the signals page.
+echo ZEUS. This file copies the page, then opens the window.
 echo It uses the MetaTrader that is already open, on any broker.
 echo It does not send an order by itself.
 echo.
@@ -35,6 +35,7 @@ set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/f7b20
 set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@f7b20d8b64cdc4c83d5f5f9ef590f11a957c57c6/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
+set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 echo Copying the page.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
@@ -48,35 +49,34 @@ call :get mbo_book.py "%CD%\src\gold_shadow\mbo_book.py"
 if errorlevel 1 goto downfail
 call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
 if errorlevel 1 goto downfail
-call :get open_zeus_page.py "%CD%\open_zeus_page.py"
-if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'book_amend.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'gold_shadow'/'mbo_book.py', root/'src'/'gold_shadow'/'hunt.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; print('Page ok')"
 if errorlevel 1 goto badpages
+echo.
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' }) { exit 0 } else { exit 1 }"
+if not errorlevel 1 goto openwindow
+echo The server is not running. Starting it.
 if exist "%CD%\zeus_probe.py" (
   echo Finding MetaTrader.
   "%PY%" "%CD%\zeus_probe.py"
 )
-set "ZEUS3_MT5_TERMINAL_PATH="
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
-if not errorlevel 1 goto mt5ready
 if not exist "%CD%\ZEUS_TERMINAL_PATH.txt" goto nomt5
 set /p ZEUS3_MT5_TERMINAL_PATH=<"%CD%\ZEUS_TERMINAL_PATH.txt"
-echo No MetaTrader is open. Starting the saved one.
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
+if not errorlevel 1 goto mt5ready
+echo Opening MetaTrader.
 powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
 timeout /t 12 /nobreak >nul
 :mt5ready
-echo Using the MetaTrader that is open. Any broker.
-echo Stopping the old ZEUS window so the book file loads.
-powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-timeout /t 2 /nobreak >nul
 echo Starting ZEUS. Leave the ZEUS Server window open.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
-echo Waiting for the server, then opening the signals page.
-"%PY%" "%CD%\open_zeus_page.py"
-if errorlevel 1 goto serve_fail
+:openwindow
+if not exist "%CD%\zeus_desktop.py" goto nodesktop
+echo Opening the ZEUS window.
+"%PY%" "%CD%\zeus_desktop.py"
 echo.
-echo The signals page is open. Leave the window titled ZEUS Server open.
+echo The window has closed. ZEUS Server is still running.
+echo Close the window titled ZEUS Server when you want it to stop.
 pause
 exit /b 0
 :get
@@ -89,10 +89,13 @@ curl.exe -fsSL --retry 2 -o "%DEST%" "%ALT%/%NAME%"
 if not errorlevel 1 exit /b 0
 echo Could not copy %NAME%
 exit /b 1
+:nodesktop
+echo zeus_desktop.py is not in the ZEUS folder. That file is the window.
+pause
+exit /b 1
 :nomt5
 echo.
 echo MetaTrader is not open, and there is no saved path.
-echo Open the broker you want, then double-click this file again.
 pause
 exit /b 1
 :downfail
@@ -105,9 +108,3 @@ echo.
 echo The copied page is not the new one. The server was not started.
 pause
 exit /b 2
-:serve_fail
-echo.
-echo The page did not open. The window titled ZEUS Server has the reason.
-echo The address is http://127.0.0.1:8783/v19/signals
-pause
-exit /b 1
