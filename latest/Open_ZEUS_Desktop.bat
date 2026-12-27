@@ -31,8 +31,8 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/f7b20d8b64cdc4c83d5f5f9ef590f11a957c57c6/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@f7b20d8b64cdc4c83d5f5f9ef590f11a957c57c6/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/cb5b59eb388daa53cef22b5437ac20297f8290cf/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@cb5b59eb388daa53cef22b5437ac20297f8290cf/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
@@ -48,6 +48,8 @@ if errorlevel 1 goto downfail
 call :get mbo_book.py "%CD%\src\gold_shadow\mbo_book.py"
 if errorlevel 1 goto downfail
 call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
+if errorlevel 1 goto downfail
+call :get zeus_desktop.py "%CD%\zeus_desktop.py"
 if errorlevel 1 goto downfail
 echo Checking the page.
 "%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; print('Page ok')"
