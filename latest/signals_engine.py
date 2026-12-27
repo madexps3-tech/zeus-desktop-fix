@@ -4355,6 +4355,30 @@ def _pullback_distances(symbol: str, spread: float) -> tuple[float, float]:
     return window, stop
 
 
+def _sweep_extreme(
+    m15: list[dict[str, Any]],
+    side: str,
+    bid: float | None,
+    ask: float | None,
+) -> float | None:
+    """The low or high of the bar still forming. An older bar is not reused."""
+    if not m15 or side not in {"BUY", "SELL"}:
+        return None
+    field = "low" if side == "BUY" else "high"
+    prices: list[float] = []
+    try:
+        prices.append(float(_num(m15[-1], field)))
+    except (KeyError, TypeError, ValueError):
+        pass
+    live = bid if side == "BUY" else ask
+    if isinstance(live, (int, float)) and not isinstance(live, bool) and float(live) > 0:
+        prices.append(float(live))
+    prices = [price for price in prices if price > 0]
+    if not prices:
+        return None
+    return min(prices) if side == "BUY" else max(prices)
+
+
 def _forming_extreme(
     m15: list[dict[str, Any]],
     points: list[dict[str, Any]],
@@ -4462,7 +4486,7 @@ def _return_swing(
     if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
         return _wait("PULLBACK", "No live price. Not a trade.", market)
     side = "SELL" if falling else "BUY"
-    entry = _forming_extreme(m15, points, side, float(bid), float(ask))
+    entry = _sweep_extreme(m15, side, float(bid), float(ask))
     if entry is None or entry <= 0:
         return _wait("PULLBACK", "The pullback low is not there yet. Not a trade." if side == "BUY" else "The pullback high is not there yet. Not a trade.", market)
     window, stop_dist = _pullback_distances(symbol, spread)
@@ -4526,15 +4550,7 @@ def _return_swing(
     if abs(float(spread or 0.0)) + 1e-9 >= stop_dist:
         return _shown(text + " The spread is wider than the stop. Not a button.", "off")
     if away > window + 1e-9:
-        return _shown(
-            text
-            + " Price is "
-            + format(round(away, 5), ".5f")
-            + " off that "
-            + which
-            + ". Missed. No market and no chase.",
-            "missed",
-        )
+        return _wait("PULLBACK", "Price has left that " + which + ". Not a pullback.", market)
     if away < -1e-9:
         return _shown(text + " Price has traded through that " + which + ". Not a trade.", "off")
     held, held_note = _pullback_held(symbol, side, entry, book, float(bid), float(ask), spread)
@@ -4799,7 +4815,7 @@ def build_rows(
     notes = {
         "ICEBERG": iceberg_note,
         "INTRADAY": intraday_note,
-        "INTERDAY": "No intraday trade is still open.",
+        "INTERDAY": "Nothing. No intraday signal is open.",
         "SCALP": notes_scalp,
         "SWING": swing_miss,
     }
@@ -4874,7 +4890,7 @@ def build_rows(
         inter["signal_note"] = str(opposite.get("note") or "")
         inter["closes"] = held_side
     elif not intra.get("side"):
-        inter.update(_wait("INTERDAY", "No intraday trade is still open.", state))
+        inter.update(_wait("INTERDAY", "Nothing. No intraday signal is open.", state))
         inter["tradeable"] = False
     elif "Do not aim further" in guide or "against the trade" in guide:
         inter.update(_wait("INTERDAY", "Not a new order. " + guide, state))
@@ -5060,8 +5076,8 @@ def _sweep_row(
     ask: float | None,
     market: str,
 ) -> dict[str, Any]:
-    """The wick through a level the page already has. One press. The limit sends itself when the wick is held. No market."""
-    arm = " The AUTO button sits on this row. Press it once. The limit sends itself when the wick is held. No market."
+    """The wick through a level on the bar still forming. One limit. It moves with that wick. One market if it is left behind."""
+    arm = " One limit. It moves with this wick after the old one is cancelled. One market if price leaves and 1.5R is still there."
     points = swings(m15)
     highs = [point for point in points if point.get("kind") == "HIGH"][-2:]
     lows = [point for point in points if point.get("kind") == "LOW"][-2:]
@@ -5076,7 +5092,7 @@ def _sweep_row(
     if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
         return _wait("SWEEP", "No live price. Not a trade." + arm, market)
     side = "SELL" if falling else "BUY"
-    entry = _forming_extreme(m15, points, side, float(bid), float(ask))
+    entry = _sweep_extreme(m15, side, float(bid), float(ask))
     if entry is None or entry <= 0:
         return _wait(
             "SWEEP",
@@ -5122,7 +5138,7 @@ def _sweep_row(
         + which
         + ". The stop is "
         + format(round(stop_dist, 5), ".5f")
-        + " beyond the wick, not beyond the close. The AUTO button sits on this row. Press it once. No market and no second order."
+        + " beyond the wick. One limit. It moves with this wick. One market if price leaves and 1.5R is still there."
     )
 
     def _shown(
@@ -5156,7 +5172,7 @@ def _sweep_row(
             "stop": round(stop, 5),
             "risk_stop": round(stop, 5),
             "target": None if target is None else round(float(target), 5),
-            "targets": [] if target is None or not button else [round(float(target), 5)],
+            "targets": [] if target is None else [round(float(target), 5)],
             "zone": round(level, 5),
             "market": market,
             "score_on": "M15",
@@ -5165,42 +5181,53 @@ def _sweep_row(
 
     if abs(float(spread or 0.0)) + 1e-9 >= stop_dist:
         return _shown(text + " The spread is wider than the stop. Not a button.", "off", why="The spread is wider than the stop.")
+    held, held_note = _pullback_held(symbol, side, entry, book, float(bid), float(ask), spread)
+    chosen, nearest, _kind = _ahead_target(symbol, side, fill, risk, book)
+    aim = chosen if chosen is not None else nearest
     if away > window + 1e-9:
+        live_risk = abs(live - stop)
+        live_pays = (
+            aim is not None
+            and live_risk > 0
+            and ((side == "BUY" and float(aim) > live > stop) or (side == "SELL" and 0 < float(aim) < live < stop))
+            and abs(float(aim) - live) / live_risk + 1e-9 >= BUTTON_R
+        )
+        if not live_pays:
+            return _wait("SWEEP", "That push has left. 1.5R is gone from the live price. Not a trade.", market)
         return _shown(
             text
             + " Price is "
             + format(round(away, 5), ".5f")
             + " off that "
             + which
-            + ". Missed. No market and no chase.",
-            "missed",
+            + ". The limit can chase once if it was already on and the book agrees. No second order.",
+            "left",
+            target=float(aim),
+            multiple=abs(float(aim) - live) / live_risk,
             why="Price left the wick.",
         )
-    held, held_note = _pullback_held(symbol, side, entry, book, float(bid), float(ask), spread)
     if not held:
-        return _shown(text + " " + held_note + " The AUTO button stays. The limit is not sent until the book holds.", "fake", why=held_note)
-    chosen, nearest, _kind = _ahead_target(symbol, side, fill, risk, book)
-    shown = chosen if chosen is not None else nearest
-    if shown is None:
+        return _shown(text + " " + held_note + " The limit is not sent until the book holds.", "fake", why=held_note)
+    if aim is None:
         return _shown(text + " No next level is on this chart. Not a trade.", "off", why="No next level.")
-    multiple = abs(float(shown) - fill) / risk if risk > 0 else 0.0
+    multiple = abs(float(aim) - fill) / risk if risk > 0 else 0.0
     if chosen is None:
         return _shown(
             text
             + " From the fill "
             + format(round(fill, 5), ".5f")
             + " the nearest level is "
-            + format(round(float(shown), 5), ".5f")
+            + format(round(float(aim), 5), ".5f")
             + " "
             + format(round(multiple, 2), ".2f")
             + "R. Under 1.5R. Not an order.",
             "off",
-            target=float(shown),
+            target=float(aim),
             multiple=multiple,
             why="Under 1.5R from the fill.",
         )
     return _shown(
-        text + " Press AUTO once. The limit sends itself from here. One limit. If the book lets go, or price leaves the wick, it cancels and it does not send another.",
+        text + " One limit. If this wick moves, the old limit is cancelled first. One market if price leaves and 1.5R is still there.",
         "ready",
         button=True,
         target=float(chosen),

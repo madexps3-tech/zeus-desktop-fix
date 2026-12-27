@@ -569,9 +569,9 @@ function armSwitches(){
   if(!sw.sweep&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
   if(!sw.pullback&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
   if(!sw.unfinished&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
-  if(sw.sweep&&!sweepJob) runSweep();
-  const pull=pullRow();
   const sweep=sweepRow();
+  if(sw.sweep&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)) runSweep();
+  const pull=pullRow();
   const same=pull&&sweep&&pull.entry!=null&&sweep.entry!=null&&Math.abs(Number(pull.entry)-Number(sweep.entry))<1e-6;
   if(sw.pullback&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready") runPull(pull);
   const extreme=((data&&data.rows)||[]).find(r=>r.chart==="EXTREME");
@@ -1402,8 +1402,13 @@ function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
   if(r.chart==="SWEEP"){
     delete buttonHold[r.chart];
-    const word=(typeof sweepJob!=="undefined"&&sweepJob&&sweepJob.symbol===symbol)?"ARMED":"AUTO";
-    return `<button onclick="event.stopImmediatePropagation();trade('SWEEP','AUTO')">${word}</button>`;
+    if(typeof sweepJob!=="undefined"&&sweepJob&&sweepJob.symbol===symbol){
+      return `<button onclick="event.stopImmediatePropagation();trade('SWEEP','AUTO')">ARMED</button>`;
+    }
+    if(r.sweep_live==="ready"&&r.button===true){
+      return `<button onclick="event.stopImmediatePropagation();trade('SWEEP','AUTO')">AUTO</button>`;
+    }
+    return "";
   }
   if(r.chart==="DOM"||r.chart==="NEWS") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
@@ -1693,13 +1698,19 @@ function bookAgrees(side){
   return side==="BUY"?hit==="BUYERS":hit==="SELLERS";
 }
 async function cancelChaseTickets(job){
+  let ok=true;
   for(const item of job.tickets||[]){
-    if(!(item.ticket>0)) continue;
+    if(!(item.ticket>0)){ok=false; continue}
     const switched=await usePath(item.path);
-    if(switched) continue;
-    await fetch("/api/v19/signals/ticket",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,fast_ack:true,ticket:item.ticket,action:"CANCEL",reason:"CHASE"})}).catch(()=>{});
+    if(switched){ok=false; continue}
+    try{
+      const r=await fetch("/api/v19/signals/ticket",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,fast_ack:true,ticket:item.ticket,action:"CANCEL",reason:"CHASE"})});
+      const j=await r.json();
+      if(!r.ok||j.ok===false||(j.management&&j.management.ok===false)) ok=false;
+    }catch(e){ok=false}
   }
   if(job.home) await usePath(job.home);
+  return ok;
 }
 async function sendChaseOrders(job, limit, price){
   const targets=sendTargets();
@@ -1937,7 +1948,14 @@ async function pullTick(){
   if(working&&Math.abs(entry-job.entry)<1e-8&&Math.abs(stop-job.stop)<1e-8) return;
   const moved=Math.abs(entry-job.entry)>1e-8;
   job.placing=true;
-  if(working) await cancelChaseTickets(job);
+  if(working){
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){
+      job.placing=false;
+      setStatus("PULLBACK · the old limit is still working. Nothing new was sent.", 12000);
+      return;
+    }
+  }
   job.tickets=[];
   job.entry=entry;
   job.stop=stop;
@@ -1970,7 +1988,29 @@ let sweepJob=null;
 function sweepRow(){
   return ((data&&data.rows)||[]).find(r=>r.chart==="SWEEP")||null;
 }
-async function sweepSend(job){
+function sweepUsed(row){
+  const key=(row.side||"")+"|"+(row.limit_entry!=null?row.limit_entry:row.entry)+"|"+(row.risk_stop!=null?row.risk_stop:row.stop);
+  return !!(window._sweepUsed&&window._sweepUsed[key]);
+}
+function sweepMark(job){
+  window._sweepUsed=window._sweepUsed||{};
+  window._sweepUsed[(job.side||"")+"|"+job.entry+"|"+job.stop]=1;
+}
+function sweepLive(side){
+  const quote=(data&&data.quote)||{};
+  const bid=Number(quote.bid), ask=Number(quote.ask);
+  return side==="BUY"?ask:bid;
+}
+function sweepPays(side, live, stop, target){
+  if(!(live>0)||!(stop>0)||!(target>0)) return false;
+  if(side==="BUY"&&!(target>live&&stop<live)) return false;
+  if(side==="SELL"&&!(target<live&&stop>live)) return false;
+  return Math.abs(target-live)/Math.abs(live-stop)+1e-9>=1.5;
+}
+function oppositeOpen(side){
+  return (data.positions||[]).some(function(p){return p.side&&String(p.side)!==side;});
+}
+async function sweepSend(job, market){
   const targets=sendTargets();
   const plans=targets.map(accountPlan);
   const bad=plans.find(plan=>plan.error);
@@ -1978,7 +2018,7 @@ async function sweepSend(job){
   if(plans.length===2 && plans[0].path===plans[1].path){setStatus("NOT SENT · A and B are the same terminal.", 8000);return false}
   const home=((window._terms||[]).find(item=>item.current_runtime)||{}).terminal_path||"";
   job.home=home;
-  setStatus("SWEEP · sending the limit at "+job.entry+"...", 20000);
+  setStatus(market?"SWEEP · sending the market...":"SWEEP · sending the limit at "+job.entry+"...", 20000);
   const lines=[];
   let any=false;
   try{
@@ -1988,15 +2028,15 @@ async function sweepSend(job){
       if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
       const sent=await submitOrder({
         owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:"M1",
-        order_type:job.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT",
-        entry:job.entry,stop:job.stop,targets:[job.target],requested_risk_pct:plan.pct,horizon_lane:"INTRADAY",
+        order_type:market?(job.side==="BUY"?"MARKET_BUY":"MARKET_SELL"):(job.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"),
+        entry:market?null:job.entry,stop:job.stop,targets:[job.target],requested_risk_pct:plan.pct,horizon_lane:"INTRADAY",
         owner_note:"SIGNALS PAGE SWEEP "+job.reason+" "+job.decision
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
       if(sent.ok){
         any=true;
-        job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
-        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"SWEEP",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
+        if(!market) job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"SWEEP",side:job.side,reason:job.reason,entry:market?null:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
       }
     }
     if(home) await usePath(home);
@@ -2032,49 +2072,100 @@ async function sweepTick(){
   if(job.symbol!==symbol){await sweepFinish("SWEEP · cancelled. The pair changed.","The pair changed.");return}
   const row=sweepRow();
   const liveState=row?String(row.sweep_live||""):"";
-  const filled=job.sent&&(data.positions||[]).some(p=>String(p.side)===job.side&&!job.before[String(p.ticket)]);
-  if(filled){sweepJob=null; paint(); setStatus("SWEEP · the limit filled. No market was sent.", 12000); return}
+  const side=job.side||(row&&row.side)||"";
+  const filled=job.sent&&(data.positions||[]).some(p=>String(p.side)===side&&!job.before[String(p.ticket)]);
+  if(filled){
+    sweepMark(job);
+    sweepJob=null;
+    paint();
+    setStatus("SWEEP · the limit filled. No market was sent.", 12000);
+    return;
+  }
+  if(side&&oppositeOpen(side)){
+    if(job.sent) await sweepFinish("SWEEP · an opposite trade is open. The limit is cancelled. No market.","An opposite trade is open.");
+    else {sweepJob=null; setStatus("SWEEP · an opposite trade is open. Nothing was sent.", 12000)}
+    return;
+  }
   if(row&&(row.side==="BUY"||row.side==="SELL")){
     if(!job.side) job.side=row.side;
     else if(job.side!==row.side){await sweepFinish("SWEEP · cancelled. The side changed. No market.","The side changed.");return}
   }
   if(job.sent){
-    const gone=!row||!row.side||liveState==="missed"||liveState==="off"||liveState==="wait"||liveState==="fake"||row.button!==true;
-    if(gone){
-      const missed=liveState==="missed";
-      const fake=liveState==="fake";
-      await sweepFinish(missed?"SWEEP · cancelled. Price left the wick. No market and no second order.":(fake?"SWEEP · cancelled. The book let go. No market and no second order.":"SWEEP · cancelled. This is not the sweep. No second order."), missed?"Price left the wick.":(fake?"The book let go.":"This is not the sweep."));
+    const entry=Number(row&&(row.limit_entry!=null?row.limit_entry:row.entry));
+    const stop=Number(row&&(row.risk_stop!=null?row.risk_stop:row.stop))||Number(job.stop);
+    const target=row?liveTarget(row):Number(job.target);
+    const live=sweepLive(job.side);
+    const lower=row&&job.side==="BUY"&&entry>0&&entry<job.entry-1e-8;
+    const higher=row&&job.side==="SELL"&&entry>job.entry+1e-8;
+    if((lower||higher)&&(liveState==="ready"||liveState==="fake")){
+      if(job.retryAt&&Date.now()<job.retryAt) return;
+      const working=(job.tickets||[]).length>0;
+      job.placing=true;
+      if(working){
+        const cancelled=await cancelChaseTickets(job);
+        if(!cancelled){
+          job.placing=false;
+          setStatus("SWEEP · the old limit is still working. Nothing new was sent.", 12000);
+          return;
+        }
+      }
+      const from=job.entry;
+      job.tickets=[];
+      job.entry=entry;
+      job.stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+      job.target=target;
+      const ok=await sweepSend(job, false);
+      job.placing=false;
+      if(!ok){
+        job.retryAt=Date.now()+2000;
+        setStatus("SWEEP · the new limit was not accepted. The old one was cancelled.", 12000);
+      }
+      else{
+        sweepNote("SWEEP_MOVE", "The limit moved with the wick.", {sent:true, side:job.side, entry:job.entry, stop:job.stop, target:job.target, from:from});
+        setStatus("SWEEP · the limit moves to "+job.entry+". The stop moves to "+job.stop+".", 12000);
+      }
       return;
     }
-    const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
-    const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
-    const target=liveTarget(row);
-    if(!(entry>0)||!(stop>0)||!(target>0)) return;
-    const working=(job.tickets||[]).length>0;
-    if(working&&Math.abs(entry-job.entry)<1e-8&&Math.abs(stop-job.stop)<1e-8) return;
-    if(job.retryAt&&Date.now()<job.retryAt) return;
-    const from=job.entry;
-    const moved=Math.abs(entry-job.entry)>1e-8;
-    job.placing=true;
-    if(working) await cancelChaseTickets(job);
-    job.tickets=[];
-    job.entry=entry;
-    job.stop=stop;
-    job.target=target;
-    job.side=row.side;
-    const ok=await sweepSend(job);
-    job.placing=false;
-    if(!ok){
-      job.retryAt=Date.now()+2000;
-      setStatus("SWEEP · the limit was not accepted. It will try once more while the wick is still held.", 12000);
+    if(liveState==="left"){
+      if(job.chased){await sweepFinish("SWEEP · one market was already sent. No second.","One market already sent.");return}
+      if(!bookAgrees(job.side)) return;
+      if(!sweepPays(job.side, live, job.stop, job.target||target)){
+        await sweepFinish("SWEEP · cancelled. Under 1.5R from the live price. No market.","Under 1.5R.");
+        return;
+      }
+      const working=(job.tickets||[]).length>0;
+      job.placing=true;
+      if(working){
+        const cancelled=await cancelChaseTickets(job);
+        if(!cancelled){
+          job.placing=false;
+          setStatus("SWEEP · the limit is still working, so the market was not sent.", 12000);
+          return;
+        }
+      }
+      job.tickets=[];
+      job.chased=true;
+      const ok=await sweepSend(job, true);
+      job.placing=false;
+      sweepMark(job);
+      sweepJob=null;
+      paint();
+      setStatus(ok?"SWEEP · one market. The limit did not fill.":"SWEEP · the market was not accepted. No second.", 12000);
+      return;
     }
-    else if(moved){
-      sweepNote("SWEEP_MOVE", "The limit moved with the wick.", {sent:true, side:job.side, entry:entry, stop:stop, target:target, from:from});
-      setStatus("SWEEP · the limit moves to "+entry+". The stop moves to "+stop+".", 12000);
+    if(!row||!row.side||liveState==="off"||liveState==="wait"||liveState==="fake"||liveState==="missed"){
+      const fake=liveState==="fake";
+      await sweepFinish(fake?"SWEEP · cancelled. The book let go. No market.":"SWEEP · cancelled. This push is done. No market.", fake?"The book let go.":"This push is done.");
+      return;
     }
     return;
   }
-  if(!row||liveState!=="ready"||row.button!==true||(row.side!=="BUY"&&row.side!=="SELL")) return;
+  if(liveState!=="ready"){
+    sweepJob=null;
+    setStatus("SWEEP · the wick left before the limit was on. No market.", 12000);
+    return;
+  }
+  if(!row||row.button!==true||(row.side!=="BUY"&&row.side!=="SELL")||sweepUsed(row)) return;
   if(job.retryAt&&Date.now()<job.retryAt) return;
   const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
   const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
@@ -2089,7 +2180,7 @@ async function sweepTick(){
   job.target=target;
   job.reason=row.reason||"";
   job.decision=row.decision||"";
-  const ok=await sweepSend(job);
+  const ok=await sweepSend(job, false);
   if(sweepJob) sweepJob.placing=false;
   if(!ok){
     if(sweepJob) sweepJob.retryAt=Date.now()+2000;
@@ -2097,18 +2188,20 @@ async function sweepTick(){
   }
   if(sweepJob) sweepJob.sent=true;
   paint();
-  setStatus("SWEEP · the limit is on "+entry+". The stop is "+stop+". It moves if the wick moves. No market and no second order.", 12000);
+  setStatus("SWEEP · the limit is on "+entry+". The stop is "+stop+". It moves if the wick moves.", 12000);
 }
 async function runSweep(){
   if(sweepJob){setStatus("SWEEP is already working. You do not press it again.", 8000);return}
   const row=sweepRow();
-  const side=row&&(row.side==="BUY"||row.side==="SELL")?row.side:"";
+  if(!row||row.sweep_live!=="ready"||row.button!==true){setStatus("NOT SENT · the sweep is not on the wick.", 8000);return}
+  if(sweepUsed(row)){setStatus("NOT SENT · this wick already had its order.", 8000);return}
+  if(oppositeOpen(row.side)){setStatus("SWEEP · an opposite trade is open. Nothing was sent.", 12000);return}
   const before={};
   (data.positions||[]).forEach(p=>{before[String(p.ticket)]=1});
-  sweepJob={symbol:symbol, side:side, entry:0, stop:0, target:0, reason:"", decision:"", before:before, tickets:[], placing:false, sent:false, retryAt:0};
-  sweepNote("SWEEP_ARM", "Pressed. The limit waits until the wick is held.", sweepJob);
+  sweepJob={symbol:symbol, side:row.side, entry:0, stop:0, target:0, reason:"", decision:"", before:before, tickets:[], placing:false, sent:false, chased:false, retryAt:0};
+  sweepNote("SWEEP_ARM", "Pressed. One limit. It moves with the wick.", sweepJob);
   paint();
-  setStatus("SWEEP · armed. The limit sends itself when the wick is held. No market.", 12000);
+  setStatus("SWEEP · armed. One limit while the wick is held. One market if price leaves and 1.5R is still there.", 12000);
   await sweepTick();
 }
 let leaveJob=null;
