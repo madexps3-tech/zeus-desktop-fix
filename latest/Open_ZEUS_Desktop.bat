@@ -31,8 +31,8 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/1bffa9eb0852f468f9f16d2f05a0e8d5d06d432c/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@1bffa9eb0852f468f9f16d2f05a0e8d5d06d432c/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/25e086811c8337aea4b72780ae0288e805c4d566/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@25e086811c8337aea4b72780ae0288e805c4d566/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
@@ -56,12 +56,9 @@ if errorlevel 1 goto downfail
 call :get zeus_desktop.py "%CD%\zeus_desktop.py"
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; assert 'def daily_range_factor' in engine; assert 'let leaveJob' in page; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' }) { exit 0 } else { exit 1 }"
-if not errorlevel 1 goto openwindow
-echo The server is not running. Starting it.
 if exist "%CD%\zeus_probe.py" (
   echo Finding MetaTrader.
   "%PY%" "%CD%\zeus_probe.py"
@@ -74,9 +71,11 @@ echo Opening MetaTrader.
 powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
 timeout /t 12 /nobreak >nul
 :mt5ready
+echo Restarting ZEUS so this page is the one that runs.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+timeout /t 2 /nobreak >nul
 echo Starting ZEUS. Leave the ZEUS Server window open.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
-:openwindow
 if not exist "%CD%\zeus_desktop.py" goto nodesktop
 echo Opening the ZEUS window.
 "%PY%" "%CD%\zeus_desktop.py"
