@@ -4498,6 +4498,96 @@ def _return_swing(
     )
 
 
+def _candle_loc(side: str, bar: dict[str, Any] | None) -> float | None:
+    """How far the close finished through its own candle. 1 is a close at the far side."""
+    if not isinstance(bar, dict):
+        return None
+    try:
+        high = _num(bar, "high")
+        low = _num(bar, "low")
+        close = _num(bar, "close")
+    except (KeyError, TypeError, ValueError):
+        return None
+    span = high - low
+    if span <= 0:
+        return None
+    if side == "SELL":
+        return (high - close) / span
+    if side == "BUY":
+        return (close - low) / span
+    return None
+
+
+def _entry_bar(closed: list[dict[str, Any]], entry: float) -> dict[str, Any] | None:
+    if not closed:
+        return None
+    for bar in reversed(closed):
+        try:
+            if abs(_num(bar, "close") - entry) <= max(abs(entry) * 1e-8, 1e-4):
+                return bar
+        except (KeyError, TypeError, ValueError):
+            continue
+    return closed[-1]
+
+
+def _still_open(row: dict[str, Any], bars: list[dict[str, Any]]) -> bool:
+    """The signal bar does not count. A later bar that hits the stop or the target ends it."""
+    started = str(row.get("time") or "")
+    side = str(row.get("side") or "")
+    if side not in {"BUY", "SELL"} or not started:
+        return False
+    try:
+        stop = float(row["stop"])
+        target = float(row["target"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    for bar in bars:
+        if _time(bar) <= started:
+            continue
+        try:
+            if side == "BUY":
+                hit = _num(bar, "low") <= stop or _num(bar, "high") >= target
+            else:
+                hit = _num(bar, "high") >= stop or _num(bar, "low") <= target
+        except (KeyError, TypeError, ValueError):
+            continue
+        if hit:
+            return False
+    return True
+
+
+def _keep_first(symbol: str, row: dict[str, Any], bars: list[dict[str, Any]]) -> None:
+    """The first close that qualified stays. A later close does not move the entry, the stop, or the side."""
+    state = _load_state()
+    held_all = state.setdefault("first_close", {})
+    key = symbol + "|INTERDAY"
+    held = held_all.get(key)
+    fields = ("side", "entry", "stop", "risk_stop", "target", "targets", "r", "time", "reason", "harvest", "candle_loc", "note", "guide")
+    if isinstance(held, dict) and held.get("side") in {"BUY", "SELL"} and held.get("entry") is not None:
+        if _still_open(held, bars):
+            for field in fields:
+                if held.get(field) is not None:
+                    row[field] = held[field]
+            row["chart"] = "INTERDAY"
+            row["tradeable"] = True
+            row["button"] = True
+            row["state"] = "READY"
+            text = "The first close is still the order."
+            note = str(row.get("note") or "")
+            if text not in note:
+                row["note"] = (note + " " + text).strip()
+            return
+        held_all.pop(key, None)
+        _save_state(state)
+    try:
+        loc = float(row.get("candle_loc"))
+    except (TypeError, ValueError):
+        loc = None
+    if row.get("button") and row.get("tradeable") and row.get("entry") is not None and loc is not None and loc + 1e-9 >= 0.5:
+        held_all[key] = {field: row.get(field) for field in fields}
+        _save_state(state)
+
+
 def build_rows(
     symbol: str,
     bars_by_chart: dict[str, list[dict[str, Any]]],
@@ -4719,63 +4809,66 @@ def build_rows(
         inter["side"] = intra.get("side")
         inter["state"] = "SHOWN"
         inter["tradeable"] = False
-    elif len(targets) < 2:
-        inter.update(_wait("INTERDAY", "Not a new order. Nothing beyond the first zone.", state))
+    elif not targets:
+        inter.update(_wait("INTERDAY", "Not a new order. No level ahead of this close.", state))
         inter["tradeable"] = False
     else:
         entry = float(intra["entry"])
         raw_stop = intra.get("natural_stop")
         original = float(raw_stop) if raw_stop not in (None, "") else float(intra["stop"])
         risk = abs(entry - original)
-        rest = targets[1:]
+        side = str(intra.get("side") or "")
+        paying = [price for price in targets if risk > 0 and abs(price - entry) / risk + 1e-9 >= BUTTON_R]
+        bar = _entry_bar(closed, entry)
+        loc = _candle_loc(side, bar)
+        through = loc is not None and loc + 1e-9 >= 0.5
         if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
-            inter.update({
-                "chart": "INTERDAY",
-                "side": intra.get("side"),
-                "reason": "RUNNER",
-                "entry": entry,
-                "stop": round(original, 5),
-                "risk_stop": round(original, 5),
-                "target": rest[0],
-                "targets": [round(price, 5) for price in rest],
-                "tradeable": False,
-                "button": False,
-                "state": "SHOWN",
-                "market": state,
-                "score_on": "M1",
-                "decision": "—",
-                "higher": "—",
-                "next_vote": "NONE",
-                "note": "The stop is under $2. Not a trade.",
-            })
-        else:
-            listed = " · ".join(
-                f"T{index + 2} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
-                if risk > 0 else f"T{index + 2} {round(price, 5)}"
-                for index, price in enumerate(rest)
+            trade = False
+            why = "The stop is under $2. Not a trade."
+        elif not paying:
+            trade = False
+            why = "The nearest level is under 1.5R. Not a trade."
+        elif not through:
+            trade = False
+            why = (
+                "The close is still on the high. Not a trade."
+                if side == "SELL"
+                else "The close is still on the low. Not a trade."
             )
-            inter.update({
-                "chart": "INTERDAY",
-                "side": intra.get("side"),
-                "reason": "RUNNER",
-                "entry": entry,
-                "stop": original,
-                "risk_stop": original,
-                "target": rest[0],
-                "targets": [round(price, 5) for price in rest],
-                "r": None,
-                "harvest": listed,
-                "tradeable": True,
-                "button": True,
-                "state": "READY",
-                "market": state,
-                "score_on": "M1",
-                "decision": "—",
-                "higher": "—",
-                "next_vote": "NONE",
-                "guide": guide,
-                "note": f"{listed}. {guide}",
-            })
+        else:
+            trade = True
+            why = ""
+        chosen = paying[0] if paying else targets[0]
+        listed = " · ".join(
+            f"T{index + 1} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
+            if risk > 0 else f"T{index + 1} {round(price, 5)}"
+            for index, price in enumerate(targets)
+        )
+        inter.update({
+            "chart": "INTERDAY",
+            "side": side,
+            "reason": "RUNNER",
+            "entry": entry,
+            "stop": round(original, 5),
+            "risk_stop": round(original, 5),
+            "target": round(float(chosen), 5),
+            "targets": [round(float(price), 5) for price in targets],
+            "r": round(abs(float(chosen) - entry) / risk, 2) if risk > 0 else None,
+            "harvest": listed,
+            "tradeable": trade,
+            "button": trade,
+            "state": "READY" if trade else "SHOWN",
+            "market": state,
+            "score_on": "M1",
+            "time": intra.get("time") or (_time(bar) if bar is not None else ""),
+            "candle_loc": None if loc is None else round(loc, 2),
+            "decision": "—",
+            "higher": "—",
+            "next_vote": "NONE",
+            "guide": guide,
+            "note": why or f"{listed}. {guide}".strip(),
+        })
+    _keep_first(symbol, inter, closed)
     inter["market"] = state
     live = m1[-1] if m1 else None
     for row in rows:

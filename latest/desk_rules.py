@@ -166,6 +166,28 @@ def manage_target(
     return {"do": "none"}
 
 
+def _value_place(price: float | None, val: Any, poc: Any, vah: Any) -> str:
+    """Where the entry sits. This is a note. It does not allow or block the order."""
+    try:
+        px = float(price) if price is not None else None
+        low = float(val)
+        mid = float(poc)
+        high = float(vah)
+    except (TypeError, ValueError):
+        return ""
+    if px is None or not (high > low > 0 and mid > 0):
+        return ""
+    if px < low:
+        return "below value"
+    if px < mid:
+        return "below the point of control"
+    if abs(px - mid) <= max(abs(mid) * 1e-6, 1e-8):
+        return "at the point of control"
+    if px <= high:
+        return "above the point of control"
+    return "above value"
+
+
 def book_fact(
     symbol: str,
     book: dict[str, Any] | None,
@@ -199,6 +221,9 @@ def book_fact(
     agree = None
     if isinstance(short, (int, float)) and isinstance(longer, (int, float)) and not isinstance(short, bool) and not isinstance(longer, bool):
         agree = abs(float(short)) >= 10 and abs(float(longer)) >= 10 and ((float(short) > 0 and float(longer) > 0) or (float(short) < 0 and float(longer) < 0))
+    px = entry
+    if px is None and isinstance(bid, (int, float)) and isinstance(ask, (int, float)) and not isinstance(bid, bool) and not isinstance(ask, bool):
+        px = (float(bid) + float(ask)) / 2.0
     return {
         "line": book_line(view),
         "kind": "missing" if not view.get("have") else str(view.get("kind") or ""),
@@ -213,6 +238,10 @@ def book_fact(
         "path_thin": thin,
         "day": day,
         "width": width,
+        "poc": source.get("poc"),
+        "vah": source.get("vah"),
+        "val": source.get("val"),
+        "place": _value_place(px, source.get("val"), source.get("poc"), source.get("vah")),
         "spread": spread,
         "bid": None if not isinstance(bid, (int, float)) or isinstance(bid, bool) else float(bid),
         "ask": None if not isinstance(ask, (int, float)) or isinstance(ask, bool) else float(ask),
@@ -1175,6 +1204,7 @@ def log_desk(
                 "why": why,
                 "note": "" if button else why,
                 "chase": chase,
+                "candle_loc": row.get("candle_loc"),
                 "unfinished": unfinished_px,
                 "line_moved": moved,
                 "wall": wall_px,
