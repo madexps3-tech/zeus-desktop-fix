@@ -80,7 +80,9 @@ MAX_WICK = {
 }
 # Gold and oil stop just past the iceberg. Nasdaq is wider because one tick is run through.
 ICE_ONLY = {"XAUUSD", "WTI", "NAS100", "NG-C"}
-ICE_STOP = {"XAUUSD": 3.0, "WTI": 0.30, "NAS100": 20.0, "NG-C": 0.05}
+# These four send. A limit while the iceberg is still there. One market when it is eaten.
+ICE_AUTO = {"NAS100", "WTI", "XAGUSD", "BTCUSD"}
+ICE_STOP = {"XAUUSD": 3.0, "WTI": 0.30, "NAS100": 20.0, "NG-C": 0.05, "XAGUSD": 0.05, "BTCUSD": 50.0}
 # A broken iceberg is only a trade while the price is still at the break.
 ICE_BREAK_SECONDS = 180.0
 _LAST_ICE: dict[str, dict[str, Any]] = {}
@@ -1124,9 +1126,31 @@ def _on_cfd(symbol: str, price: float, book: dict[str, Any], bid: float | None, 
     return price + shift
 
 
+def _ice_stop(symbol: str, spread: float) -> float:
+    """Just through the iceberg. Ten times the spread is not the stop."""
+    stop = float(ICE_STOP.get(symbol, 0.0) or 0.0)
+    if symbol not in ICE_AUTO:
+        return max(stop, spread * 10.0 if spread > 0 else 0.0)
+    if spread > 0 and spread >= stop:
+        return 0.0
+    return stop
+
+
+def _ice_here(side: str, price: float, stop: float, bid: float | None, ask: float | None) -> bool:
+    """The live price is still at the iceberg. Further than the stop is gone."""
+    if side == "BUY":
+        if not isinstance(bid, (int, float)) or isinstance(bid, bool):
+            return False
+        return price - stop <= float(bid) <= price + stop
+    if not isinstance(ask, (int, float)) or isinstance(ask, bool):
+        return False
+    return price - stop <= float(ask) <= price + stop
+
+
 def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: dict[str, Any] | None, spread: float, bid: float | None = None, ask: float | None = None) -> dict[str, Any] | None:
-    if symbol not in ICE_ONLY:
+    if symbol not in ICE_ONLY and symbol not in ICE_AUTO:
         return None
+    auto = symbol in ICE_AUTO
     ice = (book or {}).get("iceberg")
     fresh = bool((book or {}).get("fresh"))
     if isinstance(ice, dict) and ice.get("price") is not None and str(ice.get("side") or "").lower() in ("bid", "ask"):
@@ -1138,8 +1162,14 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
             raw_price = 0.0
         price = _on_cfd(symbol, raw_price, book or {}, bid, ask) if raw_price > 0 else None
         if price is not None:
-            stop_dist = max(float(ICE_STOP.get(symbol, 0.0)), spread * 10.0 if spread > 0 else 0.0)
+            stop_dist = _ice_stop(symbol, spread)
             if stop_dist <= 0:
+                return None
+            if auto and not fresh:
+                return None
+            if fresh:
+                _LAST_ICE[symbol] = {"price": float(price), "side": side, "at": datetime.now(timezone.utc).timestamp()}
+            if auto and not _ice_here(side, float(price), stop_dist, bid, ask):
                 return None
             stop = price - stop_dist if side == "BUY" else price + stop_dist
             other = (book or {}).get("other") if isinstance((book or {}).get("other"), dict) else None
@@ -1161,8 +1191,6 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
                 when = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
             except (TypeError, ValueError, OSError):
                 when = datetime.now(timezone.utc).isoformat()
-            if fresh:
-                _LAST_ICE[symbol] = {"price": float(price), "side": side, "at": datetime.now(timezone.utc).timestamp()}
             row = _offer("M1", side, "ICEBERG", price, stop, target, when, spread, symbol, wick_limit=False)
             shifted = abs(float(raw_price) - float(price)) > max(float(spread or 0.0), 1e-9)
             where = (
@@ -1171,7 +1199,10 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
                 else ""
             )
             row["note"] = where + bank + " " + str(row.get("note") or "")
-            if not fresh:
+            if auto:
+                row["ice_order"] = "limit"
+                row["note"] = (str(row["note"]) + " Auto limit on the iceberg. If price leaves, the limit comes off.").strip()
+            elif not fresh:
                 row["tradeable"] = False
                 row["state"] = "SHOWN"
                 row["note"] = "The iceberg file is stale. " + str(row.get("note") or "")
@@ -1189,7 +1220,7 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
     except (TypeError, ValueError, KeyError):
         _LAST_ICE.pop(symbol, None)
         return None
-    stop_dist = max(float(ICE_STOP.get(symbol, 0.0)), spread * 10.0 if spread > 0 else 0.0)
+    stop_dist = _ice_stop(symbol, spread)
     if stop_dist <= 0 or level <= 0:
         return None
     room = max(spread, 0.0)
@@ -1209,12 +1240,17 @@ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: 
             return None
         side, entry, stop, target = "BUY", float(ask), level - stop_dist, float(ask) + stop_dist
         which = "offer"
+    if auto and abs(float(target) - float(entry)) + 1e-9 < stop_dist:
+        return None
     when = datetime.now(timezone.utc).isoformat()
     row = _offer("M1", side, "ICEBERG_BREAK", entry, stop, target, when, spread, symbol, wick_limit=False)
     row["note"] = (
         f"The {which} iceberg at {round(level, 5)} was eaten. This is the break, the other way. "
         + str(row.get("note") or "")
     )
+    if auto:
+        row["ice_order"] = "market"
+        row["note"] = (str(row["note"]) + " Auto market. One order. If 1R has already printed, it does not send.").strip()
     return row
 
 
@@ -4720,8 +4756,8 @@ def build_rows(
             swing = None
     swing_miss = "No confirmed turn at the value low or the value high."
     iceberg = _iceberg(symbol, bars_by_chart, book, spread, bid, ask)
-    if symbol not in ICE_ONLY:
-        iceberg_note = "Iceberg is only gold, oil, Nasdaq, and natural gas."
+    if symbol not in ICE_ONLY and symbol not in ICE_AUTO:
+        iceberg_note = "Iceberg auto is Nasdaq, oil, silver, and bitcoin. Gold and natural gas stay on the old row."
     else:
         iceberg_note = "No iceberg price in the file."
     notes = {

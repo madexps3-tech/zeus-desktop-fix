@@ -686,8 +686,8 @@ def enforce_desk(
                 row["button"] = False
                 row["auto_order"] = False
             continue
-        if chart == "ICEBERG" and symbol not in engine.ICE_ONLY:
-            _refuse(row, "Iceberg is only gold, oil, Nasdaq, and natural gas.")
+        if chart == "ICEBERG" and symbol not in engine.ICE_ONLY and symbol not in engine.ICE_AUTO:
+            _refuse(row, "Iceberg auto is Nasdaq, oil, silver, and bitcoin.")
             continue
         if chart == "PULLBACK" and str(row.get("pull_live") or "") != "ready":
             row["button"] = False
@@ -731,7 +731,7 @@ def enforce_desk(
                 if text not in note:
                     row["note"] = (note + " " + text).strip()
         risk = abs(entry - stop)
-        if not (symbol == "XAUUSD" and chart == "SCALP") and _minimum(symbol, entry, stop):
+        if not (symbol == "XAUUSD" and chart == "SCALP") and not (chart == "ICEBERG" and symbol in engine.ICE_AUTO) and _minimum(symbol, entry, stop):
             _refuse(row, "The stop is under the minimum. Not a trade.")
             continue
         if chart in HOLD_BUTTONS:
@@ -791,7 +791,7 @@ def enforce_desk(
                     row["note"] = (note + extra).strip()
             row["auto_order"] = chart in AUTO_CHARTS
             continue
-        floor = 1.5 if chart == "SCALP" and symbol == "XAUUSD" else (engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R)
+        floor = 1.0 if chart == "ICEBERG" and symbol in engine.ICE_AUTO else (1.5 if chart == "SCALP" and symbol == "XAUUSD" else (engine.SCALP_R if chart == "SCALP" else engine.BUTTON_R))
         side = str(row.get("side") or "")
         ladder: list[float] = []
         raw_levels = list(row.get("targets") or [])
@@ -841,7 +841,10 @@ def enforce_desk(
                 ).strip()
         reward = abs(target - entry)
         if risk <= 0 or reward / risk + 1e-9 < floor:
-            _refuse(row, "The first target is under 1R. Not a trade." if chart == "SCALP" else "The first target is under 1.5R. Not a trade.")
+            if chart == "SCALP" or (chart == "ICEBERG" and symbol in engine.ICE_AUTO):
+                _refuse(row, "The first target is under 1R. Not a trade.")
+            else:
+                _refuse(row, "The first target is under 1.5R. Not a trade.")
             continue
         if chart == "RESPONSIVE":
             if extreme_live and str((extreme or {}).get("side") or "") != str(row.get("side") or ""):
@@ -862,7 +865,9 @@ def enforce_desk(
             _refuse(row, "The same signal was already sent.")
             continue
         row["button"] = True
-        if not (chart == "EXTREME" and row.get("auto_order") is False):
+        if chart == "ICEBERG" and symbol in engine.ICE_AUTO and row.get("ice_order") in {"limit", "market"}:
+            row["auto_order"] = True
+        elif not (chart == "EXTREME" and row.get("auto_order") is False):
             row["auto_order"] = chart in AUTO_CHARTS
     live = str(book.get("_live_line") or "") if isinstance(book, dict) else ""
     confirmed = str(book.get("_held_line") or "") if isinstance(book, dict) else ""
