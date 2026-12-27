@@ -210,6 +210,10 @@ td.big{font-size:15px;font-weight:800}
 #mood b{display:block;font-size:15px;letter-spacing:.08em;margin-bottom:6px}
 #lanes{clear:both}
 #alerts{max-height:88px;overflow:auto;margin:6px 0}
+#play{margin:8px 0 12px;padding:12px 14px;background:#071018;border:1px solid #24384c;border-radius:8px;font:14px Consolas,monospace;line-height:1.55}
+#play b{display:block;letter-spacing:.08em;margin-bottom:6px}
+#play .on{color:#67d6a3;font-weight:800;margin-top:8px}
+#play .off{color:#ef7f88;font-weight:800;margin-top:8px}
 .pairq{padding:7px 0;border-top:1px solid #1a2c3c;cursor:pointer}
 .pairq b{display:block;font-size:12px;letter-spacing:.04em}
 .pairq .sub{display:block;color:var(--muted);font:11px Consolas,monospace}
@@ -279,6 +283,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
     <div id="newsline"></div>
     <div class="muted watchlabel">WATCHER</div>
     <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
+    <div id="play"></div>
     <div id="lanes"></div>
     <table id="grid"></table>
     <div class="muted" style="margin-top:12px">OPEN TRADES · EVERY SYMBOL</div>
@@ -1431,8 +1436,36 @@ function paintMood(){
   function esc(text){return String(text).replace(/&/g,"\u0026amp;").replace(/</g,"\u003c").replace(/>/g,"\u003e");}
   box.innerHTML="<b>"+esc(name)+"</b><div>"+esc(day)+"</div><div>"+esc(structure)+(trend?" "+esc(trend):"")+"</div><div>Who is hitting: "+esc(hit)+"</div>"+(place?"<div>"+esc(place)+"</div>":"")+(note?"<div class=\"muted\">"+esc(note)+"</div>":"");
 }
+function paintPlay(){
+  const box=$("play");
+  if(!box) return;
+  const name=(PAIRS.find(function(p){return p[0]===symbol})||["",symbol])[1];
+  const day=String((data&&data.day)||"").toUpperCase();
+  function esc(text){return String(text).replace(/&/g,"\u0026amp;").replace(/</g,"\u003c").replace(/>/g,"\u003e");}
+  let head, on, off;
+  if(day==="BALANCE"){
+    head="The map is tight. This is the only day that buys the value low and sells the value high. One side, not both.";
+    on=["Responsive. Sell the value high or buy the value low, back to the point of control.","Scalp. Only while a wall is still there.","Unfinished. Stays on either day."];
+    off=["Leave. A balance day does not trade the break.","Interday. The same.","Intraday. It is not the order. Interday holds it."];
+  }else if(day==="TREND UP"){
+    head="Value is wide and the point of control is at the top. Trade with the rise. One side.";
+    on=["Leave. A buy while price holds above value.","Interday. With the trend.","Unfinished. Stays on either day."];
+    off=["Responsive. A trend day does not fade.","Scalp. Off on a trend day.","Intraday. It is not the order. Interday holds it."];
+  }else if(day==="TREND DOWN"){
+    head="Value is wide and the point of control is at the bottom. Trade with the fall. One side.";
+    on=["Leave. A sell while price holds under value.","Interday. With the trend.","Unfinished. Stays on either day."];
+    off=["Responsive. A trend day does not fade.","Scalp. Off on a trend day.","Intraday. It is not the order. Interday holds it."];
+  }else{
+    head="The map is not in yet, so the day has not turned a row off.";
+    on=["Unfinished. Stays on either day."];
+    off=["Intraday. It is not the order. Interday holds it."];
+  }
+  const line=function(items){return items.map(function(text){return "<div>"+esc(text)+"</div>";}).join("");};
+  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div class='muted'>Extreme, swing, pullback, sweep and iceberg are not chosen by the day. The same read is on every symbol.</div>";
+}
 function paint(){
   paintMood();
+  paintPlay();
   paintSessions();
   paintRisk();
   paintLanes();
