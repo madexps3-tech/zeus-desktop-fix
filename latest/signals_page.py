@@ -414,7 +414,7 @@ async function load(force, view){
       const scalp=$("scalp");
       if(scalp){scalp.dataset.on=j.scalp_auto?"1":"0";scalp.textContent=j.scalp_auto?"SCALP AUTO ON":"SCALP AUTO OFF";}
     }
-    draw(); paint(); consider(j); chaseTick(); pullTick(); sweepTick(); armSwitches();
+    draw(); paint(); consider(j); chaseTick(); leaveTick(); pullTick(); sweepTick(); armSwitches();
   }catch(e){
     if(e.name!=="AbortError" && id===loadId){
       $("status").textContent="CHART ERROR · "+e.message;
@@ -1521,13 +1521,18 @@ function paintPlay(){
   }
   if(accepted==="BUY") head+=" Acceptance: the first close is above value and the buyers agree. The leave buy stays. The responsive sell is off.";
   if(accepted==="SELL") head+=" Acceptance: the first close is under value and the sellers agree. The leave sell stays. The responsive buy is off.";
+  const leave=(data.rows||[]).find(function(r){return r.chart==="LEAVE"});
+  const factor=leave&&leave.range_factor!=null?Number(leave.range_factor):NaN;
+  const rangeLine=isFinite(factor)
+    ?(factor>1?"Daily range factor "+factor.toFixed(2)+". The day is spent. Leave banks the first target and does not trail.":"Daily range factor "+factor.toFixed(2)+". Leave banks the first target. The rest trails behind the swing outside value.")
+    :"Daily range factor is not in the file. Leave still banks the first target and trails the rest.";
   const line=function(items){return items.map(function(text){return "<div>"+esc(text)+"</div>";}).join("");};
   const names=[["sweep","SWEEP"],["pullback","PULLBACK"],["ice","ICEBERG"],["extreme","EXTREME"],["unfinished","UNFINISHED"]];
   const switches=names.map(function(item){
     const onNow=!!sw[item[0]];
     return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleSwitch('"+item[0]+"')\">"+item[1]+" "+(onNow?"ON":"OFF")+"</button>";
   }).join(" ");
-  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute structure is not in yet.")+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div class='muted'>The five switches. On sends. Off cancels and does not send. Responsive and push do not send themselves.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute structure is not in yet.")+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>The five switches. On sends. Off cancels and does not send. Responsive and push do not send themselves.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
 }
 function paint(){
   paintMood();
@@ -1855,7 +1860,7 @@ async function runChase(row, sentKey){
   }
   chaseJob=job;
   setStatus("CHASE is on "+original+". You do not press it again. Nothing is sent while price pushes the wrong way.", 12000);
-  chaseTick();
+  chaseTick(); leaveTick();
 }
 let pullJob=null;
 function pullRow(){
@@ -2106,6 +2111,102 @@ async function runSweep(){
   setStatus("SWEEP · armed. The limit sends itself when the wick is held. No market.", 12000);
   await sweepTick();
 }
+let leaveJob=null;
+function leaveBars(name){
+  const shot=((data&&data.shots)||{})[name];
+  if(shot&&shot.length) return shot;
+  return name==="M1"?(data&&data.candles)||[]:[];
+}
+function leaveClose(){
+  const bars=leaveBars("M1");
+  if(bars.length<2) return 0;
+  const bar=bars[bars.length-2];
+  const close=Number(bar.c!=null?bar.c:bar.close);
+  return isFinite(close)?close:0;
+}
+function leaveSwing(job){
+  const bars=leaveBars("M15");
+  const closed=bars.length>2?bars.slice(0,-1):[];
+  let found=0;
+  for(let i=1;i<closed.length-1;i++){
+    const a=closed[i-1], b=closed[i], c=closed[i+1];
+    const low=Number(b.l!=null?b.l:b.low), high=Number(b.h!=null?b.h:b.high);
+    const prevL=Number(a.l!=null?a.l:a.low), nextL=Number(c.l!=null?c.l:c.low);
+    const prevH=Number(a.h!=null?a.h:a.high), nextH=Number(c.h!=null?c.h:c.high);
+    if(job.side==="BUY"&&low<prevL&&low<nextL&&low>job.edge) found=low;
+    if(job.side==="SELL"&&high>prevH&&high>nextH&&high<job.edge) found=high;
+  }
+  return found;
+}
+async function leaveModify(ticket, body){
+  const r=await postManage(Object.assign({owner_approved:true,fast_ack:true,ticket:ticket,reason:"LEAVE TRAIL"}, body));
+  const j=await r.json();
+  return !!(r.ok&&j.ok!==false&&(j.management||{}).ok);
+}
+async function leaveTick(){
+  const job=leaveJob;
+  if(!job||job.busy) return;
+  if(job.symbol!==symbol){leaveJob=null; return}
+  if(job.wait&&Date.now()<job.wait) return;
+  const quote=(data&&data.quote)||{};
+  const bid=Number(quote.bid), ask=Number(quote.ask);
+  if(!(bid>0)||!(ask>0)) return;
+  const open=(data.positions||[]).filter(function(p){return String(p.side)===job.side&&!job.before[String(p.ticket)];});
+  if(!open.length) return;
+  const pos=open[0];
+  const ticket=Number(pos.ticket);
+  if(!(ticket>0)) return;
+  const live=job.side==="BUY"?bid:ask;
+  const hit=job.side==="BUY"?live>=job.target:live<=job.target;
+  if(hit&&!job.banked){
+    job.busy=true;
+    try{
+      if(!job.trail){
+        await closeTicket(ticket);
+        leaveJob=null;
+        setStatus("LEAVE · the first target is banked. The day was already spent. No trail.", 12000);
+        return;
+      }
+      const ok=await leaveModify(ticket, {action:"PARTIAL", partial_pct:50});
+      if(ok){job.banked=true; setStatus("LEAVE · half off at the first target. The rest trails.", 12000);}
+      else job.wait=Date.now()+5000;
+    }catch(e){job.wait=Date.now()+5000;}
+    finally{if(leaveJob) leaveJob.busy=false;}
+    return;
+  }
+  const close=leaveClose();
+  if(!job.accepted){
+    const outside=close>0&&(job.side==="BUY"?close>job.edge:close<job.edge);
+    if(outside&&bookAgrees(job.side)) job.accepted=true;
+    return;
+  }
+  if(close>0&&(job.side==="BUY"?close<=job.edge:close>=job.edge)){
+    job.busy=true;
+    try{await closeTicket(ticket);}catch(e){}
+    leaveJob=null;
+    setStatus("LEAVE · closed. Price closed back inside value.", 12000);
+    return;
+  }
+  if(!job.trail) return;
+  const swing=leaveSwing(job);
+  if(!(swing>0)) return;
+  const pad=Math.abs(ask-bid);
+  const next=job.side==="BUY"?swing-pad:swing+pad;
+  const stillOut=job.side==="BUY"?next>job.edge:next<job.edge;
+  if(!stillOut) return;
+  if(job.side==="BUY"&&!(next<bid)) return;
+  if(job.side==="SELL"&&!(next>ask)) return;
+  const current=Number(pos.stop_loss||job.stop);
+  const better=job.side==="BUY"?next>current+1e-8:current<=0||next<current-1e-8;
+  if(!better||job.moved===next) return;
+  job.busy=true;
+  try{
+    const ok=await leaveModify(ticket, {action:"MODIFY_POSITION", stop_loss:next});
+    if(ok){job.stop=next; job.moved=next; setStatus("LEAVE · the stop jumps to "+next+".", 12000);}
+    else job.wait=Date.now()+5000;
+  }catch(e){job.wait=Date.now()+5000;}
+  finally{if(leaveJob) leaveJob.busy=false;}
+}
 async function trade(chartName, mode){
   // the click sends the row on the screen
   if(chartName==="SWEEP"){
@@ -2162,6 +2263,8 @@ async function trade(chartName, mode){
   const lines=[];
   const noteReason=snap?snap.reason:(row.reason||"");
   const noteDecision=snap?snap.decision:(row.decision||"");
+  const leaveBefore={};
+  if(chartName==="LEAVE") (data.positions||[]).forEach(function(p){leaveBefore[String(p.ticket)]=1});
   try{
     await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
     for(const plan of plans){
@@ -2174,7 +2277,16 @@ async function trade(chartName, mode){
         owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
-      if(sent.ok){sentKeys[sentKey]=true; fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time})}).catch(()=>{});}
+      if(sent.ok){
+        sentKeys[sentKey]=true;
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time})}).catch(()=>{});
+        if(chartName==="LEAVE"&&!leaveJob){
+          const flow=(data&&data.flow)||{};
+          const edge=side==="BUY"?Number(flow.vah):Number(flow.val);
+          const factor=Number(row&&row.range_factor);
+          if(edge>0&&target>0) leaveJob={symbol:symbol,side:side,edge:edge,target:target,stop:stop,trail:!(factor>1),before:leaveBefore,accepted:false,banked:false,busy:false,moved:0,wait:0};
+        }
+      }
     }
     if(home) await usePath(home);
     const ms=Math.round(performance.now()-started);
@@ -2356,7 +2468,7 @@ async function fastQuote(){
       const lastClose=Number(rows[rows.length-1].close);
       if(isFinite(lastClose)&&lastClose>0&&Math.abs(bid-lastClose)/lastClose>0.5)return;
     }
-    if(bid===fastBid&&ask===fastAsk){chaseTick(); pullTick(); sweepTick(); return};
+    if(bid===fastBid&&ask===fastAsk){chaseTick(); leaveTick(); pullTick(); sweepTick(); return};
     fastBid=bid;fastAsk=ask;
     data.quote={bid:bid,ask:ask};
     data.spread=ask-bid;
@@ -2370,7 +2482,7 @@ async function fastQuote(){
     if(data.feed){data.feed.quote_stale=false;data.feed.quote_age=0;}
     const now=performance.now();
     if(now-drawnAt>300){drawnAt=now;draw();}
-    chaseTick();
+    chaseTick(); leaveTick();
     pullTick();
     sweepTick();
   }catch(e){}
@@ -5132,18 +5244,17 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     show_val, show_poc, show_vah = area if area else (None, None, None)
     walk = quiet_walk(symbol, bars_by_chart.get("M1") or [], bid, ask, book)
     shots: dict[str, list[dict[str, float]]] = {}
-    if any(isinstance(row, dict) and row.get("tradeable") for row in rows):
-        def compact(name: str) -> list[dict[str, float]]:
-            found = []
-            for bar in (bars_by_chart.get(name) or [])[-70:]:
-                if not isinstance(bar, dict):
-                    continue
-                try:
-                    found.append({"o": float(bar["open"]), "h": float(bar["high"]), "l": float(bar["low"]), "c": float(bar["close"])})
-                except (KeyError, TypeError, ValueError):
-                    continue
-            return found
-        shots = {"M1": compact("M1"), "M5": compact("M5"), "M15": compact("M15"), "H1": compact("H1"), "H4": compact("H4")}
+    def compact(name: str) -> list[dict[str, float]]:
+        found = []
+        for bar in (bars_by_chart.get(name) or [])[-70:]:
+            if not isinstance(bar, dict):
+                continue
+            try:
+                found.append({"o": float(bar["open"]), "h": float(bar["high"]), "l": float(bar["low"]), "c": float(bar["close"])})
+            except (KeyError, TypeError, ValueError):
+                continue
+        return found
+    shots = {"M1": compact("M1"), "M5": compact("M5"), "M15": compact("M15"), "H1": compact("H1"), "H4": compact("H4")}
     daily_highs = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True)
     daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
     lane_book = book

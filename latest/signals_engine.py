@@ -2458,6 +2458,42 @@ def _ahead_target(
     return None, nearest, nearest_kind
 
 
+def daily_range_factor(d1: list[dict[str, Any]]) -> dict[str, Any]:
+    """Today's high minus low, divided by the last 14 completed days. Today is not in the average.
+
+    Over 1 means the day is already spent, so a leave banks its first target and does not trail.
+    The factor never moves the stop. A missing file leaves the trail on.
+    """
+    bars = [bar for bar in d1 if isinstance(bar, dict)]
+    empty = {"factor": None, "today": None, "average": None, "days": 0, "trail": True}
+    if len(bars) < 6:
+        return empty
+    ranges: list[float] = []
+    for bar in bars[:-1][-14:]:
+        try:
+            span = float(bar["high"]) - float(bar["low"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if span > 0:
+            ranges.append(span)
+    try:
+        today = float(bars[-1]["high"]) - float(bars[-1]["low"])
+    except (KeyError, TypeError, ValueError):
+        today = 0.0
+    if len(ranges) < 5 or today <= 0:
+        empty["days"] = len(ranges)
+        return empty
+    average = sum(ranges) / len(ranges)
+    factor = today / average
+    return {
+        "factor": round(factor, 2),
+        "today": round(today, 5),
+        "average": round(average, 5),
+        "days": len(ranges),
+        "trail": factor <= 1.0,
+    }
+
+
 def _left_value(
     symbol: str,
     m1: list[dict[str, Any]],
@@ -4942,6 +4978,31 @@ def build_rows(
     for row in rows:
         if row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
             _guide(row, book, closed, symbol, bid, ask)
+    span = daily_range_factor(d1)
+    for row in rows:
+        if str(row.get("chart") or "") != "LEAVE":
+            continue
+        row["range_factor"] = span["factor"]
+        row["range_today"] = span["today"]
+        row["range_average"] = span["average"]
+        row["trail"] = bool(span["trail"])
+        if span["factor"] is None:
+            _say(row, "The daily range factor is not in the file. The first target is banked. The rest trails.")
+        elif span["trail"]:
+            _say(
+                row,
+                "The daily range factor is "
+                + format(float(span["factor"]), ".2f")
+                + ". The first target is banked. The rest trails behind the swing outside value.",
+            )
+        else:
+            _say(
+                row,
+                "The daily range factor is "
+                + format(float(span["factor"]), ".2f")
+                + ". The day is already spent. The first target is banked. There is no trail.",
+            )
+        break
     for maker in (_prior_row(symbol, m1, spread, state), _balance_row(symbol, m1, spread, state), _unfinished_row(symbol, m1, book, spread, area, state)):
         if maker.get("tradeable"):
             _limits(maker, symbol, spread)
