@@ -7,7 +7,7 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
 AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
 RETIRED_CHARTS = {"PRIOR", "BALANCE"}
@@ -304,16 +304,22 @@ def _extreme(
     if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
         return engine._wait("EXTREME", "No live price. Not a trade.", market)
     mid = (float(bid) + float(ask)) / 2.0
-    floor = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    near = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
+    room = float(engine.RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
+    floor = room if room > 0 else near
     high = _price(book, "unfinished_high")
     low = _price(book, "unfinished_low")
     lock = _EXTREME_LOCK.get(symbol)
-    if isinstance(lock, dict) and floor > 0:
+    if isinstance(lock, dict) and near > 0:
         level = float(lock["level"])
         side = str(lock["side"])
+        want = level - floor if side == "BUY" else level + floor
+        if floor > 0 and abs(float(lock.get("stop") or 0) - want) > 1e-8:
+            lock["stop"] = want
+            _EXTREME_LOCK[symbol] = lock
         stop = float(lock["stop"])
         failed = (side == "SELL" and mid > stop) or (side == "BUY" and mid < stop)
-        left = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        left = (side == "SELL" and mid < level - near) or (side == "BUY" and mid > level + near)
         if failed:
             _EXTREME_LOCK.pop(symbol, None)
             _EXTREME_COOL[symbol] = {"side": side, "level": level}
@@ -322,17 +328,17 @@ def _extreme(
             _EXTREME_LOCK.pop(symbol, None)
             lock = None
     cool = _EXTREME_COOL.get(symbol)
-    if isinstance(cool, dict) and floor > 0:
+    if isinstance(cool, dict) and near > 0:
         level = float(cool["level"])
         side = str(cool["side"])
-        away = (side == "SELL" and mid < level - floor) or (side == "BUY" and mid > level + floor)
+        away = (side == "SELL" and mid < level - near) or (side == "BUY" and mid > level + near)
         if away:
             _EXTREME_COOL.pop(symbol, None)
             cool = None
     cooled = str(cool.get("side")) if isinstance(cool, dict) else ""
-    if not isinstance(lock, dict) and floor > 0:
-        near_low = low is not None and 0 <= mid - float(low) <= floor + 1e-9 and cooled != "BUY"
-        near_high = high is not None and 0 <= float(high) - mid <= floor + 1e-9 and cooled != "SELL"
+    if not isinstance(lock, dict) and near > 0 and floor > 0:
+        near_low = low is not None and 0 <= mid - float(low) <= near + 1e-9 and cooled != "BUY"
+        near_high = high is not None and 0 <= float(high) - mid <= near + 1e-9 and cooled != "SELL"
         if near_low and near_high:
             if abs(mid - float(low)) <= abs(float(high) - mid):
                 near_high = False
@@ -361,9 +367,11 @@ def _extreme(
     view_line = book_line(engine.depth_state(symbol, book, bid, ask)) if isinstance(book, dict) else ""
     wall_line = "Wall below. Not a sell." if side == "SELL" else "Wall above. Not a buy."
     wall = held == wall_line or view_line == wall_line
+    clocks = held == CLOCK_NOTE or view_line == CLOCK_NOTE
     button = chosen is not None
+    market_on = bool(pushed) and not wall and not clocks and button
     shown = chosen if chosen is not None else nearest
-    text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it. Auto does not send. The limit and the market stay."
+    text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it. Auto does not send. The limit stays."
     if chosen is None:
         if shown is None:
             text += " The first target is under 1.5R. Not a trade."
@@ -376,12 +384,14 @@ def _extreme(
                 + format(round(near_r, 2), ".2f")
                 + "R. The first target is under 1.5R. Not a trade."
             )
-    elif wall:
-        text += " " + wall_line + " Auto does not send."
-    elif symbol == GOLD and (held == CLOCK_NOTE or view_line == CLOCK_NOTE):
-        text += " " + CLOCK_NOTE + " Auto does not send."
-    elif pushed:
-        text += " The book has pushed. Auto does not send."
+    elif market_on:
+        text += " The book is pushing the same way. Market is on."
+    else:
+        text += " Market stays off until the book is pushing the same way."
+    if wall:
+        text += " " + wall_line
+    elif clocks:
+        text += " " + CLOCK_NOTE
     ratio = None if shown is None or risk <= 0 else round(abs(float(shown) - entry) / risk, 2)
     return {
         "chart": "EXTREME",
@@ -394,6 +404,7 @@ def _extreme(
         "state": "READY" if button else "SHOWN",
         "tradeable": button,
         "button": button,
+        "market_on": market_on,
         "auto_order": False,
         "entry": round(entry, 5),
         "limit_entry": round(entry, 5),
@@ -548,6 +559,16 @@ def enforce_desk(
             continue
         if chart == "ICEBERG" and symbol not in engine.ICE_ONLY:
             _refuse(row, "Iceberg is only gold, oil, Nasdaq, and natural gas.")
+            continue
+        if chart == "PULLBACK" and str(row.get("pull_live") or "") != "ready":
+            row["button"] = False
+            row["tradeable"] = False
+            row["auto_order"] = False
+            continue
+        if chart == "SWEEP" and str(row.get("sweep_live") or "") != "ready":
+            row["button"] = False
+            row["tradeable"] = False
+            row["auto_order"] = False
             continue
         if chart not in HOLD_BUTTONS and (row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE"):
             _refuse(row, "Entry is late. Not an order.")
@@ -724,6 +745,9 @@ def enforce_desk(
             continue
         if str(row.get("chart") or "") == "ICEBERG":
             continue
+        if chart in {"PULLBACK", "SWEEP"}:
+            row["auto_order"] = False
+            continue
         side = str(row.get("side") or "")
         if confirmed:
             blocked = line_blocks(side, confirmed)
@@ -731,7 +755,15 @@ def enforce_desk(
             blocked = line_blocks(side, live) or "The book is changing. Not an order yet."
         else:
             blocked = ""
-        if chart in {"EXTREME", "UNFINISHED"} and blocked:
+        if chart == "EXTREME" and blocked:
+            row["market_on"] = False
+            row["auto_order"] = False
+            extra = blocked + " Market stays off. The limit stays."
+            note = str(row.get("note") or "")
+            if "Market stays off. The limit stays." not in note:
+                row["note"] = (note + " " + extra).strip()
+            continue
+        if chart == "UNFINISHED" and blocked:
             row["auto_order"] = False
             extra = blocked + " Auto does not send. A market or a limit is still your choice."
             note = str(row.get("note") or "")

@@ -258,8 +258,10 @@ def gate_reason(
     if side == "SELL" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
         mark = float(bid)
     band = _band(symbol, spread)
-    if chart in {"PUSH", "INTERDAY", "PULLBACK"}:
+    if chart in {"PUSH", "INTERDAY"}:
         return _wick_block(symbol, side, stop, rows, mark, band)
+    if chart == "PULLBACK":
+        return ""
     if chart == "RESPONSIVE":
         return _level_pull(symbol, side, stop, rows, band)
     if chart in {"UNFINISHED", "EXTREME"}:

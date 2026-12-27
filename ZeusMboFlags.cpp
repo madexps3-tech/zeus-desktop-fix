@@ -30,7 +30,7 @@ static int RootFromSymbol(const SCString& symbol, char* root, int rootSize)
     const char* text = symbol.GetChars();
     const char* pairs[][2] = {
         {"MGC", "GC"}, {"SIL", "SI"}, {"MNQ", "NQ"}, {"MCL", "CL"},
-        {"M6E", "6E"}, {"M6J", "6J"}, {"MBT", "MBT"}, {"QG", "NG"},
+        {"M6E", "6E"}, {"M6J", "6J"}, {"MBT", "BTC"}, {"QG", "NG"},
         {"FDAX", "DAX"}, {"FDXM", "DAX"},
         {"BTC", "BTC"}, {"GC", "GC"}, {"SI", "SI"}, {"NQ", "NQ"},
         {"CL", "CL"}, {"6E", "6E"}, {"6J", "6J"}, {"NG", "NG"},
@@ -136,30 +136,46 @@ static void TradeDelta(SCStudyInterfaceRef sc, double& buy5, double& buy60, int&
 
 static bool LadderRoot(const char* root)
 {
-    return std::strcmp(root, "GC") == 0 || std::strcmp(root, "CL") == 0 || std::strcmp(root, "NQ") == 0;
+    return std::strcmp(root, "GC") == 0 || std::strcmp(root, "SI") == 0 || std::strcmp(root, "BTC") == 0 || std::strcmp(root, "NQ") == 0 || std::strcmp(root, "CL") == 0 || std::strcmp(root, "6E") == 0 || std::strcmp(root, "6J") == 0 || std::strcmp(root, "NG") == 0 || std::strcmp(root, "DAX") == 0;
 }
 
 static void WriteDepth(FILE* file, SCStudyInterfaceRef sc)
 {
     std::map<int, std::pair<double, double>> book;
     const double tick = sc.TickSize > 0.0 ? sc.TickSize : 0.01;
+    const int kMaxOrders = 64;
+    n_ACSIL::s_MarketOrderData orders[kMaxOrders];
     const int bidLevels = sc.GetBidMarketDepthNumberOfLevels();
     for (int level = 0; level < bidLevels; ++level)
     {
         s_MarketDepthEntry entry;
         sc.GetBidMarketDepthEntryAtLevel(entry, level);
-        if (entry.AdjustedPrice <= 0.0 || entry.Quantity <= 0.0) continue;
-        const int key = sc.Round(entry.AdjustedPrice / tick);
-        book[key].first += entry.Quantity;
+        if (entry.AdjustedPrice <= 0.0) continue;
+        double qty = entry.Quantity;
+        if (qty <= 0.0)
+        {
+            const int ticks = sc.Round(entry.AdjustedPrice / tick);
+            const int found = sc.GetBidMarketLimitOrdersForPrice(ticks, kMaxOrders, orders);
+            for (int i = 0; i < found; ++i) qty += orders[i].OrderQuantity;
+        }
+        if (qty <= 0.0) continue;
+        book[sc.Round(entry.AdjustedPrice / tick)].first += qty;
     }
     const int askLevels = sc.GetAskMarketDepthNumberOfLevels();
     for (int level = 0; level < askLevels; ++level)
     {
         s_MarketDepthEntry entry;
         sc.GetAskMarketDepthEntryAtLevel(entry, level);
-        if (entry.AdjustedPrice <= 0.0 || entry.Quantity <= 0.0) continue;
-        const int key = sc.Round(entry.AdjustedPrice / tick);
-        book[key].second += entry.Quantity;
+        if (entry.AdjustedPrice <= 0.0) continue;
+        double qty = entry.Quantity;
+        if (qty <= 0.0)
+        {
+            const int ticks = sc.Round(entry.AdjustedPrice / tick);
+            const int found = sc.GetAskMarketLimitOrdersForPrice(ticks, kMaxOrders, orders);
+            for (int i = 0; i < found; ++i) qty += orders[i].OrderQuantity;
+        }
+        if (qty <= 0.0) continue;
+        book[sc.Round(entry.AdjustedPrice / tick)].second += qty;
     }
     std::fprintf(file, "\"depth\":[");
     int written = 0;
@@ -167,7 +183,7 @@ static void WriteDepth(FILE* file, SCStudyInterfaceRef sc)
     {
         if (written > 0) std::fprintf(file, ",");
         const double price = static_cast<double>(item.first) * tick;
-        std::fprintf(file, "{\"p\":%.10g,\"b\":%.10g,\"a\":%.10g}", price, item.second.first, item.second.second);
+        std::fprintf(file, "{\"price\":%.10g,\"bid_contracts\":%.10g,\"ask_contracts\":%.10g}", price, item.second.first, item.second.second);
         ++written;
     }
     std::fprintf(file, "],");
@@ -238,6 +254,10 @@ static void WriteMarks(FILE* file, SCStudyInterfaceRef sc, const char* root, dou
     }
     int unfinishedLowTick = 0;
     int unfinishedHighTick = 0;
+    unsigned int unfinishedLowBid = 0;
+    unsigned int unfinishedLowAsk = 0;
+    unsigned int unfinishedHighBid = 0;
+    unsigned int unfinishedHighAsk = 0;
     bool unfinishedLow = false;
     bool unfinishedHigh = false;
     bool haveClosed = false;
@@ -249,11 +269,15 @@ static void WriteMarks(FILE* file, SCStudyInterfaceRef sc, const char* root, dou
         if (!haveClosed || item.first < unfinishedLowTick)
         {
             unfinishedLowTick = item.first;
+            unfinishedLowBid = bid;
+            unfinishedLowAsk = ask;
             unfinishedLow = bid > 0 && ask == 0;
         }
         if (!haveClosed || item.first > unfinishedHighTick)
         {
             unfinishedHighTick = item.first;
+            unfinishedHighBid = bid;
+            unfinishedHighAsk = ask;
             unfinishedHigh = ask > 0 && bid == 0;
         }
         haveClosed = true;
@@ -281,6 +305,10 @@ static void WriteMarks(FILE* file, SCStudyInterfaceRef sc, const char* root, dou
         std::fprintf(file, "\"unfinished_low\":%.10g,", unfinishedLowTick * sc.TickSize);
     else
         std::fprintf(file, "\"unfinished_low\":null,");
+    if (haveClosed)
+        std::fprintf(file, "\"session_high\":%.10g,\"session_high_bid\":%u,\"session_high_ask\":%u,\"session_low\":%.10g,\"session_low_bid\":%u,\"session_low_ask\":%u,", unfinishedHighTick * sc.TickSize, unfinishedHighBid, unfinishedHighAsk, unfinishedLowTick * sc.TickSize, unfinishedLowBid, unfinishedLowAsk);
+    else
+        std::fprintf(file, "\"session_high\":null,\"session_high_bid\":null,\"session_high_ask\":null,\"session_low\":null,\"session_low_bid\":null,\"session_low_ask\":null,");
 }
 
 static double QtyAt(const OrderSnap* rows, int count, int bidSide, double price, double tick)
@@ -301,7 +329,7 @@ static int IceShown(const IceLevel* ice, double now)
 
 static bool IceRoot(const char* root)
 {
-    return std::strcmp(root, "GC") == 0 || std::strcmp(root, "CL") == 0 || std::strcmp(root, "NQ") == 0 || std::strcmp(root, "NG") == 0;
+    return std::strcmp(root, "GC") == 0 || std::strcmp(root, "SI") == 0 || std::strcmp(root, "BTC") == 0 || std::strcmp(root, "NQ") == 0 || std::strcmp(root, "CL") == 0 || std::strcmp(root, "NG") == 0;
 }
 
 static void CollectLevels(SCStudyInterfaceRef sc, int bidSide, int levels, LevelQty* rows, int& count, double tick, double& adjust, int& haveAdjust)
@@ -530,7 +558,7 @@ SCSFExport scsf_ZeusMboFlags(SCStudyInterfaceRef sc)
     if (sc.SetDefaults)
     {
         sc.GraphName = "ZEUS MBO Flags";
-        sc.StudyDescription = "Writes the session point of control, value area, and the iceberg price. Does not trade.";
+        sc.StudyDescription = "Writes each book price with its bid size and ask size, plus the value area. Does not trade.";
         sc.AutoLoop = 0;
         sc.MaintainVolumeAtPriceData = 1;
         sc.UsesMarketDepthData = 1;

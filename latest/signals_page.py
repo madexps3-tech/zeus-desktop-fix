@@ -37,6 +37,7 @@ from zeus3.v19.signals_engine import (
     reaction,
     record,
     note_sweep,
+    note_sweep_log,
     gold_dom_setup,
     note_dom,
     session_levels,
@@ -58,7 +59,7 @@ from zeus3.v19.signals_engine import (
     _ny,
     _bar_ny,
     _num,
-    PROFILE_PAIRS,
+    PAIRS,
     MAX_BASIS,
     _append,
     _band,
@@ -408,7 +409,7 @@ async function load(force, view){
       const scalp=$("scalp");
       if(scalp){scalp.dataset.on=j.scalp_auto?"1":"0";scalp.textContent=j.scalp_auto?"SCALP AUTO ON":"SCALP AUTO OFF";}
     }
-    draw(); paint(); consider(j); chaseTick();
+    draw(); paint(); consider(j); chaseTick(); pullTick(); sweepTick();
   }catch(e){
     if(e.name!=="AbortError" && id===loadId){
       $("status").textContent="CHART ERROR · "+e.message;
@@ -1214,7 +1215,7 @@ function speak(text){
 let board={};
 function boardLine(payload){
   const rows=(payload&&payload.rows)||[];
-  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,PULLBACK:3,SCALP:4,SWING:5,ICEBERG:6,LEAVE:7};
+  const rank={EXTREME:0,RESPONSIVE:1,PUSH:2,PULLBACK:3,SCALP:4,SWING:5,ICEBERG:6,LEAVE:7,SWEEP:8};
   const live=rows.filter(r=>rank[r.chart]!=null);
   const ranked=live.filter(r=>r.side&&r.entry!=null).sort((a,b)=>rank[a.chart]-rank[b.chart]);
   const sweep=rows.find(r=>r.chart==="SWEEP"&&r.side&&r.entry!=null);
@@ -1351,8 +1352,20 @@ const buttonHoldMs=60000;
 const buttonHold={};
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
-  if(r.chart==="SWEEP"||r.chart==="DOM"||r.chart==="NEWS") return "";
+  if(r.chart==="SWEEP"){
+    delete buttonHold[r.chart];
+    const word=(typeof sweepJob!=="undefined"&&sweepJob&&sweepJob.symbol===symbol)?"ARMED":"AUTO";
+    return `<button onclick="event.stopImmediatePropagation();trade('SWEEP','AUTO')">${word}</button>`;
+  }
+  if(r.chart==="DOM"||r.chart==="NEWS") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
+  if(r.chart==="PULLBACK"){
+    delete buttonHold[r.chart];
+    if(r.button===true&&r.pull_live==="ready"&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)&&liveTarget(r)>0){
+      return `<button onclick="event.stopImmediatePropagation();trade('PULLBACK','LIMIT')">LIMIT</button>`;
+    }
+    return "";
+  }
   if(r.chase_early&&r.chart==="UNFINISHED"&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)&&liveTarget(r)>0){
     return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','CHASE')">CHASE</button>`;
   }
@@ -1374,6 +1387,7 @@ function orderButtons(r){
         if(r.side==="SELL") market=stop>ask&&target<bid;
         if(r.side==="BUY") market=stop<bid&&target>ask;
       }
+      if(r.chart==="EXTREME") market=market&&r.market_on===true;
       const limit=`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','LIMIT')">LIMIT</button>`;
       const live=hold||market?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','MARKET')">MARKET</button>`:"";
       const chase=r.chart==="UNFINISHED"?`<button onclick="event.stopImmediatePropagation();trade('${r.chart}','CHASE')">CHASE</button>`:"";
@@ -1551,7 +1565,7 @@ function chaseStop(side, price){
     if(side==="SELL"&&wick>price) dist=Math.max(dist, wick-price);
   }
   if(!(dist>0)) return 0;
-  if(room[symbol]&&dist+1e-9<room[symbol]) return 0;
+  if(room[symbol]&&dist+1e-9<room[symbol]) dist=room[symbol];
   return side==="BUY"?price-dist:price+dist;
 }
 function chasePlace(side, live, original, spread){
@@ -1744,8 +1758,261 @@ async function runChase(row, sentKey){
   setStatus("CHASE is on "+original+". You do not press it again. Nothing is sent while price pushes the wrong way.", 12000);
   chaseTick();
 }
+let pullJob=null;
+function pullRow(){
+  return ((data&&data.rows)||[]).find(r=>r.chart==="PULLBACK")||null;
+}
+async function pullSend(job){
+  const targets=sendTargets();
+  const plans=targets.map(accountPlan);
+  const bad=plans.find(plan=>plan.error);
+  if(bad){setStatus("NOT SENT · "+bad.error, 8000);return false}
+  if(plans.length===2 && plans[0].path===plans[1].path){setStatus("NOT SENT · A and B are the same terminal.", 8000);return false}
+  const home=((window._terms||[]).find(item=>item.current_runtime)||{}).terminal_path||"";
+  job.home=home;
+  setStatus("PULLBACK · sending the limit at "+job.entry+"...", 20000);
+  const lines=[];
+  let any=false;
+  try{
+    await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
+    for(const plan of plans){
+      const switched=await usePath(plan.path);
+      if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
+      const sent=await submitOrder({
+        owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:"M1",
+        order_type:job.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT",
+        entry:job.entry,stop:job.stop,targets:[job.target],requested_risk_pct:plan.pct,horizon_lane:"INTRADAY",
+        owner_note:"SIGNALS PAGE PULLBACK "+job.reason+" "+job.decision
+      });
+      lines.push(plan.name+" · "+plan.label+" · "+sent.text);
+      if(sent.ok){
+        any=true;
+        job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"PULLBACK",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
+      }
+    }
+    if(home) await usePath(home);
+  }finally{
+    fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{});
+  }
+  setStatus(lines.join("  ·  "), 20000);
+  return any;
+}
+async function pullFinish(text){
+  const job=pullJob;
+  pullJob=null;
+  if(job) await cancelChaseTickets(job);
+  setStatus(text, 12000);
+}
+async function pullTick(){
+  const job=pullJob;
+  if(!job||job.placing) return;
+  if(job.symbol!==symbol){await pullFinish("PULLBACK · cancelled. The pair changed.");return}
+  const row=pullRow();
+  const liveState=row?String(row.pull_live||""):"";
+  const filled=(data.positions||[]).some(p=>String(p.side)===job.side&&!job.before[String(p.ticket)]);
+  if(filled){pullJob=null; setStatus("PULLBACK · the limit filled. No market was sent.", 12000); return}
+  if(!row||!row.side||liveState==="missed"||liveState==="off"||liveState==="wait"){
+    const missed=liveState==="missed";
+    await pullFinish(missed?"PULLBACK · cancelled. Price left the low. No market and no chase.":"PULLBACK · cancelled. This is not the pullback.");
+    return;
+  }
+  if(liveState!=="ready"||row.button!==true){
+    if((job.tickets||[]).length){
+      await cancelChaseTickets(job);
+      job.tickets=[];
+      setStatus("PULLBACK · the order is off. The low is not being held. You do not press it again.", 12000);
+    }
+    return;
+  }
+  const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+  const target=liveTarget(row);
+  if(!(entry>0)||!(stop>0)||!(target>0)) return;
+  const working=(job.tickets||[]).length>0;
+  if(working&&Math.abs(entry-job.entry)<1e-8&&Math.abs(stop-job.stop)<1e-8) return;
+  const moved=Math.abs(entry-job.entry)>1e-8;
+  job.placing=true;
+  if(working) await cancelChaseTickets(job);
+  job.tickets=[];
+  job.entry=entry;
+  job.stop=stop;
+  job.target=target;
+  const ok=await pullSend(job);
+  job.placing=false;
+  if(!ok) setStatus("PULLBACK · the limit was not accepted.", 12000);
+  else if(moved) setStatus("PULLBACK · the limit moves to "+entry+". The stop moves to "+stop+".", 12000);
+}
+async function runPull(row){
+  if(pullJob){setStatus("PULLBACK is already working. You do not press it again.", 8000);return}
+  if(!row||row.chart!=="PULLBACK"||row.button!==true||row.pull_live!=="ready"||(row.side!=="BUY"&&row.side!=="SELL")){
+    setStatus("NOT SENT · the pullback is not a limit yet.", 8000);return
+  }
+  const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+  const target=liveTarget(row);
+  if(!(entry>0)||!(stop>0)||!(target>0)){setStatus("NOT SENT · the pullback has no stop or target.", 8000);return}
+  if(row.side==="BUY"&&!(stop<entry&&target>entry)){setStatus("NOT SENT · a buy limit needs the stop below the low and the target above it.", 12000);return}
+  if(row.side==="SELL"&&!(stop>entry&&target<entry)){setStatus("NOT SENT · a sell limit needs the stop above the high and the target below it.", 12000);return}
+  const before={};
+  (data.positions||[]).forEach(p=>{before[String(p.ticket)]=1});
+  pullJob={symbol:symbol, side:row.side, entry:entry, stop:stop, target:target, reason:row.reason||"", decision:row.decision||"", before:before, tickets:[], placing:true};
+  const ok=await pullSend(pullJob);
+  if(pullJob) pullJob.placing=false;
+  if(!ok) pullJob=null;
+  else setStatus("PULLBACK · the limit is on "+entry+". The stop is "+stop+". It moves if the low moves, and it does not chase.", 12000);
+}
+let sweepJob=null;
+function sweepRow(){
+  return ((data&&data.rows)||[]).find(r=>r.chart==="SWEEP")||null;
+}
+async function sweepSend(job){
+  const targets=sendTargets();
+  const plans=targets.map(accountPlan);
+  const bad=plans.find(plan=>plan.error);
+  if(bad){setStatus("NOT SENT · "+bad.error, 8000);return false}
+  if(plans.length===2 && plans[0].path===plans[1].path){setStatus("NOT SENT · A and B are the same terminal.", 8000);return false}
+  const home=((window._terms||[]).find(item=>item.current_runtime)||{}).terminal_path||"";
+  job.home=home;
+  setStatus("SWEEP · sending the limit at "+job.entry+"...", 20000);
+  const lines=[];
+  let any=false;
+  try{
+    await fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:true})}).catch(()=>{});
+    for(const plan of plans){
+      const switched=await usePath(plan.path);
+      if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
+      const sent=await submitOrder({
+        owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:"M1",
+        order_type:job.side==="BUY"?"BUY_LIMIT":"SELL_LIMIT",
+        entry:job.entry,stop:job.stop,targets:[job.target],requested_risk_pct:plan.pct,horizon_lane:"INTRADAY",
+        owner_note:"SIGNALS PAGE SWEEP "+job.reason+" "+job.decision
+      });
+      lines.push(plan.name+" · "+plan.label+" · "+sent.text);
+      if(sent.ok){
+        any=true;
+        job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"SWEEP",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
+      }
+    }
+    if(home) await usePath(home);
+  }finally{
+    fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{});
+  }
+  setStatus(lines.join("  ·  "), 20000);
+  return any;
+}
+function sweepNote(event, why, job){
+  const row=sweepRow()||{};
+  const sent=!!(job&&job.sent);
+  const entry=sent?Number(job.entry):Number(row.entry);
+  const stop=sent?Number(job.stop):Number(row.stop);
+  const target=sent?Number(job.target):Number(row.target);
+  fetch("/api/v19/signals/sweep-note",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+    event:event,symbol:symbol,side:(job&&job.side)||row.side||"",
+    entry:entry>0?entry:null,stop:stop>0?stop:null,target:target>0?target:null,
+    zone:row.zone!=null?row.zone:null,from:job&&Number(job.from)>0?Number(job.from):null,why:why||""
+  })}).catch(()=>{});
+}
+async function sweepFinish(text, why){
+  const job=sweepJob;
+  sweepJob=null;
+  if(job&&why) sweepNote("SWEEP_CANCEL", why, job);
+  if(job) await cancelChaseTickets(job);
+  paint();
+  setStatus(text, 12000);
+}
+async function sweepTick(){
+  const job=sweepJob;
+  if(!job||job.placing) return;
+  if(job.symbol!==symbol){await sweepFinish("SWEEP · cancelled. The pair changed.","The pair changed.");return}
+  const row=sweepRow();
+  const liveState=row?String(row.sweep_live||""):"";
+  const filled=job.sent&&(data.positions||[]).some(p=>String(p.side)===job.side&&!job.before[String(p.ticket)]);
+  if(filled){sweepJob=null; paint(); setStatus("SWEEP · the limit filled. No market was sent.", 12000); return}
+  if(row&&(row.side==="BUY"||row.side==="SELL")){
+    if(!job.side) job.side=row.side;
+    else if(job.side!==row.side){await sweepFinish("SWEEP · cancelled. The side changed. No market.","The side changed.");return}
+  }
+  if(job.sent){
+    const gone=!row||!row.side||liveState==="missed"||liveState==="off"||liveState==="wait"||liveState==="fake"||row.button!==true;
+    if(gone){
+      const missed=liveState==="missed";
+      const fake=liveState==="fake";
+      await sweepFinish(missed?"SWEEP · cancelled. Price left the wick. No market and no second order.":(fake?"SWEEP · cancelled. The book let go. No market and no second order.":"SWEEP · cancelled. This is not the sweep. No second order."), missed?"Price left the wick.":(fake?"The book let go.":"This is not the sweep."));
+      return;
+    }
+    const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+    const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+    const target=liveTarget(row);
+    if(!(entry>0)||!(stop>0)||!(target>0)) return;
+    const working=(job.tickets||[]).length>0;
+    if(working&&Math.abs(entry-job.entry)<1e-8&&Math.abs(stop-job.stop)<1e-8) return;
+    if(job.retryAt&&Date.now()<job.retryAt) return;
+    const from=job.entry;
+    const moved=Math.abs(entry-job.entry)>1e-8;
+    job.placing=true;
+    if(working) await cancelChaseTickets(job);
+    job.tickets=[];
+    job.entry=entry;
+    job.stop=stop;
+    job.target=target;
+    job.side=row.side;
+    const ok=await sweepSend(job);
+    job.placing=false;
+    if(!ok){
+      job.retryAt=Date.now()+2000;
+      setStatus("SWEEP · the limit was not accepted. It will try once more while the wick is still held.", 12000);
+    }
+    else if(moved){
+      sweepNote("SWEEP_MOVE", "The limit moved with the wick.", {sent:true, side:job.side, entry:entry, stop:stop, target:target, from:from});
+      setStatus("SWEEP · the limit moves to "+entry+". The stop moves to "+stop+".", 12000);
+    }
+    return;
+  }
+  if(!row||liveState!=="ready"||row.button!==true||(row.side!=="BUY"&&row.side!=="SELL")) return;
+  if(job.retryAt&&Date.now()<job.retryAt) return;
+  const entry=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  const stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+  const target=liveTarget(row);
+  if(!(entry>0)||!(stop>0)||!(target>0)) return;
+  if(row.side==="BUY"&&!(stop<entry&&target>entry)) return;
+  if(row.side==="SELL"&&!(stop>entry&&target<entry)) return;
+  job.placing=true;
+  job.side=row.side;
+  job.entry=entry;
+  job.stop=stop;
+  job.target=target;
+  job.reason=row.reason||"";
+  job.decision=row.decision||"";
+  const ok=await sweepSend(job);
+  if(sweepJob) sweepJob.placing=false;
+  if(!ok){
+    if(sweepJob) sweepJob.retryAt=Date.now()+2000;
+    return;
+  }
+  if(sweepJob) sweepJob.sent=true;
+  paint();
+  setStatus("SWEEP · the limit is on "+entry+". The stop is "+stop+". It moves if the wick moves. No market and no second order.", 12000);
+}
+async function runSweep(){
+  if(sweepJob){setStatus("SWEEP is already working. You do not press it again.", 8000);return}
+  const row=sweepRow();
+  const side=row&&(row.side==="BUY"||row.side==="SELL")?row.side:"";
+  const before={};
+  (data.positions||[]).forEach(p=>{before[String(p.ticket)]=1});
+  sweepJob={symbol:symbol, side:side, entry:0, stop:0, target:0, reason:"", decision:"", before:before, tickets:[], placing:false, sent:false, retryAt:0};
+  sweepNote("SWEEP_ARM", "Pressed. The limit waits until the wick is held.", sweepJob);
+  paint();
+  setStatus("SWEEP · armed. The limit sends itself when the wick is held. No market.", 12000);
+  await sweepTick();
+}
 async function trade(chartName, mode){
   // the click sends the row on the screen
+  if(chartName==="SWEEP"){
+    if(mode!=="AUTO"&&mode!=="LIMIT"){setStatus("NOT SENT · the sweep is a limit. No market and no chase.", 8000);return}
+    return runSweep();
+  }
   const pyramid=mode==="PYRAMID";
   const row=(data.rows||[]).find(r=>r.chart===chartName&&(pyramid?r.pyramid:(r.side&&r.entry!=null)));
   const held=buttonHold[chartName];
@@ -1753,6 +2020,10 @@ async function trade(chartName, mode){
   const keep=chartName==="UNFINISHED"||chartName==="INTERDAY"||chartName==="RESPONSIVE"||chartName==="INTRADAY";
   const heldOk=!pyramid&&!locked&&!keep&&held&&Date.now()<held.until;
   if(!row&&!heldOk){setStatus("NOT SENT · this row has no order.", 8000);return}
+  if(chartName==="PULLBACK"){
+    if(mode!=="LIMIT"){setStatus("NOT SENT · the pullback is a limit. No market and no chase.", 8000);return}
+    return runPull(row);
+  }
   if(mode==="CHASE"){
     if(!row||row.chart!=="UNFINISHED"){setStatus("NOT SENT · chase is only the unfinished row.", 8000);return}
     const ident=row.limit_entry!=null?row.limit_entry:row.entry;
@@ -1768,6 +2039,7 @@ async function trade(chartName, mode){
   if(!pyramid&&(sentKeys[sentKey]||(!snap&&(row.button===false||row.late||row.state==="LATE")))){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
   if(pyramid&&sentKeys[sentKey]){setStatus("NOT SENT · this add was already sent.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";
+  if(chartName==="EXTREME"&&!limit&&!(row&&row.market_on===true)){setStatus("NOT SENT · market stays off until the book is pushing the same way.", 8000);return}
   const quote=(data&&data.quote)||{};
   const bid=Number(quote.bid), ask=Number(quote.ask);
   const stop=snap?Number(snap.stop):Number(row.risk_stop!=null?row.risk_stop:row.stop);
@@ -1985,7 +2257,7 @@ async function fastQuote(){
       const lastClose=Number(rows[rows.length-1].close);
       if(isFinite(lastClose)&&lastClose>0&&Math.abs(bid-lastClose)/lastClose>0.5)return;
     }
-    if(bid===fastBid&&ask===fastAsk){chaseTick();return};
+    if(bid===fastBid&&ask===fastAsk){chaseTick(); pullTick(); sweepTick(); return};
     fastBid=bid;fastAsk=ask;
     data.quote={bid:bid,ask:ask};
     data.spread=ask-bid;
@@ -2000,6 +2272,8 @@ async function fastQuote(){
     const now=performance.now();
     if(now-drawnAt>300){drawnAt=now;draw();}
     chaseTick();
+    pullTick();
+    sweepTick();
   }catch(e){}
 }
 setInterval(fastQuote,250);
@@ -2560,6 +2834,12 @@ def _book(symbol: str) -> dict[str, Any]:
         for name in ("unfinished_high", "unfinished_low"):
             value = raw.get(name)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) > 0:
+                book[name] = float(value)
+        for name in ("session_high_bid", "session_high_ask", "session_low_bid", "session_low_ask"):
+            if name not in raw or raw.get(name) is None:
+                continue
+            value = raw.get(name)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
                 book[name] = float(value)
     try:
         from zeus3.v19.shadow_book_page import _sierra_flow
@@ -3689,7 +3969,7 @@ def _plan_news(symbol: str) -> str:
 
 def _yesterday_line(symbol: str, bars: list[dict[str, Any]]) -> str:
     """Yesterday's value, from the same closes as the prior row. Today's value is not used."""
-    if symbol not in PROFILE_PAIRS:
+    if symbol not in PAIRS:
         return "This market has no saved prior value."
     session = _cash_start(_ny())
     area = _prior_area(symbol, session)
@@ -5328,6 +5608,19 @@ async def signals_taken(host: Any, request: web.Request) -> web.Response:
     except ValueError as exc:
         return web.json_response({"ok": False, "message": str(exc)}, status=400)
     return web.json_response({"ok": True, "research": research})
+
+
+async def signals_sweep_note(host: Any, request: web.Request) -> web.Response:
+    """One line for the sweep press, the cancel, or a limit that moved."""
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "message": "bad json"}, status=400)
+    try:
+        result = note_sweep_log(body if isinstance(body, dict) else {})
+    except ValueError as exc:
+        return web.json_response({"ok": False, "message": str(exc)}, status=400)
+    return web.json_response(result)
 
 _AUTO_HOST: Any = None
 _AUTO_THREAD: threading.Thread | None = None
