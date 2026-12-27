@@ -30,8 +30,8 @@ if not exist "%ROOT%\runtime\python\python.exe" (
 cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/e274b281bef0b8ee86e457b95a1daff769899b17/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@e274b281bef0b8ee86e457b95a1daff769899b17/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/4a89ce3a56117033e79496b6c1d34d36fa5f5f01/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@4a89ce3a56117033e79496b6c1d34d36fa5f5f01/latest"
 echo Copying the page.
 call :get desk_rules.py
 if errorlevel 1 goto downfail
@@ -42,7 +42,7 @@ if errorlevel 1 goto downfail
 call :get signals_page.py
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'market_on = bool(pushed)' in desk; assert 'BOOK_CHARTS' in desk; assert 'signal_levels.jsonl' in engine; assert 'def _append_level' in engine; assert 'The next one keeps the row.' in engine; assert 'r.market_on===true' in page; print('Page ok')"
+"%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'def _keep_first' in engine; assert 'The first close is still the order.' in engine; assert 'def _value_place' in desk; assert 'market_on = bool(pushed)' in desk; assert 'r.market_on===true' in page; print('Page ok')"
 if errorlevel 1 goto badpages
 echo Stopping the old ZEUS window so this page loads.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
@@ -60,15 +60,18 @@ if not errorlevel 1 (
 ) else (
   echo Opening MetaTrader.
   powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
-  powershell -NoProfile -Command "$ok=$false; foreach($i in 1..25){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
+  powershell -NoProfile -Command "$ok=$false; foreach($i in 1..40){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
   if errorlevel 1 goto nomt5
   echo MetaTrader is open.
 )
+echo Waiting for MetaTrader to finish opening.
+timeout /t 15 /nobreak >nul
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 echo Starting ZEUS. Leave the ZEUS Server window open.
+echo The page answers after MetaTrader is ready. This can take a minute.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
-powershell -NoProfile -Command "$ok=$false; foreach($i in 1..20){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..75){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
 if errorlevel 1 goto serve_fail
 if exist "%CD%\zeus_desktop.py" (
   "%PY%" "%CD%\zeus_desktop.py"
@@ -106,6 +109,7 @@ pause
 exit /b 2
 :serve_fail
 echo.
-echo The server did not answer. The other window is titled ZEUS Server.
+echo The server did not answer yet. Leave the window titled ZEUS Server open and read the last line in it.
+echo If that line shows the V1.9 URL, open http://127.0.0.1:8783/v19/private
 pause
 exit /b 1
