@@ -74,7 +74,7 @@ timeout /t 2 /nobreak >nul
 echo Starting ZEUS. Leave the ZEUS Server window open.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
 echo Waiting until the server is listening.
-powershell -NoProfile -Command "$ok=$false; foreach($i in 1..90){ try { $c=New-Object System.Net.Sockets.TcpClient; $iar=$c.BeginConnect('127.0.0.1',8783,$null,$null); if($iar.AsyncWaitHandle.WaitOne(500) -and $c.Connected){ $c.EndConnect($iar); $c.Close(); $ok=$true; break } else { $c.Close() } } catch {} ; Start-Sleep -Milliseconds 500 }; if($ok){ exit 0 } else { exit 1 }"
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..40){ try { $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',8783); $c.Close(); $ok=$true; break } catch { Start-Sleep -Seconds 1 } }; if($ok){ exit 0 } else { exit 1 }"
 if errorlevel 1 goto serve_fail
 :openpage
 echo Opening the signals page.
@@ -87,7 +87,7 @@ echo %ZEUS_URL%
 pause
 exit /b 0
 :up
-powershell -NoProfile -Command "try { $c=New-Object System.Net.Sockets.TcpClient; $iar=$c.BeginConnect('127.0.0.1',8783,$null,$null); if($iar.AsyncWaitHandle.WaitOne(1000) -and $c.Connected){ $c.EndConnect($iar); $c.Close(); exit 0 } else { $c.Close(); exit 1 } } catch { exit 1 }"
+powershell -NoProfile -Command "try { $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',8783); $c.Close(); exit 0 } catch { exit 1 }"
 exit /b %ERRORLEVEL%
 :get
 set "NAME=%~1"
