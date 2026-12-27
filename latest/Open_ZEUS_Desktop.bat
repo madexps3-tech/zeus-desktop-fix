@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title ZEUS
 echo.
-echo ZEUS. This file downloads the new page, then opens the window.
+echo ZEUS. This file downloads the new page, then opens it.
 echo It uses the MetaTrader that is already open, on any broker.
 echo It starts MetaTrader only when none is open.
 echo It does not send an order by itself.
@@ -33,6 +33,7 @@ echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/4a89ce3a56117033e79496b6c1d34d36fa5f5f01/latest"
 set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@4a89ce3a56117033e79496b6c1d34d36fa5f5f01/latest"
+set "ZEUS_URL=http://127.0.0.1:8783/v19/signals"
 echo Copying the page.
 call :get desk_rules.py
 if errorlevel 1 goto downfail
@@ -46,11 +47,9 @@ echo Checking the page.
 "%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'def _keep_first' in engine; assert 'The first close is still the order.' in engine; assert 'def _value_place' in desk; assert 'market_on = bool(pushed)' in desk; assert 'r.market_on===true' in page; print('Page ok')"
 if errorlevel 1 goto badpages
 set "PY=%CD%\runtime\python\python.exe"
-set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
 set "PYTHONPATH=%CD%\src"
-echo Checking whether ZEUS is already running.
-powershell -NoProfile -Command "try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 3; if($r.StatusCode -lt 500){ exit 0 } else { exit 1 } } catch { exit 1 }"
-if not errorlevel 1 goto openwindow
+call :up
+if not errorlevel 1 goto openpage
 echo Stopping the old ZEUS window so this page loads.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 timeout /t 2 /nobreak >nul
@@ -73,19 +72,19 @@ timeout /t 15 /nobreak >nul
 echo Using the MetaTrader that is open. Any broker.
 echo Starting ZEUS. Leave the ZEUS Server window open.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
-:openwindow
-echo Opening the window.
-if exist "%CD%\zeus_desktop.py" (
-  "%PY%" "%CD%\zeus_desktop.py"
-  if errorlevel 1 start "" "%ZEUS_URL%"
-) else (
-  start "" "%ZEUS_URL%"
-)
+echo Waiting for the page.
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..90){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/v19/signals' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 goto serve_fail
+:openpage
+echo Opening the signals page.
+start "" "%ZEUS_URL%"
 echo.
-echo The window has closed. ZEUS Server is still running.
-echo Close the window titled ZEUS Server when you want it to stop.
+echo The signals page is open. Leave the ZEUS Server window open.
 pause
 exit /b 0
+:up
+powershell -NoProfile -Command "try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/v19/signals' -TimeoutSec 3; if($r.StatusCode -lt 500){ exit 0 } else { exit 1 } } catch { exit 1 }"
+exit /b %ERRORLEVEL%
 :get
 set "NAME=%~1"
 curl.exe -fsSL --retry 2 -o "%CD%\src\zeus3\v19\%NAME%" "%BASE%/%NAME%"
@@ -111,3 +110,10 @@ echo.
 echo The copied page is not the new one. The server was not started.
 pause
 exit /b 2
+:serve_fail
+echo.
+echo The server did not answer. The window titled ZEUS Server has the reason.
+echo If that window shows the V1.9 URL, open http://127.0.0.1:8783/v19/signals
+start "" "%ZEUS_URL%"
+pause
+exit /b 1
