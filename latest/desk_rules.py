@@ -402,6 +402,18 @@ def _refuse(row: dict[str, Any], text: str) -> None:
         row["note"] = (note + " " + text).strip()
 
 
+def _only(row: dict[str, Any], text: str) -> None:
+    """One reason. A short stop is not also late, and it does not keep the button."""
+    row["button"] = False
+    row["tradeable"] = False
+    row["auto_order"] = False
+    row["late"] = False
+    row["missed"] = False
+    if str(row.get("state") or "") != "OPEN":
+        row["state"] = "SHOWN"
+    row["note"] = text
+
+
 def _put(rows: list[dict[str, Any]], made: dict[str, Any]) -> None:
     chart = str(made.get("chart") or "")
     for index, row in enumerate(rows):
@@ -712,7 +724,7 @@ def enforce_desk(
             continue
         entry, stop, target = prices
         if symbol == "XAUUSD" and chart in {"INTERDAY", "RESPONSIVE"} and _minimum(symbol, entry, stop):
-            _refuse(row, "The stop is under $2. Not a trade.")
+            _only(row, "The stop is under $2. Not a trade.")
             continue
         if symbol == "XAUUSD" and chart != "SCALP" and _minimum(symbol, entry, stop):
             wick = abs(float(entry) - float(stop))
@@ -732,7 +744,7 @@ def enforce_desk(
                     row["note"] = (note + " " + text).strip()
         risk = abs(entry - stop)
         if not (symbol == "XAUUSD" and chart == "SCALP") and not (chart == "ICEBERG" and symbol in engine.ICE_AUTO) and _minimum(symbol, entry, stop):
-            _refuse(row, "The stop is under the minimum. Not a trade.")
+            _only(row, "The stop is under the minimum. Not a trade.")
             continue
         if chart in HOLD_BUTTONS:
             side = str(row.get("side") or "")
