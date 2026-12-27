@@ -1391,7 +1391,8 @@ function liveTarget(r){
   return NaN;
 }
 function noteHtml(r, late){
-  const noteText=String(late?(r.note||"Entry is late. Not an order."):(r.note||r.reason||"—"));
+  let noteText=String(late?(r.note||"Entry is late. Not an order."):(r.note||r.reason||"—"));
+  if(r.chart==="SWEEP"&&(r.side==="BUY"||r.side==="SELL")&&oppositeOpen(r.side)) noteText+=" Protect the open trade.";
   const cut=noteText.indexOf("Higher risk");
   if(cut<0) return `<span class="note">${noteText}</span>`;
   return `<span class="note">${noteText.slice(0,cut)}</span><span class="risk">${noteText.slice(cut)}</span>`;
@@ -2081,11 +2082,6 @@ async function sweepTick(){
     setStatus("SWEEP · the limit filled. No market was sent.", 12000);
     return;
   }
-  if(side&&oppositeOpen(side)){
-    if(job.sent) await sweepFinish("SWEEP · an opposite trade is open. The limit is cancelled. No market.","An opposite trade is open.");
-    else {sweepJob=null; setStatus("SWEEP · an opposite trade is open. Nothing was sent.", 12000)}
-    return;
-  }
   if(row&&(row.side==="BUY"||row.side==="SELL")){
     if(!job.side) job.side=row.side;
     else if(job.side!==row.side){await sweepFinish("SWEEP · cancelled. The side changed. No market.","The side changed.");return}
@@ -2188,20 +2184,19 @@ async function sweepTick(){
   }
   if(sweepJob) sweepJob.sent=true;
   paint();
-  setStatus("SWEEP · the limit is on "+entry+". The stop is "+stop+". It moves if the wick moves.", 12000);
+  setStatus("SWEEP · the limit is on "+entry+". The stop is "+stop+". It moves if the wick moves."+(oppositeOpen(row.side)?" Protect the open trade.":""), 12000);
 }
 async function runSweep(){
   if(sweepJob){setStatus("SWEEP is already working. You do not press it again.", 8000);return}
   const row=sweepRow();
   if(!row||row.sweep_live!=="ready"||row.button!==true){setStatus("NOT SENT · the sweep is not on the wick.", 8000);return}
   if(sweepUsed(row)){setStatus("NOT SENT · this wick already had its order.", 8000);return}
-  if(oppositeOpen(row.side)){setStatus("SWEEP · an opposite trade is open. Nothing was sent.", 12000);return}
   const before={};
   (data.positions||[]).forEach(p=>{before[String(p.ticket)]=1});
   sweepJob={symbol:symbol, side:row.side, entry:0, stop:0, target:0, reason:"", decision:"", before:before, tickets:[], placing:false, sent:false, chased:false, retryAt:0};
   sweepNote("SWEEP_ARM", "Pressed. One limit. It moves with the wick.", sweepJob);
   paint();
-  setStatus("SWEEP · armed. One limit while the wick is held. One market if price leaves and 1.5R is still there.", 12000);
+  setStatus("SWEEP · armed. One limit while the wick is held. One market if price leaves and 1.5R is still there."+(oppositeOpen(row.side)?" Protect the open trade.":""), 12000);
   await sweepTick();
 }
 let leaveJob=null;
