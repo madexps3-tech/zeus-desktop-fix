@@ -98,6 +98,7 @@ ICE_TICK = {
 WING = 2
 LOG = Path("signal_research_v2.jsonl")
 CHECK_LOG = Path("signal_check.jsonl")
+LEVEL_LOG = Path("signal_levels.jsonl")
 BANK_LOG = Path("gold_bank.log")
 SCAN_LOG = Path("scan_bank.log")
 SCAN_PAIRS = ("WTI", "EURUSD", "USDJPY")
@@ -6539,7 +6540,7 @@ def note_placed(row: dict[str, Any]) -> None:
 
 
 _CHECK_SEEN: set[str] = set()
-_CHECK_EVENTS = {"SHOWN", "IF_TAKEN", "AUTO", "TAKEN", "SENT", "PLACED", "WIN", "LOSS", "BOTH", "DOM_SCALP", "DOM_DONE", "REFUSED"}
+_CHECK_EVENTS = {"SHOWN", "SIGNAL", "IF_TAKEN", "AUTO", "TAKEN", "SENT", "PLACED", "WIN", "LOSS", "BOTH", "DOM_SCALP", "DOM_DONE", "REFUSED", "LEVEL"}
 _CHECK_DAYS = {"", "BALANCE", "TREND UP", "TREND DOWN"}
 
 
@@ -6603,7 +6604,15 @@ def check_signal(row: dict[str, Any]) -> list[str]:
         problems.append("result")
     if event == "REFUSED" and not str(row.get("why") or row.get("note") or "").strip():
         problems.append("why")
-    if event in {"SHOWN", "IF_TAKEN", "AUTO"}:
+    if event == "LEVEL":
+        level = str(row.get("level") or "")
+        if level != "SL" and level != "LATE" and not (level.startswith("TP") and level[2:].isdigit() and int(level[2:]) >= 1):
+            problems.append("level")
+        if row.get("filled") is not False:
+            problems.append("filled")
+        if row.get("order") != "not sent":
+            problems.append("order")
+    if event in {"SHOWN", "SIGNAL", "IF_TAKEN", "AUTO"}:
         if "day" not in row or str(row.get("day") or "") not in _CHECK_DAYS:
             problems.append("day")
         if "spread" not in row:
@@ -6653,11 +6662,20 @@ def _write_check(row: dict[str, Any], problems: list[str]) -> None:
 
 
 def _append(row: dict[str, Any]) -> None:
+    _write_log(LOG, row)
+
+
+def _append_level(row: dict[str, Any]) -> None:
+    """The live level log only. A shown signal, then each target or the stop. Not a fill."""
+    _write_log(LEVEL_LOG, row)
+
+
+def _write_log(path: Path, row: dict[str, Any]) -> None:
     try:
         problems = check_signal(row)
     except Exception:
         problems = []
-    with LOG.open("a", encoding="utf-8") as handle:
+    with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(row) + "\n")
     if problems:
         try:
@@ -6861,6 +6879,9 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
             plan["mfe"] = mfe
         if not result:
             row["mfe"] = mfe
+            continue
+        if summary_name != "taken":
+            done.append(key)
             continue
         chart = str(row.get("chart"))
         bucket = summary.setdefault(chart, _empty_bucket())

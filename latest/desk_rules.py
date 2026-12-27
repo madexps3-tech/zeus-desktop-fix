@@ -8,6 +8,8 @@ _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
 ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "SWING", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
+BOOK_CHARTS = {"SCALP", "EXTREME", "SWEEP", "PULLBACK", "UNFINISHED"}
+_BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
 AUTO_CHARTS = {"RESPONSIVE", "PUSH", "LEAVE"}
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
 RETIRED_CHARTS = {"PRIOR", "BALANCE"}
@@ -216,6 +218,104 @@ def book_fact(
         "ask": None if not isinstance(ask, (int, float)) or isinstance(ask, bool) else float(ask),
         "depth_rows": depth_rows,
     }
+
+
+def _mbo_state(book: dict[str, Any] | None) -> str:
+    source = book if isinstance(book, dict) else {}
+    reason = str(source.get("reason") or "")
+    present = "sweep_consumed" in source or bool(source.get("levels"))
+    if not present:
+        return "missing"
+    if source.get("fresh") is True or reason == "MBO_LIVE":
+        return "live"
+    return "stale"
+
+
+def _entry_book(
+    symbol: str,
+    side: str,
+    entry: float,
+    prior: dict[float, tuple[float, float]],
+    book: dict[str, Any] | None,
+    have: bool,
+) -> dict[str, Any]:
+    """Size at the entry, once. Not the ladder, and not each order."""
+    engine = _engine()
+    levels = dict(engine._DEPTH_PREV.get(symbol) or {}) if have else {}
+    tick = float(engine.PIP.get(symbol, 0.0) or 0.0)
+    found_price = None
+    found: tuple[float, float] | None = None
+    best: float | None = None
+    for price, sizes in levels.items():
+        try:
+            gap = abs(float(price) - float(entry))
+            bid_size = float(sizes[0])
+            ask_size = float(sizes[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if tick > 0 and gap > tick + 1e-9:
+            continue
+        if tick <= 0 and gap > 1e-8:
+            continue
+        if best is None or gap < best:
+            best = gap
+            found_price = round(float(price), 5)
+            found = (bid_size, ask_size)
+    at_bid = None if found is None else found[0]
+    at_ask = None if found is None else found[1]
+    at_wall = None
+    at_pulled = None
+    if found is not None:
+        index = 0 if side == "BUY" else 1
+        size = found[index]
+        largest = 0.0
+        for sizes in levels.values():
+            try:
+                largest = max(largest, float(sizes[index]))
+            except (TypeError, ValueError, IndexError):
+                continue
+        at_wall = bool(size > 0 and largest > 0 and size + 1e-9 >= largest * 0.5)
+        old = prior.get(found_price) if found_price is not None else None
+        if old is not None:
+            try:
+                previous = float(old[index])
+            except (TypeError, ValueError, IndexError):
+                previous = 0.0
+            at_pulled = bool(previous > 0 and size + 1e-9 < previous * 0.7)
+    mbo = _mbo_state(book)
+    ice = book.get("iceberg") if isinstance(book, dict) and isinstance(book.get("iceberg"), dict) else None
+    flags = mbo != "missing"
+    return {
+        "ladder": bool(have),
+        "at_bid": at_bid,
+        "at_ask": at_ask,
+        "at_wall": at_wall,
+        "at_pulled": at_pulled,
+        "mbo": mbo,
+        "sweep_consumed": bool(book.get("sweep_consumed")) if flags and isinstance(book, dict) else None,
+        "size_pulled": bool(book.get("size_pulled")) if flags and isinstance(book, dict) else None,
+        "iceberg_refresh": bool(book.get("iceberg_refresh")) if flags and isinstance(book, dict) else None,
+        "iceberg_price": None if not isinstance(ice, dict) else ice.get("price"),
+        "iceberg_side": "" if not isinstance(ice, dict) else str(ice.get("side") or ""),
+        "iceberg_bid": None if not isinstance(ice, dict) else ice.get("bid_size"),
+        "iceberg_ask": None if not isinstance(ice, dict) else ice.get("ask_size"),
+        "iceberg_refills": None if not isinstance(ice, dict) else ice.get("refills"),
+    }
+
+
+def _remember_ladder(symbol: str, have: bool) -> None:
+    engine = _engine()
+    if not have:
+        _BOOK_PRIOR[symbol] = {}
+        return
+    levels = engine._DEPTH_PREV.get(symbol) or {}
+    kept: dict[float, tuple[float, float]] = {}
+    for price, sizes in levels.items():
+        try:
+            kept[round(float(price), 5)] = (float(sizes[0]), float(sizes[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
+    _BOOK_PRIOR[symbol] = kept
 
 
 def _price(book: dict[str, Any] | None, name: str) -> float | None:
@@ -838,6 +938,134 @@ def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] 
             _refuse(row, "The last minute is bigger than the stop. Not a trade.")
 
 
+def _on_side(side: str, entry: float, prices: list[float]) -> list[float]:
+    """Every target on the trade side, nearest first. The same price is kept once."""
+    kept: list[float] = []
+    seen: set[float] = set()
+    for price in prices:
+        if price in seen:
+            continue
+        seen.add(price)
+        if side == "BUY" and price > entry:
+            kept.append(price)
+        elif side == "SELL" and 0 < price < entry:
+            kept.append(price)
+    kept.sort(reverse=(side == "SELL"))
+    return kept
+
+
+def _quote_ok(bid: Any, ask: Any) -> bool:
+    return (
+        isinstance(bid, (int, float))
+        and isinstance(ask, (int, float))
+        and not isinstance(bid, bool)
+        and not isinstance(ask, bool)
+        and float(bid) > 0
+        and float(ask) > 0
+    )
+
+
+def _forward_levels(watch: dict[str, Any], bid: float, ask: float) -> list[str]:
+    """What price printed after the signal was shown. This is not a fill.
+
+    The first quote already through a target or the stop is LATE. Nothing is awarded.
+    A target and the stop on the same quote is the stop only.
+    Every later target that prints is kept, nearest first, until the stop.
+    """
+    side = str(watch.get("side") or "")
+    targets = [float(price) for price in (watch.get("targets") or [])]
+    stop = float(watch["stop"])
+    done = {int(n) for n in (watch.get("done") or [])}
+
+    def at_target(price: float) -> bool:
+        if side == "BUY":
+            return float(bid) >= price
+        return float(ask) <= price
+
+    def at_stop() -> bool:
+        if side == "BUY":
+            return float(bid) <= stop
+        return float(ask) >= stop
+
+    if watch.get("closed"):
+        return []
+    if not watch.get("armed"):
+        if at_stop() or any(at_target(price) for price in targets):
+            watch["armed"] = True
+            watch["closed"] = True
+            return ["LATE"]
+        watch["armed"] = True
+        return []
+    if at_stop():
+        watch["closed"] = True
+        fresh = [i for i, price in enumerate(targets) if i not in done and at_target(price)]
+        if fresh:
+            watch["same_quote"] = True
+        return ["SL"]
+    names: list[str] = []
+    for i, price in enumerate(targets):
+        if i in done or not at_target(price):
+            continue
+        done.add(i)
+        names.append(f"TP{i + 1}")
+    watch["done"] = sorted(done)
+    return names
+
+
+def _mark_levels(
+    state: dict[str, Any],
+    symbol: str,
+    bid: float | None,
+    ask: float | None,
+    now: str,
+) -> None:
+    if not _quote_ok(bid, ask):
+        return
+    engine = _engine()
+    watches: dict[str, dict[str, Any]] = state.setdefault("level_watch", {})
+    for watch in watches.values():
+        if str(watch.get("symbol")) != symbol or watch.get("closed"):
+            continue
+        fact = watch.get("fact") if isinstance(watch.get("fact"), dict) else {}
+        live_spread = round(abs(float(ask) - float(bid)), 5)
+        for name in _forward_levels(watch, float(bid), float(ask)):
+            n = None
+            target = watch.get("target")
+            multiple = None
+            if name.startswith("TP"):
+                n = int(name[2:])
+                idx = n - 1
+                held = watch.get("legs") or []
+                if 0 <= idx < len(held):
+                    target = held[idx].get("price")
+                    multiple = held[idx].get("r")
+            engine._append_level({
+                "event": "LEVEL",
+                "symbol": watch.get("symbol"),
+                "at": now,
+                "chart": watch.get("chart"),
+                "reason": watch.get("reason"),
+                "side": watch.get("side"),
+                "entry": watch.get("entry"),
+                "stop": watch.get("stop"),
+                "risk": watch.get("risk"),
+                "level": name,
+                "n": n,
+                "target": target,
+                "r": multiple,
+                "targets": watch.get("targets"),
+                "bid": float(bid),
+                "ask": float(ask),
+                "spread": live_spread,
+                "button": bool(watch.get("button")),
+                "filled": False,
+                "order": "not sent",
+                "same_quote": bool(watch.get("same_quote")) if name == "SL" else False,
+                "day": fact.get("day"),
+                "note": "Price printed this after the signal was shown. It is not a fill.",
+            })
+
+
 def log_desk(
     state: dict[str, Any],
     symbol: str,
@@ -847,11 +1075,12 @@ def log_desk(
     ask: float | None,
     now: str,
 ) -> None:
-    """Shown is not a result. Auto is the paper order. The book is the line, not a zero."""
+    """Shown is not a result. A level is a price that printed later. It is not a fill."""
     engine = _engine()
     shown = state.setdefault("shown_keys", {})
-    autos = state.setdefault("auto_keys", {})
-    auto_open: dict[str, dict[str, Any]] = state.setdefault("auto_open", {})
+    prior = dict(_BOOK_PRIOR.get(symbol) or {})
+    saw_book = False
+    ladder_now = False
     for row in rows:
         if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None:
             continue
@@ -868,31 +1097,30 @@ def log_desk(
         except (TypeError, ValueError):
             target_num = None
         fact = book_fact(symbol, book, bid, ask, side, entry, target_num)
+        saw_book = True
+        ladder_now = int(fact.get("depth_rows") or 0) > 0
+        book_extra = _entry_book(symbol, side, entry, prior, book, ladder_now) if chart in BOOK_CHARTS else {}
         prices: list[float] = []
         for price in list(row.get("targets") or []):
             try:
                 prices.append(round(float(price), 5))
             except (TypeError, ValueError):
                 continue
-            if len(prices) == 2:
-                break
         if not prices and target_num is not None:
             prices = [round(target_num, 5)]
+        prices = _on_side(side, entry, prices)
         risk = abs(entry - stop)
-        first_r = round(abs(prices[0] - entry) / risk, 2) if prices and risk > 0 else row.get("r")
-        second_r = round(abs(prices[1] - entry) / risk, 2) if len(prices) > 1 and risk > 0 else None
+        legs = [
+            {"n": i + 1, "price": price, "r": round(abs(price - entry) / risk, 2) if risk > 0 else None}
+            for i, price in enumerate(prices)
+        ]
+        first_r = legs[0]["r"] if legs else row.get("r")
+        second_r = legs[1]["r"] if len(legs) > 1 else None
         button = bool(row.get("button"))
         why = "" if button else str(row.get("button_reason") or row.get("note") or "").strip()
-        extra: dict[str, Any] = {
-            "target": prices[0] if prices else target,
-            "target2": prices[1] if len(prices) > 1 else None,
-            "targets": prices,
-            "r": first_r,
-            "r2": second_r,
-            "button": button,
-            "why": why,
-            "chase": bool(row.get("chase_early") or row.get("chase")),
-        }
+        chase = bool(row.get("chase_early") or row.get("chase"))
+        unfinished_px = None
+        moved = False
         if chart == "UNFINISHED":
             unfinished = row.get("limit_entry")
             if unfinished is None:
@@ -906,65 +1134,73 @@ def log_desk(
             remembered = state.setdefault("unfinished_lines", {})
             mark = symbol + "|" + side
             previous = remembered.get(mark)
-            moved = False
             if unfinished_px is not None:
                 try:
                     moved = previous is not None and abs(float(previous) - unfinished_px) > 1e-8
                 except (TypeError, ValueError):
                     moved = False
                 remembered[mark] = unfinished_px
-            extra["unfinished"] = unfinished_px
-            extra["line_moved"] = moved
+        wall = row.get("wall")
+        try:
+            wall_px = round(float(wall), 5) if wall is not None else None
+        except (TypeError, ValueError):
+            wall_px = None
+        try:
+            wall_size = float(row.get("wall_size")) if row.get("wall_size") is not None else None
+        except (TypeError, ValueError):
+            wall_size = None
         key = "|".join((now[:10], symbol, chart, side, str(entry), str(stop)))
         if key not in shown:
             shown[key] = now
-            engine._append({
-                "event": "SHOWN",
-                "book": "shown",
+            engine._append_level({
+                "event": "SIGNAL",
                 "symbol": symbol,
                 "at": now,
+                "time": row.get("time") or "",
                 "chart": chart,
+                "reason": row.get("reason") or "",
+                "state": row.get("state") or "",
+                "late": bool(row.get("late") or str(row.get("state") or "") == "LATE"),
                 "side": side,
                 "entry": entry,
                 "stop": stop,
-                "note": row.get("note") or "",
-                **extra,
+                "risk": round(risk, 5),
+                "target": prices[0] if prices else target,
+                "target2": prices[1] if len(prices) > 1 else None,
+                "targets": prices,
+                "legs": legs,
+                "r": first_r,
+                "r2": second_r,
+                "button": button,
+                "why": why,
+                "note": "" if button else why,
+                "chase": chase,
+                "unfinished": unfinished_px,
+                "line_moved": moved,
+                "wall": wall_px,
+                "wall_size": wall_size,
+                "session": row.get("session") or "",
                 **fact,
+                **book_extra,
             })
-        if not row.get("auto_order"):
-            continue
-        if key in autos:
-            opened = auto_open.get(key)
-            if isinstance(opened, dict):
-                opened["book_last"] = fact
-            continue
-        autos[key] = now
-        stored = {
-            "symbol": symbol,
-            "chart": chart,
-            "reason": row.get("reason"),
-            "side": side,
-            "entry": entry,
-            "stop": stop,
-            "target": extra.get("target"),
-            "r": extra.get("r"),
-            "time": str(row.get("time") or now),
-            "opened": now,
-            "market": str(row.get("market") or "").strip() or "not read",
-            "book_last": fact,
-            "targets": extra.get("targets"),
-            "r2": extra.get("r2"),
-            "chase": extra.get("chase"),
-        }
-        auto_open[key] = stored
-        engine._append({
-            "event": "AUTO",
-            "book": "auto",
-            "order": "paper",
-            "symbol": symbol,
-            "at": now,
-            **{name: stored[name] for name in ("chart", "side", "entry", "stop", "target", "r", "targets", "r2", "chase")},
-            "button": bool(row.get("button")),
-            "note": row.get("note") or "",
-            **fact,
-        })
+            if prices:
+                state.setdefault("level_watch", {})[key] = {
+                    "symbol": symbol,
+                    "chart": chart,
+                    "reason": row.get("reason") or "",
+                    "side": side,
+                    "entry": entry,
+                    "stop": stop,
+                    "risk": round(risk, 5),
+                    "target": prices[0],
+                    "targets": prices,
+                    "legs": legs,
+                    "button": button,
+                    "armed": False,
+                    "closed": False,
+                    "done": [],
+                    "fact": {"day": fact.get("day")},
+                }
+    if saw_book:
+        _remember_ladder(symbol, ladder_now)
+    _mark_levels(state, symbol, bid, ask, now)
