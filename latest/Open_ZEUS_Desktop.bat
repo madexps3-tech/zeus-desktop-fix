@@ -3,7 +3,8 @@ setlocal EnableExtensions EnableDelayedExpansion
 title ZEUS
 echo.
 echo ZEUS. This file downloads the new page, then opens the window.
-echo It starts MetaTrader only when MetaTrader is not already open.
+echo It uses the MetaTrader that is already open, on any broker.
+echo It starts MetaTrader only when none is open.
 echo It does not send an order by itself.
 echo.
 
@@ -44,39 +45,41 @@ if errorlevel 1 goto downfail
 echo Checking the page.
 "%CD%\runtime\python\python.exe" -c "import ast, pathlib; root=pathlib.Path(r'%CD%')/'src'/'zeus3'/'v19'; names=['desk_rules.py','book_amend.py','signals_engine.py','signals_page.py']; [ast.parse((root/name).read_text(encoding='utf-8')) for name in names]; desk=(root/'desk_rules.py').read_text(encoding='utf-8'); engine=(root/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'signals_page.py').read_text(encoding='utf-8'); assert 'def _keep_first' in engine; assert 'The first close is still the order.' in engine; assert 'def _value_place' in desk; assert 'market_on = bool(pushed)' in desk; assert 'r.market_on===true' in page; print('Page ok')"
 if errorlevel 1 goto badpages
+set "PY=%CD%\runtime\python\python.exe"
+set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
+set "PYTHONPATH=%CD%\src"
+echo Checking whether ZEUS is already running.
+powershell -NoProfile -Command "try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 3; if($r.StatusCode -lt 500){ exit 0 } else { exit 1 } } catch { exit 1 }"
+if not errorlevel 1 goto openwindow
 echo Stopping the old ZEUS window so this page loads.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 timeout /t 2 /nobreak >nul
-set "PY=%CD%\runtime\python\python.exe"
 if exist "%CD%\zeus_probe.py" (
   echo Finding MetaTrader.
   "%PY%" "%CD%\zeus_probe.py"
 )
+set "ZEUS3_MT5_TERMINAL_PATH="
+powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
+if not errorlevel 1 goto mt5ready
 if not exist "%CD%\ZEUS_TERMINAL_PATH.txt" goto nomt5
 set /p ZEUS3_MT5_TERMINAL_PATH=<"%CD%\ZEUS_TERMINAL_PATH.txt"
-powershell -NoProfile -Command "if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { exit 0 } else { exit 1 }"
-if not errorlevel 1 (
-  echo MetaTrader is already open.
-) else (
-  echo Opening MetaTrader.
-  powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
-  powershell -NoProfile -Command "$ok=$false; foreach($i in 1..40){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
-  if errorlevel 1 goto nomt5
-  echo MetaTrader is open.
-)
+echo No MetaTrader is open. Starting the saved one.
+powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
+powershell -NoProfile -Command "$ok=$false; foreach($i in 1..40){ if (Get-CimInstance Win32_Process -Filter \"Name='terminal64.exe'\") { $ok=$true; break }; Start-Sleep 1 }; if($ok){ exit 0 } else { exit 1 }"
+if errorlevel 1 goto nomt5
 echo Waiting for MetaTrader to finish opening.
 timeout /t 15 /nobreak >nul
-set "PYTHONPATH=%CD%\src"
-set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
+:mt5ready
+echo Using the MetaTrader that is open. Any broker.
 echo Starting ZEUS. Leave the ZEUS Server window open.
-echo The page answers after MetaTrader is ready. This can take a minute.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
-powershell -NoProfile -Command "$ok=$false; foreach($i in 1..75){ try { $r=Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:8783/' -TimeoutSec 2; if($r.StatusCode -lt 500){ $ok=$true; break } } catch {} ; Start-Sleep -Seconds 1 }; if($ok){ exit 0 } else { exit 1 }"
-if errorlevel 1 goto serve_fail
+:openwindow
+echo Opening the window.
 if exist "%CD%\zeus_desktop.py" (
   "%PY%" "%CD%\zeus_desktop.py"
+  if errorlevel 1 start "" "%ZEUS_URL%"
 ) else (
-  echo Open http://127.0.0.1:8783/v19/private
+  start "" "%ZEUS_URL%"
 )
 echo.
 echo The window has closed. ZEUS Server is still running.
@@ -94,7 +97,8 @@ echo Could not copy %NAME%
 exit /b 1
 :nomt5
 echo.
-echo MetaTrader did not open. ZEUS_TERMINAL_PATH.txt in the ZEUS folder has the saved path.
+echo MetaTrader is not open, and there is no saved path.
+echo Open the broker you want, then double-click this file again.
 pause
 exit /b 1
 :downfail
@@ -107,9 +111,3 @@ echo.
 echo The copied page is not the new one. The server was not started.
 pause
 exit /b 2
-:serve_fail
-echo.
-echo The server did not answer yet. Leave the window titled ZEUS Server open and read the last line in it.
-echo If that line shows the V1.9 URL, open http://127.0.0.1:8783/v19/private
-pause
-exit /b 1
