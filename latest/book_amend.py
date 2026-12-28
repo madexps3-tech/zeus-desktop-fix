@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-GATED = {"PUSH", "INTERDAY", "PULLBACK", "RESPONSIVE", "UNFINISHED", "EXTREME", "LEAVE"}
+GATED = {"PUSH", "INTERDAY", "INTRADAY", "PULLBACK", "RESPONSIVE", "UNFINISHED", "EXTREME", "LEAVE", "SWEEP", "SCALP", "ICEBERG"}
+BOOK_DEFEND = {"UNFINISHED", "EXTREME", "SWEEP", "PULLBACK"}
+BOOK_VETO = {"RESPONSIVE", "PUSH", "INTERDAY", "INTRADAY"}
 SCALP_STOP = (0.50, 2.0)
 SCALP_TARGET = (2.0, 5.0)
 SCALP_R = 1.5
@@ -224,12 +226,41 @@ def _wick_block(symbol: str, side: str, stop: float, rows: list[tuple[float, flo
     return "A thick offer is the next price. Not a trade." if side == "BUY" else "A thick bid is the next price. Not a trade."
 
 
-def _level_pull(symbol: str, side: str, level: float, rows: list[tuple[float, float, float]], band: float) -> str:
-    index = 1 if side == "BUY" else 2
-    size = _near(rows, level, band, index)
-    if not _pulled(symbol, level, band, index, size):
-        return ""
-    return "Size is pulling through that price. Not a trade."
+def book_state(side: str, view: dict[str, Any], book: dict[str, Any] | None) -> str:
+    """defend, against, quiet, or missing. The same rule on every symbol.
+
+    A buy is defended while the bids are staying or the offers are pulling.
+    It is against when sellers are hitting and the bids are coming off.
+    A sell is the other way around.
+    """
+    if not isinstance(view, dict) or not view.get("have"):
+        return "missing"
+    kind = str(view.get("kind") or "")
+    hit = str(view.get("hit") or "")
+    pulled = bool(book.get("size_pulled")) if isinstance(book, dict) else False
+    if side == "BUY":
+        if kind == "flip_down" or (hit == "SELLERS" and pulled):
+            return "against"
+        offers_pulling = kind == "flip_up"
+        bids_staying = bool(view.get("thick_bid")) and kind in {"wall", "quiet", "hitting"} and not (hit == "SELLERS" and pulled)
+        if offers_pulling or bids_staying:
+            return "defend"
+        return "quiet"
+    if side == "SELL":
+        if kind == "flip_up" or (hit == "BUYERS" and pulled):
+            return "against"
+        bids_pulling = kind == "flip_down"
+        offers_staying = bool(view.get("thick_ask")) and kind in {"wall", "quiet", "hitting"} and not (hit == "BUYERS" and pulled)
+        if bids_pulling or offers_staying:
+            return "defend"
+        return "quiet"
+    return "quiet"
+
+
+def _against_text(side: str) -> str:
+    if side == "BUY":
+        return "Sellers are hitting and the bids are coming off. The limit is off."
+    return "Buyers are lifting and the offers are coming off. The limit is off."
 
 
 def gate_reason(
@@ -240,51 +271,43 @@ def gate_reason(
     ask: float | None,
     spread: float,
 ) -> str:
-    """Empty is a block only on a wick, and only when the ladder is actually there."""
+    """The book defends a limit, or it only refuses a swing. It does not invent the price."""
     chart = str(row.get("chart") or "")
     side = str(row.get("side") or "")
     if chart not in GATED or side not in {"BUY", "SELL"} or not row.get("button"):
         return ""
-    view = _view(symbol, book if isinstance(book, dict) else {}, bid, ask)
-    rows = _rows(view)
-    if not view.get("have") or not rows:
-        return ""
-    try:
-        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
-        entry = float(row.get("entry"))
-    except (TypeError, ValueError):
-        return ""
-    mark = float(ask) if side == "BUY" and isinstance(ask, (int, float)) and not isinstance(ask, bool) else entry
-    if side == "SELL" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
-        mark = float(bid)
-    band = _band(symbol, spread)
-    if chart in {"PUSH", "INTERDAY"}:
-        return _wick_block(symbol, side, stop, rows, mark, band)
-    if chart == "PULLBACK":
-        return ""
-    if chart == "RESPONSIVE":
-        return _level_pull(symbol, side, stop, rows, band)
-    if chart in {"UNFINISHED", "EXTREME"}:
-        name = "unfinished_low" if side == "BUY" else "unfinished_high"
-        level = _num((book or {}).get(name))
-        if level is None:
-            level = entry if chart == "EXTREME" else None
-        if level is None:
-            return ""
-        return _level_pull(symbol, side, float(level), rows, band)
+    source = book if isinstance(book, dict) else {}
+    view = _view(symbol, source, bid, ask)
+    state = book_state(side, view, source)
+    if chart in BOOK_VETO:
+        return _against_text(side) if state == "against" else ""
     if chart == "LEAVE":
+        if state == "missing":
+            return ""
+        rows = _rows(view)
         edge_name = "vah" if side == "BUY" else "val"
-        edge = _num((book or {}).get(edge_name))
-        if edge is None:
+        edge = _num(source.get(edge_name))
+        if edge is None or not rows:
             return ""
         index = 2 if side == "BUY" else 1
-        size = _near(rows, float(edge), band, index)
+        size = _near(rows, float(edge), _band(symbol, spread), index)
         cap = _max_size(rows, index)
-        if cap <= 0 or size + 1e-9 < cap * 0.5:
-            return ""
-        if _pulled(symbol, float(edge), band, index, size):
-            return ""
-        return "A wall is still standing on the value edge. Not a trade."
+        if cap > 0 and size + 1e-9 >= cap * 0.5:
+            return "The wall is still there. Price has not left."
+        return ""
+    if chart == "SWEEP":
+        if source.get("size_pulled") and not source.get("sweep_consumed"):
+            return "A pull is not a sweep. Not a trade."
+        if not source.get("sweep_consumed"):
+            return "Size has not traded through. Not a sweep."
+    if chart == "ICEBERG" or chart == "SCALP":
+        return _against_text(side) if state == "against" else ""
+    if state == "missing":
+        return "The book is not on this price. Not a trade."
+    if state == "against":
+        return _against_text(side)
+    if state != "defend":
+        return "The book is not defending that price. Not a trade."
     return ""
 
 

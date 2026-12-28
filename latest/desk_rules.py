@@ -78,11 +78,7 @@ _SELL_BLOCK = {
 
 
 def gold_note_only(symbol: str, chart: str, line: str) -> bool:
-    """Gold push keeps a wall and a clock disagreement. They do not take that button off. Extreme reads them."""
-    if symbol != GOLD or not line:
-        return False
-    if chart == "PUSH" and (line in WALL_NOTE or line == CLOCK_NOTE):
-        return True
+    """A wall refuses the send. It does not stay as a note."""
     return False
 
 
@@ -561,7 +557,7 @@ def _extreme(
     elif market_on:
         text += " Who is hitting agrees, and 1.5R is still there. One market."
     else:
-        text += " The limit stays. The market stays off until who is hitting agrees and 1.5R is still there."
+        text += " The limit is on only while the book is defending that price. It comes off when the book turns. The market stays off until who is hitting agrees and 1.5R is still there."
     if wall:
         text += " " + wall_line
     elif clocks:
@@ -937,17 +933,11 @@ def enforce_desk(
         if chart == "EXTREME" and blocked:
             row["market_on"] = False
             row["auto_order"] = False
-            extra = blocked + " Market stays off. The limit stays."
-            note = str(row.get("note") or "")
-            if "Market stays off. The limit stays." not in note:
-                row["note"] = (note + " " + extra).strip()
+            _refuse(row, blocked + " The limit is off.")
             continue
         if chart == "UNFINISHED" and blocked:
             row["auto_order"] = False
-            extra = blocked + " Auto does not send. A market or a limit is still your choice."
-            note = str(row.get("note") or "")
-            if "still your choice" not in note:
-                row["note"] = (note + " " + extra).strip()
+            _refuse(row, blocked + " The limit is off.")
             continue
         if blocked in {"Price is pushing up.", "Price is pushing down."} or (
             not confirmed and live in {"Price is pushing up.", "Price is pushing down."}

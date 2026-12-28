@@ -588,10 +588,10 @@ function armSwitches(){
     const where=chasePlace(extreme.side, live, Number(extreme.entry), spread);
     const pays=chasePays(extreme.side, live, stop, targets.length?targets:[Number(extreme.target)]);
     window._switchSent=window._switchSent||{};
-    if(extreme.market_on===true&&bookAgrees(extreme.side)&&pays){
+    if(extreme.market_on===true&&bookAgrees(extreme.side)&&bookState(extreme.side)!=="against"&&pays){
       const key="EXTREME|"+symbol+"|"+extreme.side+"|MARKET|"+extreme.entry+"|"+extreme.stop;
       if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
-    }else if(extreme.market_on!==true){
+    }else if(extreme.market_on!==true&&bookState(extreme.side)==="defend"){
       const key="EXTREME|"+symbol+"|"+extreme.side+"|LIMIT|"+extreme.entry+"|"+extreme.stop;
       if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","LIMIT");}
     }
@@ -606,7 +606,7 @@ function armSwitches(){
     const where=chasePlace(unfinished.side, live, ident, pad);
     const key="UNFINISHED|"+symbol+"|"+unfinished.side;
     window._switchSent=window._switchSent||{};
-    const place=unfinished.chase_early?where==="at":where!=="wrong";
+    const place=bookState(unfinished.side)==="defend"&&(unfinished.chase_early?where==="at":where!=="wrong");
     if(place&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
   }
   const responsive=((data&&data.rows)||[]).find(r=>r.chart==="RESPONSIVE");
@@ -1874,6 +1874,27 @@ function bookAgrees(side){
   const hit=String(ladder.hit||flow.stepping||"");
   return side==="BUY"?hit==="BUYERS":hit==="SELLERS";
 }
+function bookState(side){
+  const flow=(data&&data.flow)||{};
+  const ladder=(data&&data.ladder)||{};
+  const kind=String(ladder.kind||"");
+  const hit=String(ladder.hit||flow.stepping||"");
+  const pulled=!!flow.pulled;
+  const bid=ladder.thick_bid!=null;
+  const ask=ladder.thick_ask!=null;
+  if(!ladder.have&&!kind) return "missing";
+  if(side==="BUY"){
+    if(kind==="flip_down"||(hit==="SELLERS"&&pulled)) return "against";
+    if(kind==="flip_up"||(bid&&(kind==="wall"||kind==="quiet"||kind==="hitting")&&!(hit==="SELLERS"&&pulled))) return "defend";
+    return "quiet";
+  }
+  if(side==="SELL"){
+    if(kind==="flip_up"||(hit==="BUYERS"&&pulled)) return "against";
+    if(kind==="flip_down"||(ask&&(kind==="wall"||kind==="quiet"||kind==="hitting")&&!(hit==="BUYERS"&&pulled))) return "defend";
+    return "quiet";
+  }
+  return "quiet";
+}
 async function cancelChaseTickets(job){
   let ok=true;
   for(const item of job.tickets||[]){
@@ -1985,8 +2006,24 @@ async function chaseTick(){
   const stopHit=(job.side==="SELL"&&live>=job.stop)||(job.side==="BUY"&&live<=job.stop);
   if(stopHit){job.phase="done"; await finishChase("CHASE · cancelled. The stop has printed.");return}
   const where=chasePlace(job.side, live, job.original, spread);
-  if(where==="wrong"){
-    if((job.tickets||[]).some(item=>item.ticket>0)){
+  const state=bookState(job.side);
+  const had=(job.tickets||[]).some(item=>item.ticket>0);
+  if(where==="toward"&&had&&!job.chased&&state!=="against"){
+    job.phase="pulling";
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){job.phase="armed"; setStatus("CHASE · the old limit is still working. Nothing new was sent.", 12000); return}
+    job.tickets=[];
+    job.chased=true;
+    job.placing=true;
+    const ok=await sendChaseOrders(job, false, live);
+    job.placing=false;
+    job.phase="done";
+    chaseJob=null;
+    setStatus(ok?"CHASE · one market. The limit was missed.":"CHASE · the market was not accepted. No second.", 12000);
+    return;
+  }
+  if(where==="wrong"||state==="against"||state!=="defend"){
+    if(had){
       job.phase="pulling";
       const cancelled=await cancelChaseTickets(job);
       if(!cancelled){
@@ -1996,7 +2033,7 @@ async function chaseTick(){
       }
       job.tickets=[];
       job.phase="armed";
-      setStatus("CHASE is still on "+job.original+". The limit is off while price pushes the wrong way. You do not press it again.", 12000);
+      setStatus(state==="against"?"CHASE · the other side is hitting and the size is coming off. The limit is off. No market.":"CHASE · the book is not defending that price. The limit is off.", 12000);
     }
     return;
   }
@@ -2277,6 +2314,14 @@ async function sweepTick(){
     else if(job.side!==row.side){await sweepFinish("SWEEP · cancelled. The side changed. No market.","The side changed.");return}
   }
   if(job.sent){
+    if(bookState(job.side)==="against"){
+      await sweepFinish("SWEEP · cancelled. The other side is hitting. The limit is off. No market.","The other side is hitting.");
+      return;
+    }
+    if(liveState==="ready"&&bookState(job.side)!=="defend"){
+      await sweepFinish("SWEEP · cancelled. The book is not defending the wick. No market.","The book is not defending the wick.");
+      return;
+    }
     const entry=Number(row&&(row.limit_entry!=null?row.limit_entry:row.entry));
     const stop=Number(row&&(row.risk_stop!=null?row.risk_stop:row.stop))||Number(job.stop);
     const target=row?liveTarget(row):Number(job.target);
@@ -2314,8 +2359,8 @@ async function sweepTick(){
     }
     if(liveState==="left"){
       if(job.chased){await sweepFinish("SWEEP · one market was already sent. No second.","One market already sent.");return}
-      if(!bookAgrees(job.side)){
-        await sweepFinish("SWEEP · cancelled. Price left and the book does not agree. No market.","Price left. The book does not agree.");
+      if(bookState(job.side)==="against"){
+        await sweepFinish("SWEEP · cancelled. The other side is hitting. No market.","The other side is hitting.");
         return;
       }
       if(!sweepPays(job.side, live, job.stop, job.target||target)){

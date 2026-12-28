@@ -2556,8 +2556,6 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             continue
         if not row_ok(candidate, min_stop):
             continue
-        if symbol == "XAUUSD" and chart in GOLD_CHASE and chart not in LIMIT_ROWS and not _signal_closed(candidate):
-            continue
         mark = mark_of(candidate)
         if mark in done or mark in working:
             continue
@@ -2572,7 +2570,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     entry, stop, bank = levels
     side_name = str(row.get("side") or "")
     chart_name = str(row.get("chart") or "")
-    chase = symbol == "XAUUSD" and chart_name in GOLD_CHASE and chart_name not in LIMIT_ROWS
+    chase = False
     chase_targets: list[float] = []
     if chase:
         first_px = first_target(row)
