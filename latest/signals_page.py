@@ -6059,7 +6059,6 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
             Path("signals_open.txt").write_text(symbol + " " + format(_time.time(), ".3f"), encoding="utf-8")
         except OSError:
             pass
-        return web.json_response({"ok": False, "message": "unknown pair or chart"}, status=400)
     quick = _quick_view(symbol, chart) if view and not scan else None
     if quick is not None:
         return web.json_response(quick)
