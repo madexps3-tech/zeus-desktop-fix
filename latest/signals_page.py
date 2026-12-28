@@ -839,6 +839,25 @@ function bookSize(n){
   if(n>=10) return n.toFixed(1);
   return String(Math.round(n*1000)/1000);
 }
+function bookRead(){
+  const flow=data.flow||{};
+  const ladder=data.ladder||{};
+  const kind=String(ladder.kind||"");
+  const hit=String(ladder.hit||flow.stepping||"");
+  const bits=[];
+  if(flow.pulled) bits.push("Size was pulled. It was not traded.");
+  if(flow.iceberg_price!=null) bits.push("Iceberg refilled on the "+(flow.iceberg_side||"book")+" at "+flow.iceberg_price+".");
+  if(hit==="BUYERS"&&kind==="wall") bits.push("Buyers are lifting. The offer is still there.");
+  else if(hit==="BUYERS"&&kind==="flip_up") bits.push("Buyers are lifting. The offer is giving way.");
+  else if(hit==="BUYERS") bits.push("Buyers are lifting.");
+  else if(hit==="SELLERS"&&kind==="wall") bits.push("Sellers are hitting. The bid is still there.");
+  else if(hit==="SELLERS"&&kind==="flip_down") bits.push("Sellers are hitting. The bid is giving way.");
+  else if(hit==="SELLERS") bits.push("Sellers are hitting.");
+  else if(kind==="split") bits.push("The 5-second and the 60-second do not agree.");
+  else bits.push("Quiet. Nothing is being accepted.");
+  if(flow.sweep_consumed) bits.push("A sweep traded through.");
+  return bits.join(" ");
+}
 function paintDepth(ctx, book, x0, y0, x1, y1){
   ctx.fillStyle="#070d14";
   ctx.fillRect(x0, y0, x1-x0, y1-y0);
@@ -849,16 +868,48 @@ function paintDepth(ctx, book, x0, y0, x1, y1){
     ctx.fillText("No ladder in the file.", x0+8, y0+18);
     return;
   }
+  ctx.fillStyle="#e9c66b";
+  ctx.font="700 11px Arial,sans-serif";
+  const words=bookRead().split(" ");
+  let line="", yText=y0+12, used=0;
+  words.forEach(word=>{
+    const next=line?line+" "+word:word;
+    if(ctx.measureText(next).width>(x1-x0-12) && line){
+      if(used<2) ctx.fillText(line, x0+6, yText);
+      line=word; yText+=12; used++;
+    }else line=next;
+  });
+  if(line && used<3) ctx.fillText(line, x0+6, yText);
+  ctx.font="11px Consolas,monospace";
   ctx.fillStyle="#8ea3b8";
-  ctx.fillText((book.aligned?"BOOK":"FUTURES BOOK")+"  "+book.rows.length, x0+8, y0+14);
-  const top=y0+20, room=y1-top-14;
+  ctx.fillText((book.aligned?"BOOK":"FUTURES BOOK")+"  "+book.rows.length, x0+6, y0+42);
+  const top=y0+48, room=y1-top-14;
   const rowH=Math.max(13, Math.min(16, room/Math.max(1, book.rows.length)));
   const fit=Math.max(1, Math.floor(room/rowH));
   const rows=book.rows.slice(0, fit);
-  let maxSize=1;
-  rows.forEach(row=>{ maxSize=Math.max(maxSize, row.bid?row.bid.size:0, row.ask?row.ask.size:0); });
+  let maxSize=1, maxPrint=1;
+  const prints=(data.depth_book&&data.depth_book.traded)||[];
+  function printsAt(price){
+    let best=null, gap=Infinity;
+    const tol=Math.max(Math.abs(price)*0.00002, 0.05);
+    prints.forEach(row=>{
+      const d=Math.abs(Number(row.price)-price);
+      if(d<=tol && d<gap){ gap=d; best=row; }
+    });
+    return best;
+  }
+  rows.forEach(row=>{
+    maxSize=Math.max(maxSize, row.bid?row.bid.size:0, row.ask?row.ask.size:0);
+    const bidPrint=row.bid?printsAt(row.bid.price):null;
+    const askPrint=row.ask?printsAt(row.ask.price):null;
+    if(bidPrint) maxPrint=Math.max(maxPrint, Number(bidPrint.sold)||0);
+    if(askPrint) maxPrint=Math.max(maxPrint, Number(askPrint.bought)||0);
+    row._bidPrint=bidPrint; row._askPrint=askPrint;
+  });
   const mid=(x0+x1)/2;
   const barRoom=Math.max(28, mid-x0-86);
+  const last=Number(data.depth_book&&data.depth_book.last);
+  const ice=Number((data.flow||{}).iceberg_price);
   rows.forEach((row, i)=>{
     const y=top+i*rowH;
     const h=Math.max(9, rowH-2);
@@ -866,21 +917,37 @@ function paintDepth(ctx, book, x0, y0, x1, y1){
       const w=Math.max(2, barRoom*row.bid.size/maxSize);
       ctx.fillStyle="#1e7a45";
       ctx.fillRect(mid-70-w, y, w, h);
+      const sold=row._bidPrint?Number(row._bidPrint.sold)||0:0;
+      if(sold>0){
+        const pw=Math.max(3, Math.min(w, barRoom*sold/maxPrint));
+        ctx.fillStyle="#e9c66b";
+        ctx.fillRect(mid-70-pw, y, pw, h);
+      }
       ctx.fillStyle="#d7ffe8";
       ctx.textAlign="right";
-      ctx.fillText(bookSize(row.bid.size), mid-74-w, y+h-2);
-      ctx.fillStyle="#67d6a3";
-      ctx.fillText(px(row.bid.price), mid-4, y+h-2);
+      ctx.fillText(bookSize(row.bid.size)+(sold?(" · "+bookSize(sold)):"") , mid-74-w, y+h-2);
+      const hot=isFinite(last)&&Math.abs(row.bid.price-last)<=Math.max(Math.abs(last)*0.00002, 0.05);
+      const refill=isFinite(ice)&&Math.abs(row.bid.price-ice)<=Math.max(Math.abs(ice)*0.00002, 0.05);
+      ctx.fillStyle=hot?"#ffe38a":"#67d6a3";
+      ctx.fillText(px(row.bid.price)+(refill?" refill":""), mid-4, y+h-2);
     }
     if(row.ask){
       const w=Math.max(2, barRoom*row.ask.size/maxSize);
       ctx.fillStyle="#7a3038";
       ctx.fillRect(mid+70, y, w, h);
-      ctx.fillStyle="#ef7f88";
+      const bought=row._askPrint?Number(row._askPrint.bought)||0:0;
+      if(bought>0){
+        const pw=Math.max(3, Math.min(w, barRoom*bought/maxPrint));
+        ctx.fillStyle="#9ad7ff";
+        ctx.fillRect(mid+70, y, pw, h);
+      }
+      const hot=isFinite(last)&&Math.abs(row.ask.price-last)<=Math.max(Math.abs(last)*0.00002, 0.05);
+      const refill=isFinite(ice)&&Math.abs(row.ask.price-ice)<=Math.max(Math.abs(ice)*0.00002, 0.05);
+      ctx.fillStyle=hot?"#ffe38a":"#ef7f88";
       ctx.textAlign="left";
-      ctx.fillText(px(row.ask.price), mid+6, y+h-2);
+      ctx.fillText(px(row.ask.price)+(refill?" refill":""), mid+6, y+h-2);
       ctx.fillStyle="#ffd5d8";
-      ctx.fillText(bookSize(row.ask.size), mid+74+w, y+h-2);
+      ctx.fillText((bought?bookSize(bought)+" · ":"")+bookSize(row.ask.size), mid+74+w, y+h-2);
     }
   });
   ctx.textAlign="left";
@@ -3177,6 +3244,64 @@ def _read_raw(symbol: str) -> dict[str, Any] | None:
     return payload
 
 
+def _traded_levels(raw: dict[str, Any], levels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Session prints at the prices on the ladder. Bid volume sold. Ask volume bought. The far prices are not sent."""
+    rows = raw.get("ladder")
+    if not isinstance(rows, list):
+        return []
+    traded = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        price = item.get("p", item.get("price"))
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or float(price) <= 0:
+            continue
+        try:
+            sold = float(item.get("b", item.get("bid_volume")) or 0)
+            bought = float(item.get("a", item.get("ask_volume")) or 0)
+        except (TypeError, ValueError):
+            continue
+        if sold <= 0 and bought <= 0:
+            continue
+        traded.append({"price": float(price), "sold": sold, "bought": bought})
+    if not traded:
+        return []
+    prices = []
+    for level in levels:
+        try:
+            prices.append(float(level["price"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if prices:
+        low = min(prices)
+        high = max(prices)
+        pad = max((high - low) * 0.05, 0.0)
+        return [row for row in traded if low - pad <= row["price"] <= high + pad]
+    last = raw.get("last")
+    if isinstance(last, (int, float)) and not isinstance(last, bool):
+        traded.sort(key=lambda row: abs(row["price"] - float(last)))
+        return traded[:80]
+    return traded[:80]
+
+
+def _shown_trades(symbol: str, book: dict[str, Any], bid: float | None, ask: float | None) -> list[dict[str, Any]]:
+    """The same prints, moved onto the chart only when the ladder itself is moved."""
+    rows = [dict(row) for row in (book.get("traded") or []) if isinstance(row, dict)]
+    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
+        return rows
+    aligned = align_ladder(symbol, book, float(bid), float(ask))
+    shift = aligned.get("shift") if aligned.get("shown") else None
+    if shift is None:
+        return rows
+    moved = []
+    for row in rows:
+        try:
+            moved.append({**row, "price": round(float(row["price"]) + float(shift), 5)})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return moved
+
+
 def _ladder_levels(raw: dict[str, Any]) -> list[dict[str, Any]]:
     """The resting book is depth. The volume ladder is the fallback. Neither is cut."""
     rows = raw.get("depth")
@@ -3221,6 +3346,7 @@ def _book(symbol: str) -> dict[str, Any]:
             "futures_ask": raw.get("ask"),
             "last": raw.get("last"),
         })
+        book["traded"] = _traded_levels(raw, book["levels"])
         for name in ("poc", "vah", "val"):
             value = raw.get(name)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) > 0:
@@ -5529,6 +5655,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "delta_5s": book.get("delta_5s"),
             "delta_60s": book.get("delta_60s"),
             "size_pulled": book.get("size_pulled"),
+            "traded": _shown_trades(symbol, book, bid, ask),
             "depth_view": book.get("depth_view") if isinstance(book.get("depth_view"), dict) else None,
             "unfinished_high": line_high,
             "unfinished_low": line_low,
