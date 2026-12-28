@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 
@@ -18,36 +19,45 @@ def _port() -> int | None:
     return number
 
 
+def _page(port: int) -> str:
+    return "http://127.0.0.1:" + str(port) + "/v19/signals"
+
+
+def _page_is_up(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(_page(port), timeout=4) as response:
+            body = response.read(300)
+    except Exception:
+        return False
+    return b"html" in body.lower()
+
+
 def wait_until_up(timeout: float = 180.0) -> int | None:
-    print("ZEUS is starting. The window opens when the server is listening.", flush=True)
+    print("ZEUS is starting. The window opens when the page is on screen.", flush=True)
     deadline = time.time() + timeout
     next_note = time.time() + 10
     while time.time() < deadline:
-        port = _port()
+        port = _port() or 8783
         sock = socket.socket()
         sock.settimeout(1)
+        listening = False
         try:
-            sock.connect(("127.0.0.1", port or 8783))
+            sock.connect(("127.0.0.1", port))
+            listening = True
         except OSError:
-            if time.time() >= next_note:
-                if port is None:
-                    print("Still waiting. The server has not taken a port yet.", flush=True)
-                else:
-                    print(
-                        "The server took port "
-                        + str(port)
-                        + ", but Windows is not letting the window through. Open http://127.0.0.1:"
-                        + str(port)
-                        + "/v19/private",
-                        flush=True,
-                    )
-                next_note = time.time() + 15
-            time.sleep(0.4)
-            continue
+            listening = False
         finally:
             sock.close()
-        return port or 8783
-    print("ZEUS did not start listening. Leave the ZEUS Server window open and read its last line.")
+        if listening and _page_is_up(port):
+            return port
+        if time.time() >= next_note:
+            if not listening:
+                print("Still waiting. The server has not taken a port yet.", flush=True)
+            else:
+                print("The port is open. The page has not answered yet.", flush=True)
+            next_note = time.time() + 15
+        time.sleep(0.4)
+    print("ZEUS did not put the page up. Leave the ZEUS Server window open and read its last line.")
     return None
 
 
@@ -55,7 +65,7 @@ def main() -> int:
     port = wait_until_up()
     if port is None:
         return 1
-    url = "http://127.0.0.1:" + str(port) + "/v19/private"
+    url = _page(port)
     try:
         import webview
     except ImportError:
