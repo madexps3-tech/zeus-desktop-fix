@@ -43,6 +43,7 @@ from zeus3.v19.signals_engine import (
     session_levels,
     settle_rows,
     quiet_walk,
+    who_hitting,
     attach_speed,
     news_row,
     swings,
@@ -321,10 +322,10 @@ let showM5=localStorage.getItem("sig_m5")==="1";
 function $(id){return document.getElementById(id)}
 function structureWords(word){
   const text=String(word||"").toUpperCase();
-  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
-  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(text.indexOf("BULL")>=0) return "15-minute swings are up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute swings are down.";
   if(!text) return "";
-  return "15-minute structure is mixed.";
+  return "15-minute swings are mixed.";
 }
 function setStatus(text, holdMs){$("status").textContent=text; holdStatusUntil=Date.now()+(holdMs||0)}
 function buttons(){
@@ -545,47 +546,121 @@ async function submitOrder(body){
   const ticket=Number(broker.order_id||broker.order||nested.order_id||nested.order||ex.order||j.order||0);
   return {ok:ok, ticket:ticket>0?ticket:0, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
 }
-async function toggleSwitch(name){
-  const sw=(data&&data.switches)||{};
-  const on=!sw[name];
+async function toggleAuto(pair, name, on){
   try{
-    const r=await fetch("/api/v19/signals/switch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({name:name,on:on})});
+    const r=await fetch("/api/v19/signals/switch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:pair,name:name,on:!!on})});
     const j=await r.json();
     if(!r.ok||!j.ok)throw Error(j.message||"the switch was not saved");
-    if(!data.switches) data.switches={};
-    data.switches[name]=!!j.on;
-    if(name==="ice"){
-      const ice=$("ice");
-      if(ice){ice.dataset.on=j.on?"1":"0";ice.textContent=j.on?"ICE AUTO ON":"ICE AUTO OFF";}
-    }
+    if(data) data.symbol_rows=j.symbol_rows||{};
     paint();
     armSwitches();
   }catch(e){
     setStatus("SWITCH NOT SAVED · "+e.message, 8000);
   }
 }
+function tradeOn(){
+  if(autoOn(arguments[0]||"")) return true;
+  const rows=((data&&data.symbol_rows)||{})[symbol]||[];
+  if(rows.length) return true;
+  const allowed=(data&&data.trade_symbols)||[];
+  return allowed.indexOf(symbol)>=0;
+}
+async function toggleSymbol(name){
+  const allowed=(data&&data.trade_symbols)||[];
+  const on=allowed.indexOf(name)<0;
+  try{
+    const r=await fetch("/api/v19/signals/symbols",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:name,on:on})});
+    const j=await r.json();
+    if(!r.ok||!j.ok)throw Error(j.message||"the symbol was not saved");
+    if(data) data.trade_symbols=j.symbols||[];
+    paint();
+    armSwitches();
+  }catch(e){
+    setStatus("SYMBOL NOT SAVED · "+e.message, 8000);
+  }
+}
+function autoOn(name){
+  const rows=((data&&data.symbol_rows)||{})[symbol]||[];
+  return rows.indexOf(name)>=0;
+}
 function armSwitches(){
-  const sw=(data&&data.switches)||{};
-  if(!sw.sweep&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
-  if(!sw.pullback&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
-  if(!sw.unfinished&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
   const sweep=sweepRow();
-  if(sw.sweep&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)) runSweep();
+  if(!autoOn("SWEEP")&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
+  if(!autoOn("PULLBACK")&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
+  if(!autoOn("UNFINISHED")&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
+  if(autoOn("SWEEP")&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)) runSweep();
   const pull=pullRow();
   const same=pull&&sweep&&pull.entry!=null&&sweep.entry!=null&&Math.abs(Number(pull.entry)-Number(sweep.entry))<1e-6;
-  if(sw.pullback&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready") runPull(pull);
+  if(autoOn("PULLBACK")&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready") runPull(pull);
   const extreme=((data&&data.rows)||[]).find(r=>r.chart==="EXTREME");
-  if(sw.extreme&&extreme&&extreme.button===true&&extreme.market_on===true&&(extreme.side==="BUY"||extreme.side==="SELL")){
-    const key="EXTREME|"+extreme.side+"|"+extreme.entry+"|"+extreme.stop;
+  if(autoOn("EXTREME")&&extreme&&extreme.button===true&&(extreme.side==="BUY"||extreme.side==="SELL")){
+    const quote=(data&&data.quote)||{};
+    const bid=Number(quote.bid), ask=Number(quote.ask);
+    const live=extreme.side==="SELL"?bid:ask;
+    const stop=Number(extreme.risk_stop!=null?extreme.risk_stop:extreme.stop);
+    const targets=(extreme.targets||[]).map(Number).filter(n=>n>0);
+    const spread=Math.abs(ask-bid)||0;
+    const where=chasePlace(extreme.side, live, Number(extreme.entry), spread);
+    const pays=chasePays(extreme.side, live, stop, targets.length?targets:[Number(extreme.target)]);
     window._switchSent=window._switchSent||{};
-    if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
+    if(extreme.market_on===true&&bookAgrees(extreme.side)&&pays){
+      const key="EXTREME|"+symbol+"|"+extreme.side+"|MARKET|"+extreme.entry+"|"+extreme.stop;
+      if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
+    }else if(where==="at"&&extreme.market_on!==true){
+      const key="EXTREME|"+symbol+"|"+extreme.side+"|LIMIT|"+extreme.entry+"|"+extreme.stop;
+      if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","LIMIT");}
+    }
   }
   const unfinished=((data&&data.rows)||[]).find(r=>r.chart==="UNFINISHED");
-  if(sw.unfinished&&unfinished&&(unfinished.button===true||unfinished.chase_early)&&(unfinished.side==="BUY"||unfinished.side==="SELL")){
-    const ident=unfinished.limit_entry!=null?unfinished.limit_entry:unfinished.entry;
-    const key="UNFINISHED|"+unfinished.side+"|"+ident+"|"+(unfinished.risk_stop!=null?unfinished.risk_stop:unfinished.stop);
+  if(autoOn("UNFINISHED")&&unfinished&&(unfinished.button===true||unfinished.chase_early)&&(unfinished.side==="BUY"||unfinished.side==="SELL")){
+    const ident=Number(unfinished.limit_entry!=null?unfinished.limit_entry:unfinished.entry);
+    const quote=(data&&data.quote)||{};
+    const bid=Number(quote.bid), ask=Number(quote.ask);
+    const live=unfinished.side==="SELL"?bid:ask;
+    const pad=Math.abs(ask-bid)||0;
+    const at=ident>0&&live>0&&live<=ident+pad&&live>=ident-pad;
+    const key="UNFINISHED|"+symbol+"|"+unfinished.side;
     window._switchSent=window._switchSent||{};
-    if(!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
+    if(at&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
+  }
+  const responsive=((data&&data.rows)||[]).find(r=>r.chart==="RESPONSIVE");
+  if(autoOn("RESPONSIVE")&&responsive&&responsive.button===true&&(responsive.side==="BUY"||responsive.side==="SELL")){
+    const quote=(data&&data.quote)||{};
+    const bid=Number(quote.bid), ask=Number(quote.ask);
+    const live=responsive.side==="SELL"?bid:ask;
+    const spread=Math.abs(ask-bid)||0;
+    const where=chasePlace(responsive.side, live, Number(responsive.limit_entry!=null?responsive.limit_entry:responsive.entry), spread);
+    const key="RESPONSIVE|"+symbol+"|"+responsive.side+"|"+responsive.entry+"|"+responsive.stop;
+    window._switchSent=window._switchSent||{};
+    if(where==="at"&&!window._switchSent[key]){window._switchSent[key]=1; trade("RESPONSIVE","LIMIT");}
+  }
+  const iceberg=((data&&data.rows)||[]).find(r=>r.chart==="ICEBERG");
+  if(autoOn("ICEBERG")&&iceberg&&iceberg.button===true&&(iceberg.side==="BUY"||iceberg.side==="SELL")){
+    const stop=Number(iceberg.risk_stop!=null?iceberg.risk_stop:iceberg.stop);
+    const targets=(iceberg.targets||[]).map(Number).filter(n=>n>0);
+    const quote=(data&&data.quote)||{};
+    const live=iceberg.side==="SELL"?Number(quote.bid):Number(quote.ask);
+    const key="ICEBERG|"+symbol+"|"+iceberg.side+"|"+(iceberg.ice_order||"limit")+"|"+iceberg.entry+"|"+iceberg.stop;
+    window._switchSent=window._switchSent||{};
+    if(!window._switchSent[key]){
+      if(iceberg.ice_order==="market"&&bookAgrees(iceberg.side)&&chasePays(iceberg.side, live, stop, targets.length?targets:[Number(iceberg.target)])){
+        window._switchSent[key]=1; trade("ICEBERG","MARKET");
+      }else if(iceberg.ice_order!=="market"){
+        window._switchSent[key]=1; trade("ICEBERG","LIMIT");
+      }
+    }
+  }
+  const scalp=((data&&data.rows)||[]).find(r=>r.chart==="SCALP");
+  if(autoOn("SCALP")&&scalp&&scalp.button===true&&(scalp.side==="BUY"||scalp.side==="SELL")){
+    const quote=(data&&data.quote)||{};
+    const bid=Number(quote.bid), ask=Number(quote.ask);
+    const live=scalp.side==="SELL"?bid:ask;
+    const spread=Math.abs(ask-bid)||0;
+    const entry=Number(scalp.limit_entry!=null?scalp.limit_entry:scalp.entry);
+    const where=chasePlace(scalp.side, live, entry, spread);
+    const key="SCALP|"+symbol+"|"+scalp.side+"|"+scalp.entry+"|"+scalp.stop;
+    window._switchSent=window._switchSent||{};
+    if(where==="at"&&!window._switchSent[key]){window._switchSent[key]=1; trade("SCALP","LIMIT");}
   }
 }
 async function toggleIce(){
@@ -1008,7 +1083,7 @@ function draw(){
   ctx.fillStyle=feed.quote_stale?"#ef7f88":"#e7eef5";
   ctx.fillText((feed.quote_stale?"STALE":"LIVE "+(feed.quote_age??"—")+"s")+"   "+(feed.session||""), 12, 18);
   const marketWord=String(market||"RANGE").toUpperCase();
-  const structure=marketWord.indexOf("BULL")>=0?"15-minute structure is up.":marketWord.indexOf("BEAR")>=0?"15-minute structure is down.":"15-minute structure is mixed.";
+  const structure=marketWord.indexOf("BULL")>=0?"15-minute swings are up.":marketWord.indexOf("BEAR")>=0?"15-minute swings are down.":"15-minute swings are mixed.";
   const detail=String((data&&data.range_line)||"");
   const structureLine=marketWord.indexOf("BULL")<0&&marketWord.indexOf("BEAR")<0&&detail?structure+" "+detail:structure;
   ctx.font="700 18px Arial,sans-serif";
@@ -1307,6 +1382,7 @@ function paintBoard(){
 }
 function consider(payload){
   if(!payload||!payload.ok) return;
+  if(payload.symbol&&payload.symbol!==symbol) return;
   const name=payload.label||payload.symbol;
   const bag=seenBag();
   const news=payload.news||{};
@@ -1511,14 +1587,14 @@ function paintPlay(){
   if(day==="BALANCE"){
     head="The map is tight. Buying the value low and selling the value high is only this day. One side, not both.";
     on=["Responsive, unless acceptance has turned the fade off.","Scalp, only while a wall is still there.","Unfinished. Stays on either day."];
-    off=["Leave, except the first close that has been accepted.","Interday.","Intraday. Swing is off on every symbol."];
+    off=["Leave, except the first close that has been accepted.","Interday.","Pullback. Only with the trend.","Intraday. Swing is off on every symbol."];
   }else if(day==="TREND UP"){
     head="Value is wide and the point of control is at the top. Trade with the rise. One side.";
-    on=["Leave. A buy while price holds above value.","Interday. With the trend.","Unfinished. Stays on either day."];
+    on=["Leave. A buy while price holds above value.","Interday. With the trend.","Pullback. Buys the low. It does not sell.","Unfinished. Stays on either day."];
     off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
   }else if(day==="TREND DOWN"){
     head="Value is wide and the point of control is at the bottom. Trade with the fall. One side.";
-    on=["Leave. A sell while price holds under value.","Interday. With the trend.","Unfinished. Stays on either day."];
+    on=["Leave. A sell while price holds under value.","Interday. With the trend.","Pullback. Sells the high. It does not buy.","Unfinished. Stays on either day."];
     off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
   }else{
     head="The map is not in yet, so the day has not turned a row off.";
@@ -1533,12 +1609,22 @@ function paintPlay(){
     ?(factor>1?"Daily range factor "+factor.toFixed(2)+". The day is spent. Leave banks the first target and does not trail.":"Daily range factor "+factor.toFixed(2)+". Leave banks the first target. The rest trails behind the swing outside value.")
     :"Daily range factor is not in the file. Leave still banks the first target and trails the rest.";
   const line=function(items){return items.map(function(text){return "<div>"+esc(text)+"</div>";}).join("");};
-  const names=[["sweep","SWEEP"],["pullback","PULLBACK"],["ice","ICEBERG"],["extreme","EXTREME"],["unfinished","UNFINISHED"]];
-  const switches=names.map(function(item){
-    const onNow=!!sw[item[0]];
-    return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleSwitch('"+item[0]+"')\">"+item[1]+" "+(onNow?"ON":"OFF")+"</button>";
+  const names=[["UNFINISHED","Unfinished"],["SWEEP","Sweep"],["PULLBACK","Pullback"],["EXTREME","Extreme"],["ICEBERG","Iceberg"],["SCALP","Scalp"],["RESPONSIVE","Responsive"]];
+  const symbolRows=(data&&data.symbol_rows)||{};
+  const switches=PAIRS.map(function(pair){
+    const on=symbolRows[pair[0]]||[];
+    const bits=names.map(function(item){
+      const onNow=on.indexOf(item[0])>=0;
+      return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleAuto('"+pair[0]+"','"+item[0]+"',"+(onNow?"false":"true")+")\">"+item[1]+" "+(onNow?"ON":"OFF")+"</button>";
+    }).join(" ");
+    return "<div style='margin-top:6px'><b>"+pair[1]+"</b> "+bits+"</div>";
+  }).join("");
+  const allowed=(data&&data.trade_symbols)||[];
+  const symbolButtons=PAIRS.map(function(pair){
+    const onNow=allowed.indexOf(pair[0])>=0;
+    return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleSymbol('"+pair[0]+"')\">"+pair[1]+" "+(onNow?"ON":"OFF")+"</button>";
   }).join(" ");
-  box.innerHTML="<b>"+esc(name)+" · "+esc(day||"NO DAY")+"</b><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute structure is not in yet.")+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>The five switches. On sends. Off cancels and does not send. Responsive and push do not send themselves.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+symbolButtons+"</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
 }
 function paint(){
   paintMood();
@@ -1664,18 +1750,17 @@ function chaseLevel(job){
   return job.original;
 }
 function chaseStop(side, price){
-  const room={BTCUSD:80,NAS100:80,GER40:80};
   const base={XAUUSD:2,XAGUSD:0.2,WTI:0.2,EURUSD:0.002,USDJPY:0.2,NAS100:20,GER40:20,BTCUSD:20,"NG-C":0.05};
+  const pip={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1};
   let dist=base[symbol]||0;
+  const pad=pip[symbol]||0;
   const rows=(data&&data.candles)||[];
-  const last=rows.length?rows[rows.length-1]:null;
-  if(last){
-    const wick=side==="BUY"?Number(last.low):Number(last.high);
-    if(side==="BUY"&&wick>0&&wick<price) dist=Math.max(dist, price-wick);
-    if(side==="SELL"&&wick>price) dist=Math.max(dist, wick-price);
-  }
+  rows.slice(-2).forEach(function(bar){
+    const wick=side==="BUY"?Number(bar.l!=null?bar.l:bar.low):Number(bar.h!=null?bar.h:bar.high);
+    if(side==="BUY"&&wick>0&&wick<price) dist=Math.max(dist, price-wick+pad);
+    if(side==="SELL"&&wick>price) dist=Math.max(dist, wick-price+pad);
+  });
   if(!(dist>0)) return 0;
-  if(room[symbol]&&dist+1e-9<room[symbol]) dist=room[symbol];
   return side==="BUY"?price-dist:price+dist;
 }
 function chasePlace(side, live, original, spread){
@@ -1692,9 +1777,6 @@ function chasePlace(side, live, original, spread){
 function bookAgrees(side){
   const flow=(data&&data.flow)||{};
   const ladder=(data&&data.ladder)||{};
-  const d5=Number(flow.delta_5s), d60=Number(flow.delta_60s);
-  if(isFinite(d5)&&isFinite(d60)&&Math.abs(d5)>=10&&Math.abs(d60)>=10&&d5*d60<0) return false;
-  if(String(ladder.kind||"")==="split") return false;
   const hit=String(ladder.hit||flow.stepping||"");
   return side==="BUY"?hit==="BUYERS":hit==="SELLERS";
 }
@@ -1753,8 +1835,16 @@ async function sendChaseOrders(job, limit, price){
 }
 async function finishChase(text){
   const job=chaseJob;
+  if(job&&(job.tickets||[]).some(item=>item.ticket>0)){
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){
+      job.phase="armed";
+      setStatus("CHASE · the old limit is still working. Nothing new was sent.", 12000);
+      return;
+    }
+    job.tickets=[];
+  }
   chaseJob=null;
-  if(job) await cancelChaseTickets(job);
   setStatus(text, 12000);
 }
 async function chaseTick(){
@@ -1772,7 +1862,14 @@ async function chaseTick(){
   if(Math.abs(level-job.original)>1e-8){
     const moved=chaseStop(job.side, level);
     job.phase="moving";
-    if((job.tickets||[]).some(item=>item.ticket>0)) await cancelChaseTickets(job);
+    if((job.tickets||[]).some(item=>item.ticket>0)){
+      const cancelled=await cancelChaseTickets(job);
+      if(!cancelled){
+        job.phase="armed";
+        setStatus("CHASE · the old limit is still working. Nothing new was sent.", 12000);
+        return;
+      }
+    }
     job.tickets=[];
     job.original=level;
     if(!(moved>0)){
@@ -1782,6 +1879,11 @@ async function chaseTick(){
     }
     job.stop=moved;
     job.phase="armed";
+    if(!chasePays(job.side, level, moved, job.targets)){
+      chaseJob=null;
+      setStatus("CHASE · the stop is wider and neither target pays 1.5R. No new limit.", 12000);
+      return;
+    }
     setStatus("CHASE · the limit moves to "+level+". The stop moves to "+moved+".", 12000);
     return;
   }
@@ -1792,34 +1894,31 @@ async function chaseTick(){
   if(where==="wrong"){
     if((job.tickets||[]).some(item=>item.ticket>0)){
       job.phase="pulling";
-      await cancelChaseTickets(job);
+      const cancelled=await cancelChaseTickets(job);
+      if(!cancelled){
+        job.phase="armed";
+        setStatus("CHASE · the old limit is still working. Nothing new was sent.", 12000);
+        return;
+      }
       job.tickets=[];
       job.phase="armed";
       setStatus("CHASE is still on "+job.original+". The limit is off while price pushes the wrong way. You do not press it again.", 12000);
     }
     return;
   }
+  if(where!=="at" && !(job.tickets||[]).length) return;
   if(job.early&&where==="at"&&!job.crossed){
     if(!job.told){job.told=true; setStatus("CHASE is on "+job.original+". Nothing is sent until price trades back through it.", 12000)}
-    return;
-  }
-  if(job.early&&where==="toward"&&!(job.tickets||[]).length&&!job.limitTried){
-    job.crossed=true;
-    if(job.side==="SELL"&&!(job.stop>job.original&&job.first<job.original)) return;
-    if(job.side==="BUY"&&!(job.stop<job.original&&job.first>job.original)) return;
-    job.limitTried=true;
-    job.placing=true;
-    job.phase="limit";
-    const ok=await sendChaseOrders(job, true, job.original);
-    job.placing=false;
-    if(!ok) job.phase="armed";
-    else setStatus("CHASE · limit is working at "+job.original+". One market if price leaves and the book agrees.", 12000);
     return;
   }
   if(where==="at"){
     if((job.tickets||[]).length) return;
     if(job.side==="SELL"&&!(job.stop>job.original&&job.first<job.original)) return;
     if(job.side==="BUY"&&!(job.stop<job.original&&job.first>job.original)) return;
+    if(!chasePays(job.side, job.original, job.stop, job.targets)){
+      setStatus("CHASE · neither target pays 1.5R from this stop. No limit.", 12000);
+      return;
+    }
     job.placing=true;
     job.phase="limit";
     const ok=await sendChaseOrders(job, true, job.original);
@@ -1828,14 +1927,29 @@ async function chaseTick(){
     else setStatus("CHASE · limit is working at "+job.original+". One market if price leaves and the book agrees.", 12000);
     return;
   }
-  if(!bookAgrees(job.side)) return;
+  if(!bookAgrees(job.side)){
+    if((job.tickets||[]).length){
+      const cancelled=await cancelChaseTickets(job);
+      if(!cancelled){setStatus("CHASE · the limit is still working. The market was not sent.", 12000); return}
+      job.tickets=[];
+      setStatus("CHASE · price left and the book does not agree. The limit is off. No market.", 12000);
+    }
+    return;
+  }
   if(!chasePays(job.side, live, job.stop, job.targets)){job.phase="done"; await finishChase("CHASE · cancelled. Under 1.5R. No market.");return}
   if((job.tickets||[]).some(item=>!(item.ticket>0))){
     if(!job.warned){job.warned=true; setStatus("CHASE is still on "+job.original+". Its limit ticket did not come back, so the market was not sent.", 12000)}
     return;
   }
   job.phase="market";
-  if((job.tickets||[]).length) await cancelChaseTickets(job);
+  if((job.tickets||[]).length){
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){
+      job.phase="armed";
+      setStatus("CHASE · the limit is still working. The market was not sent.", 12000);
+      return;
+    }
+  }
   job.tickets=[];
   const sent=await sendChaseOrders(job, false, live);
   chaseJob=null;
@@ -1856,20 +1970,14 @@ async function runChase(row, sentKey){
   const first=chaseFirst(side, original, targets);
   if(!(first>0)){setStatus("NOT SENT · no target ahead of the unfinished price.", 8000);return}
   if(chasePrinted(side, live, first)){setStatus("NOT SENT · the first target has printed.", 8000);return}
-  const where=chasePlace(side, live, original, spread);
+  const whereNow=chasePlace(side, live, original, spread);
+  if(whereNow!=="at"){
+    setStatus(chasePays(side, live, stop, targets)?"NOT SENT · the limit is only placed while price is at the unfinished price.":"NOT SENT · price has left and neither target pays 1.5R. No limit.", 8000);
+    return;
+  }
   const before={};
   (data.positions||[]).forEach(p=>{before[String(p.ticket)]=1});
   const job={symbol:symbol, side:side, original:original, stop:stop, targets:targets, first:first, reason:row.reason||"", decision:row.decision||"", before:before, tickets:[], phase:"armed", key:sentKey, early:!!row.chase_early, crossed:false, limitTried:false};
-  if(where==="toward"&&!row.chase_early){
-    if(!chasePays(side, live, stop, targets)){setStatus("NOT SENT · under 1.5R. No market.", 8000);return}
-    if(bookAgrees(side)){
-      if(side==="SELL"&&!(stop>ask&&first<bid)){setStatus("NOT SENT · a sell stop must be above the live ask, and the target below the bid.", 12000);return}
-      if(side==="BUY"&&!(stop<bid&&first>ask)){setStatus("NOT SENT · a buy stop must be below the live bid, and the target above the ask.", 12000);return}
-      window._chaseLock=true;
-      try{await sendChaseOrders(job, false, live)}finally{window._chaseLock=false}
-      return;
-    }
-  }
   chaseJob=job;
   setStatus("CHASE is on "+original+". You do not press it again. Nothing is sent while price pushes the wrong way.", 12000);
   chaseTick(); leaveTick();
@@ -1916,8 +2024,14 @@ async function pullSend(job){
 }
 async function pullFinish(text){
   const job=pullJob;
+  if(job&&(job.tickets||[]).some(item=>item.ticket>0)){
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){
+      setStatus("PULLBACK · the old limit is still working. Nothing new was sent.", 12000);
+      return;
+    }
+  }
   pullJob=null;
-  if(job) await cancelChaseTickets(job);
   setStatus(text, 12000);
 }
 async function pullTick(){
@@ -1935,7 +2049,11 @@ async function pullTick(){
   }
   if(liveState!=="ready"||row.button!==true){
     if((job.tickets||[]).length){
-      await cancelChaseTickets(job);
+      const cancelled=await cancelChaseTickets(job);
+      if(!cancelled){
+        setStatus("PULLBACK · the old limit is still working. Nothing new was sent.", 12000);
+        return;
+      }
       job.tickets=[];
       setStatus("PULLBACK · the order is off. The low is not being held. You do not press it again.", 12000);
     }
@@ -2061,9 +2179,15 @@ function sweepNote(event, why, job){
 }
 async function sweepFinish(text, why){
   const job=sweepJob;
+  if(job&&(job.tickets||[]).some(item=>item.ticket>0)){
+    const cancelled=await cancelChaseTickets(job);
+    if(!cancelled){
+      setStatus("SWEEP · the old limit is still working. Nothing new was sent.", 12000);
+      return;
+    }
+  }
   sweepJob=null;
   if(job&&why) sweepNote("SWEEP_CANCEL", why, job);
-  if(job) await cancelChaseTickets(job);
   paint();
   setStatus(text, 12000);
 }
@@ -2124,7 +2248,10 @@ async function sweepTick(){
     }
     if(liveState==="left"){
       if(job.chased){await sweepFinish("SWEEP · one market was already sent. No second.","One market already sent.");return}
-      if(!bookAgrees(job.side)) return;
+      if(!bookAgrees(job.side)){
+        await sweepFinish("SWEEP · cancelled. Price left and the book does not agree. No market.","Price left. The book does not agree.");
+        return;
+      }
       if(!sweepPays(job.side, live, job.stop, job.target||target)){
         await sweepFinish("SWEEP · cancelled. Under 1.5R from the live price. No market.","Under 1.5R.");
         return;
@@ -2296,6 +2423,7 @@ async function leaveTick(){
   finally{if(leaveJob) leaveJob.busy=false;}
 }
 async function trade(chartName, mode){
+  if(!tradeOn()){setStatus("NOT SENT · tick this symbol first. Looking at it does not send it.", 8000);return}
   // the click sends the row on the screen
   if(chartName==="SWEEP"){
     if(mode!=="AUTO"&&mode!=="LIMIT"){setStatus("NOT SENT · the sweep is a limit. No market and no chase.", 8000);return}
@@ -2677,7 +2805,7 @@ function positionBox(list){
   const rows=list||[];
   if(!rows.length){
     const note=manageNote?`<div class="warn">${manageNote}</div>`:"";
-    return "<div class='muted'>No open broker position.</div>"+note;
+    return "<div class='muted'>No open position and no working limit.</div>"+note;
   }
   const head="<tr><th>Symbol</th><th>Ticket</th><th>Side</th><th>Volume</th><th>Open</th><th>Stop</th><th>Target</th><th>Price</th><th>Profit</th><th></th></tr>";
   const body=rows.map(p=>{
@@ -3249,6 +3377,27 @@ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
                 "tick_size": tick_size,
                 "symbol": symbol,
                 "magic": int(getattr(row, "magic", 0) or 0),
+                "working": "position",
+            }
+        )
+    for row in getattr(truth, "pending_orders", ()) or ():
+        broker = str(getattr(row, "broker_symbol", "") or "")
+        if not _same_pair(symbol, broker):
+            continue
+        code = int(getattr(row, "type_code", 0) or 0)
+        side = "BUY LIMIT" if code in {2, 4, 6} else "SELL LIMIT"
+        found.append(
+            {
+                "ticket": int(getattr(row, "ticket", 0) or 0),
+                "side": side,
+                "volume": float(getattr(row, "volume_current", 0.0) or getattr(row, "volume_initial", 0.0) or 0.0),
+                "price_open": getattr(row, "price_open", None),
+                "stop_loss": getattr(row, "stop_loss", None),
+                "take_profit": getattr(row, "take_profit", None),
+                "profit": "placed",
+                "symbol": symbol,
+                "magic": int(getattr(row, "magic", 0) or 0),
+                "working": "limit",
             }
         )
     _attach_manage(found)
@@ -3716,10 +3865,10 @@ const held={};
 function $(id){return document.getElementById(id)}
 function structureWords(word){
   const text=String(word||"").toUpperCase();
-  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
-  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(text.indexOf("BULL")>=0) return "15-minute swings are up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute swings are down.";
   if(!text) return "";
-  return "15-minute structure is mixed.";
+  return "15-minute swings are mixed.";
 }
 function px(v){
   const n=Number(v); if(!isFinite(n)) return "—";
@@ -4605,10 +4754,10 @@ p{line-height:1.45}
 <script>
 function structureWords(word){
   const text=String(word||"").toUpperCase();
-  if(text.indexOf("BULL")>=0) return "15-minute structure is up.";
-  if(text.indexOf("BEAR")>=0) return "15-minute structure is down.";
+  if(text.indexOf("BULL")>=0) return "15-minute swings are up.";
+  if(text.indexOf("BEAR")>=0) return "15-minute swings are down.";
   if(!text) return "";
-  return "15-minute structure is mixed.";
+  return "15-minute swings are mixed.";
 }
 function paint(plans){
   const board=document.getElementById("board");
@@ -5118,7 +5267,7 @@ def _price_trend(symbol: str, bars: list[dict[str, Any]], spread: float) -> str:
         except (TypeError, ValueError):
             continue
     if len(closes) < 7:
-        return "Price is not trending."
+        return "The last five minutes are not trending."
     closed = closes[:-1]
     move = closed[-1] - closed[-6]
     floors = {
@@ -5134,12 +5283,12 @@ def _price_trend(symbol: str, bars: list[dict[str, Any]], spread: float) -> str:
     }
     floor = floors.get(symbol, abs(float(spread or 0.0)) * 4.0)
     if floor <= 0:
-        return "Price is not trending."
+        return "The last five minutes are not trending."
     if move >= floor:
-        return "Price is trending up."
+        return "The last five minutes are up."
     if move <= -floor:
-        return "Price is trending down."
-    return "Price is not trending."
+        return "The last five minutes are down."
+    return "The last five minutes are not trending."
 
 
 def _destination(
@@ -5313,21 +5462,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             research = {"taken": {}, "if_taken": {}}
         else:
             _FILLED[symbol] = monotonic()
-    delta = book.get("delta_60s")
-    short = book.get("delta_5s")
-    stepping = "QUIET"
-    if (
-        isinstance(short, (int, float))
-        and not isinstance(short, bool)
-        and isinstance(delta, (int, float))
-        and not isinstance(delta, bool)
-        and abs(float(short)) >= 10
-        and abs(float(delta)) >= 10
-        and float(short) * float(delta) < 0
-    ):
-        stepping = "DO NOT AGREE"
-    elif isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
-        stepping = "BUYERS" if float(delta) > 0 else "SELLERS"
+    stepping = who_hitting(book) or "QUIET"
     area = _value_area(book, bid, symbol)
     show_val, show_poc, show_vah = area if area else (None, None, None)
     walk = quiet_walk(symbol, bars_by_chart.get("M1") or [], bid, ask, book)
@@ -5374,6 +5509,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "day": str(book.get("day") or ""),
         "accepted": str(book.get("accepted") or ""),
         "switches": row_switches(),
+        "trade_symbols": trade_symbols(),
+        "symbol_rows": _symbol_rows(),
         "price_trend": _price_trend(symbol, bars_by_chart.get("M1") or [], spread),
         "destination": _destination(symbol, bars_by_chart.get("M1") or [], spread, bid, ask, book, levels),
         "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
@@ -5488,6 +5625,43 @@ async def signals_manage(host: Any, request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "on": manage_enabled()})
 
 
+def _symbol_rows() -> dict[str, list[str]]:
+    try:
+        from zeus3.v19.private_book import load_config
+
+        rows = load_config().get("symbol_rows") or {}
+        return rows if isinstance(rows, dict) else {}
+    except Exception:
+        return {}
+
+
+def trade_symbols() -> list[str]:
+    """Symbols allowed to send. Empty means none. The chart on screen is not enough."""
+    found: list[str] = []
+    path = Path.cwd() / "trade_symbols.txt"
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            name = line.strip().upper()
+            if name in PAIRS and name not in found:
+                found.append(name)
+    except Exception:
+        pass
+    return found
+
+
+def set_trade_symbol(name: str, on: bool) -> list[str]:
+    name = str(name or "").strip().upper()
+    if name not in PAIRS:
+        raise ValueError("unknown symbol")
+    current = trade_symbols()
+    if on and name not in current:
+        current.append(name)
+    if not on:
+        current = [item for item in current if item != name]
+    (Path.cwd() / "trade_symbols.txt").write_text("\n".join(current) + ("\n" if current else ""), encoding="utf-8")
+    return current
+
+
 def row_switches() -> dict[str, bool]:
     """The five switches. Off until it is turned on. Ice uses the switch it already had."""
     found = {"sweep": False, "pullback": False, "extreme": False, "unfinished": False, "ice": ice_enabled()}
@@ -5520,18 +5694,37 @@ def set_row_switch(name: str, on: bool) -> bool:
 
 
 async def signals_switch(host: Any, request: web.Request) -> web.Response:
-    """One of the five. On sends. Off cancels and does not send."""
+    """One auto for one symbol. On sends that row on that symbol only."""
+    from zeus3.v19.private_book import set_symbol_row
+
     try:
         payload = await request.json()
     except Exception:
         payload = {}
     if not isinstance(payload, dict) or "name" not in payload:
-        return web.json_response({"ok": True, "switches": row_switches()})
+        from zeus3.v19.private_book import load_config
+
+        return web.json_response({"ok": True, "switches": row_switches(), "symbol_rows": load_config().get("symbol_rows") or {}})
     try:
-        on = set_row_switch(str(payload.get("name") or ""), bool(payload.get("on")))
+        rows = set_symbol_row(str(payload.get("symbol") or ""), str(payload.get("name") or ""), bool(payload.get("on")))
     except ValueError as exc:
         return web.json_response({"ok": False, "message": str(exc)}, status=400)
-    return web.json_response({"ok": True, "on": on, "switches": row_switches()})
+    return web.json_response({"ok": True, "on": bool(payload.get("on")), "symbol_rows": rows, "switches": row_switches()})
+
+
+async def signals_symbols(host: Any, request: web.Request) -> web.Response:
+    """Tick one symbol. Unticked symbols are shown and are not sent."""
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict) or "symbol" not in payload:
+        return web.json_response({"ok": True, "symbols": trade_symbols()})
+    try:
+        symbols = set_trade_symbol(str(payload.get("symbol") or ""), bool(payload.get("on")))
+    except ValueError as exc:
+        return web.json_response({"ok": False, "message": str(exc)}, status=400)
+    return web.json_response({"ok": True, "symbols": symbols})
 
 
 def ice_enabled() -> bool:
@@ -5858,6 +6051,14 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     scan = str(request.query.get("scan") or "") == "1"
     view = str(request.query.get("view") or "") == "1"
     if symbol not in PAIRS or chart not in CHARTS:
+        return web.json_response({"ok": False, "message": "unknown pair"}, status=400)
+    if not scan:
+        try:
+            import time as _time
+
+            Path("signals_open.txt").write_text(symbol + " " + format(_time.time(), ".3f"), encoding="utf-8")
+        except OSError:
+            pass
         return web.json_response({"ok": False, "message": "unknown pair or chart"}, status=400)
     quick = _quick_view(symbol, chart) if view and not scan else None
     if quick is not None:
@@ -6065,30 +6266,7 @@ def _auto_hit(side: str, target: float, bid: float, ask: float) -> bool:
 
 
 def _auto_choose(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    for row in rows:
-        chart = str(row.get("chart") or "")
-        if chart in {"RESPONSIVE", "PUSH", "SWING", "LEAVE", "INTRADAY", "SWEEP", "PULLBACK"}:
-            continue
-        if chart == "EXTREME" and not row_switches().get("extreme"):
-            continue
-        if chart == "UNFINISHED" and not row_switches().get("unfinished"):
-            continue
-        if chart == "ICEBERG" and not ice_enabled():
-            continue
-        if not row.get("tradeable") or not row.get("button"):
-            continue
-        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
-            continue
-        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
-            continue
-        if str(row.get("side") or "") not in {"BUY", "SELL"}:
-            continue
-        try:
-            if float(row.get("stop") or 0) <= 0 or float(row.get("target") or row.get("targets", [0])[0] or 0) <= 0:
-                continue
-        except (TypeError, ValueError, IndexError):
-            continue
-        return row
+    """The old background pass does not market the seven autos. Those run from their own switch."""
     return None
 
 
@@ -6121,7 +6299,7 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
             continue
         remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
         open_risk += float(remembered.get("risk_usd") or risk_usd)
-    chosen_symbols = [name for name in cfg.get("symbols") or [] if name in PAIRS]
+    chosen_symbols = [name for name in cfg.get("symbols") or [] if name in PAIRS and name in set(trade_symbols())]
     if not chosen_symbols:
         _auto_say(cfg, "Auto is on. No symbol is selected.")
         return

@@ -28,12 +28,41 @@ CHASE = 0.50
 CHASE_CAP = 1.00
 
 
+AUTO_ROWS = ("UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE")
+LIMIT_ROWS = {"UNFINISHED", "SWEEP", "PULLBACK", "SCALP", "ICEBERG", "RESPONSIVE"}
+
+
 def rows_for(symbol: str) -> tuple[str, ...]:
     if symbol == "XAUUSD":
-        return GOLD_ROWS + ("EXTREME",)
-    if symbol == "BTCUSD":
-        return BTC_ROWS
-    return PICK_ROWS
+        base = GOLD_ROWS + ("EXTREME",)
+    elif symbol == "BTCUSD":
+        base = BTC_ROWS
+    else:
+        base = PICK_ROWS
+    found: list[str] = []
+    for name in tuple(base) + AUTO_ROWS:
+        if name not in found:
+            found.append(name)
+    return tuple(found)
+
+
+def set_symbol_row(symbol: str, row: str, on: bool) -> dict[str, list[str]]:
+    """One auto for one symbol. Gold on does not turn Bitcoin on."""
+    symbol = str(symbol or "").upper()
+    row = str(row or "").upper()
+    if symbol not in SPECS or row not in rows_for(symbol):
+        raise ValueError("unknown symbol or row")
+    with _GUARD:
+        cfg = load_config()
+        current = [name for name in ((cfg.get("symbol_rows") or {}).get(symbol) or []) if name in rows_for(symbol)]
+        if on and row not in current:
+            current.append(row)
+        if not on:
+            current = [name for name in current if name != row]
+        cfg.setdefault("symbol_rows", {})[symbol] = current
+        cfg["symbols"] = [name for name, rows in cfg["symbol_rows"].items() if rows]
+        store_config(cfg)
+        return cfg["symbol_rows"]
 BANK = 0.90
 MIN_R = 1.5
 MAIN_MAGIC = 22004021
@@ -1507,12 +1536,21 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     """Valid from the signal price. A live price that has run toward the target does not cancel it."""
     chart = str(row.get("chart") or "")
     reason = str(row.get("reason") or "")
-    if chart in GOLD_BOT:
+    if chart == "UNFINISHED":
+        if row.get("button") is not True and not row.get("chase_early"):
+            return False
+    elif chart in LIMIT_ROWS or chart == "EXTREME":
+        if row.get("button") is not True:
+            return False
+    elif chart in GOLD_BOT:
         if reason in {"", "NO_SIGNAL", "WAIT"}:
+            return False
+    elif chart in {"SWEEP", "PULLBACK", "SCALP", "ICEBERG"}:
+        if row.get("button") is not True:
             return False
     elif (chart, reason) not in ROWS:
         return False
-    if row.get("book_refused") or row.get("button") is False:
+    if row.get("book_refused") or (row.get("button") is False and not (chart == "UNFINISHED" and row.get("chase_early"))):
         return False
     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
         return False
@@ -1526,6 +1564,10 @@ def row_ok(row: dict[str, Any], min_stop: float) -> bool:
     interday = chart == "INTERDAY"
     late = bool(row.get("late")) or str(row.get("state") or "") == "LATE"
     under_live = "under" in note and "not an order" in note
+    if chart in LIMIT_ROWS and ("not a trade" in note or "not an order" in note):
+        return False
+    if late and chart in LIMIT_ROWS:
+        return False
     if late and chart not in GOLD_CHASE and not under_live and not interday:
         return False
     if chart not in GOLD_CHASE and not interday and not row.get("tradeable"):
@@ -2250,6 +2292,172 @@ def _tend(link: Any, cfg: dict[str, Any], symbol: str, book: dict[str, Any], bid
 
 
 
+def _desk_has(symbol: str) -> bool:
+    """The signals page is on this symbol, so it owns the order. Private does not send a second one."""
+    try:
+        text = Path("signals_open.txt").read_text(encoding="utf-8").split()
+        stamp = float(text[1])
+    except (OSError, ValueError, IndexError):
+        return False
+    return text[0] == symbol and (datetime.now(timezone.utc).timestamp() - stamp) < 20
+
+
+def _price_left(symbol: str, side: str, entry: float | None, stop: Any, bid: Any, ask: Any, targets: Any) -> bool:
+    """A new order is not opened once price has left the entry window. The working limit is the one that can move or become one market."""
+    from zeus3.v19.signals_engine import AUTO_STOP
+
+    if entry is None or side not in {"BUY", "SELL"}:
+        return True
+    try:
+        live = float(bid if side == "SELL" else ask)
+        window = float((AUTO_STOP.get(symbol) or (0.0, 0.0))[0] or 0.0)
+    except (TypeError, ValueError):
+        return True
+    if window <= 0 or live <= 0:
+        return False
+    if side == "SELL":
+        return live < float(entry) - window
+    return live > float(entry) + window
+
+
+def _write_live(event: str, symbol: str, row: dict[str, Any], ticket: str, clocks: dict[str, Any]) -> None:
+    """A real broker change. A shown row is not written here."""
+    from zeus3.v19.signals_engine import note_live, stop_kind_of
+
+    try:
+        entry = float(row.get("entry") or 0)
+        stop = float(row.get("stop") or 0)
+        target = float(row.get("target") or 0)
+        further = row.get("further")
+    except (TypeError, ValueError):
+        entry = stop = target = 0.0
+        further = None
+    risk = abs(entry - stop)
+    chart = str(row.get("chart") or row.get("switch") or "")
+    targets = [price for price in (target, further) if isinstance(price, (int, float)) and not isinstance(price, bool) and float(price) > 0]
+    note_live(
+        {
+            "event": event,
+            "who": "machine",
+            "symbol": symbol,
+            "chart": chart,
+            "side": row.get("side") or "",
+            "entry": entry or None,
+            "stop": stop or None,
+            "target": target or None,
+            "targets": targets,
+            "r": round(abs(target - entry) / risk, 2) if risk > 0 and target else None,
+            "ticket": ticket,
+            "order": event,
+            "switch": row.get("switch") or chart,
+            "stop_kind": stop_kind_of(symbol, chart, entry, stop),
+            "delta_5s": clocks.get("delta_5s"),
+            "delta_60s": clocks.get("delta_60s"),
+            "hit": clocks.get("hit"),
+            "note": "broker",
+        }
+    )
+
+
+def _watch_outcomes(cfg: dict[str, Any], symbol: str, positions: list[dict[str, Any]], bid: Any, ask: Any, book: dict[str, Any] | None) -> None:
+    """Fill, target, stop, or cancel. The first look only remembers what is already there."""
+    from zeus3.v19.signals_engine import who_hitting
+
+    slot = cfg.setdefault("watch", {})
+    prev = slot.get(symbol) if isinstance(slot.get(symbol), dict) else None
+    tags = {}
+    for row in _tags(cfg, symbol):
+        try:
+            tags[str(int(row.get("ticket") or 0))] = row
+        except (TypeError, ValueError):
+            continue
+    pending = {}
+    for row in _pending(cfg, symbol):
+        try:
+            pending[str(int(row.get("ticket") or 0))] = row
+        except (TypeError, ValueError):
+            continue
+    now: dict[str, dict[str, Any]] = {}
+    for pos in positions:
+        try:
+            ticket = str(int(pos.get("ticket") or 0))
+        except (TypeError, ValueError):
+            continue
+        if ticket == "0":
+            continue
+        tag = tags.get(ticket) or {}
+        now[ticket] = {
+            "kind": "position",
+            "side": str(pos.get("side") or tag.get("side") or ""),
+            "chart": str(tag.get("chart") or ""),
+            "entry": pos.get("price_open"),
+            "stop": pos.get("stop_loss") or tag.get("stop"),
+            "target": tag.get("first") or pos.get("take_profit"),
+            "further": tag.get("further"),
+            "switch": str(tag.get("chart") or ""),
+        }
+    for ticket, item in pending.items():
+        if ticket == "0" or ticket in now:
+            continue
+        now[ticket] = {
+            "kind": "limit",
+            "side": str(item.get("side") or ""),
+            "chart": str(item.get("chart") or ""),
+            "entry": item.get("entry"),
+            "stop": item.get("stop"),
+            "target": item.get("first") or item.get("target"),
+            "further": item.get("further"),
+            "switch": str(item.get("chart") or ""),
+        }
+    if not isinstance(prev, dict):
+        slot[symbol] = now
+        return
+    clocks = {
+        "delta_5s": (book or {}).get("delta_5s") if isinstance(book, dict) else None,
+        "delta_60s": (book or {}).get("delta_60s") if isinstance(book, dict) else None,
+        "hit": who_hitting(book),
+    }
+    fresh = [ticket for ticket, row in now.items() if ticket not in prev and row.get("kind") == "position"]
+    used: set[str] = set()
+    for ticket, old in prev.items():
+        if ticket in now:
+            if old.get("kind") == "limit" and now[ticket].get("kind") == "position":
+                _write_live("FILL", symbol, now[ticket], ticket, clocks)
+            continue
+        if old.get("kind") == "limit":
+            side = str(old.get("side") or "")
+            pair = next((item for item in fresh if item not in used and str(now[item].get("side") or "") == side), "")
+            if pair:
+                used.add(pair)
+                _write_live("FILL", symbol, now[pair], pair, clocks)
+            else:
+                _write_live("CANCEL", symbol, old, ticket, clocks)
+            continue
+        side = str(old.get("side") or "")
+        try:
+            live = float(bid if side == "BUY" else ask)
+            stop = float(old.get("stop") or 0)
+            first = float(old.get("target") or 0)
+            further = float(old.get("further") or 0)
+        except (TypeError, ValueError):
+            live = stop = first = further = 0.0
+        event = "CLOSED"
+        if side == "BUY" and stop > 0 and live <= stop:
+            event = "STOP"
+        elif side == "SELL" and stop > 0 and live >= stop:
+            event = "STOP"
+        elif side == "BUY" and further > first > 0 and live >= further:
+            event = "TP2"
+        elif side == "SELL" and 0 < further < first and live <= further:
+            event = "TP2"
+        elif side == "BUY" and first > 0 and live >= first:
+            event = "TP1"
+        elif side == "SELL" and first > 0 and live <= first:
+            event = "TP1"
+        _write_live(event, symbol, old, ticket, clocks)
+    slot[symbol] = now
+
+
 def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, risk_label: str, send: bool = True) -> None:
     from zeus3.v19.signals_page import _payload
 
@@ -2260,6 +2468,11 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         payload = _payload(symbol, "M1", host, scan=True)
     except Exception as exc:
         say(cfg, label + " could not be read. " + str(exc))
+        try:
+            bid, ask = link.quote(symbol)
+        except Exception:
+            bid, ask = None, None
+        _watch_outcomes(cfg, symbol, positions, bid, ask, None)
         return
     feed = payload.get("feed") or {}
     rows = list(payload.get("rows") or [])
@@ -2273,6 +2486,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     if feed.get("market") == "OPEN":
         _sweep(link, cfg, symbol, rows, min_stop, positions, spoken)
         _tend(link, cfg, symbol, depth, bid, ask, positions)
+    _watch_outcomes(cfg, symbol, positions, bid, ask, depth)
     if not send:
         return
     if cfg.get("vps"):
@@ -2288,6 +2502,8 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             return
     if feed.get("market") != "OPEN":
         say(cfg, label + " feed is " + str(feed.get("market") or "not open") + ".")
+        return
+    if _desk_has(symbol):
         return
     allowed = [name for name in ((cfg.get("symbol_rows") or {}).get(symbol) or []) if name in rows_for(symbol)]
     if not allowed:
@@ -2311,13 +2527,18 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         chart = str(candidate.get("chart") or "")
         if chart not in allowed:
             continue
-        if symbol == "BTCUSD" and chart == "UNFINISHED" and not candidate.get("tradeable"):
+        if symbol == "BTCUSD" and chart == "UNFINISHED" and not candidate.get("tradeable") and not candidate.get("chase_early"):
             continue
-        if chart in {"UNFINISHED", "INTERDAY", "RESPONSIVE", "EXTREME"} and chart in busy:
+        eaten = chart == "ICEBERG" and str(candidate.get("ice_order") or "") == "market"
+        if chart in LIMIT_ROWS and chart in busy:
+            continue
+        if chart in LIMIT_ROWS and not eaten and _price_left(symbol, str(candidate.get("side") or ""), signal_entry(candidate), candidate.get("risk_stop") or candidate.get("stop"), bid, ask, candidate.get("targets") or [candidate.get("target")]):
+            continue
+        if chart == "EXTREME" and not candidate.get("market_on") and _price_left(symbol, str(candidate.get("side") or ""), signal_entry(candidate), candidate.get("risk_stop") or candidate.get("stop"), bid, ask, candidate.get("targets") or [candidate.get("target")]):
             continue
         if not row_ok(candidate, min_stop):
             continue
-        if symbol == "XAUUSD" and chart in GOLD_CHASE and not _signal_closed(candidate):
+        if symbol == "XAUUSD" and chart in GOLD_CHASE and chart not in LIMIT_ROWS and not _signal_closed(candidate):
             continue
         mark = mark_of(candidate)
         if mark in done or mark in working:
@@ -2333,7 +2554,7 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     entry, stop, bank = levels
     side_name = str(row.get("side") or "")
     chart_name = str(row.get("chart") or "")
-    chase = symbol == "XAUUSD" and chart_name in GOLD_CHASE
+    chase = symbol == "XAUUSD" and chart_name in GOLD_CHASE and chart_name not in LIMIT_ROWS
     chase_targets: list[float] = []
     if chase:
         first_px = first_target(row)
@@ -2359,7 +2580,42 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
                         say(cfg, label + " " + chart_name.lower() + " is waiting. Price has not traded $0.50 toward the target.")
             return
     else:
-        kind, planned = order_plan(side_name, entry, stop, bid, ask)
+        from zeus3.v19.signals_engine import either_pays, who_hitting
+
+        flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
+        book = dict(depth)
+        book.setdefault("delta_5s", flow.get("delta_5s"))
+        book.setdefault("delta_60s", flow.get("delta_60s"))
+        hit = who_hitting(book)
+        agrees = (side_name == "BUY" and hit == "BUYERS") or (side_name == "SELL" and hit == "SELLERS")
+        targets: list[float] = []
+        for raw in list(row.get("targets") or []) + [row.get("target"), bank]:
+            try:
+                price = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if price > 0 and price not in targets:
+                targets.append(price)
+        try:
+            live = float(ask if side_name == "BUY" else bid)
+            pays = either_pays(side_name, live, float(stop), targets)
+        except (TypeError, ValueError):
+            pays = False
+        eaten = chart_name == "ICEBERG" and str(row.get("ice_order") or "") == "market"
+        if chart_name == "EXTREME" and row.get("market_on") and agrees and pays:
+            kind = "MARKET_BUY" if side_name == "BUY" else "MARKET_SELL"
+            planned = None
+        elif eaten:
+            if not (agrees and pays):
+                say(cfg, label + " iceberg was eaten. The market stays off until who is hitting agrees and 1.5R is still there.")
+                return
+            kind = "MARKET_BUY" if side_name == "BUY" else "MARKET_SELL"
+            planned = None
+        elif chart_name in LIMIT_ROWS or chart_name == "EXTREME":
+            kind = "BUY_LIMIT" if side_name == "BUY" else "SELL_LIMIT" if side_name == "SELL" else None
+            planned = float(entry) if kind else None
+        else:
+            kind, planned = order_plan(side_name, entry, stop, bid, ask)
         why = ""
     if kind is None:
         say(cfg, label + " is already through the stop. Nothing sent.")
@@ -2437,8 +2693,12 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
     shown = float(planned) if planned is not None else float(entry)
     say(cfg, word + " " + label + " " + str(row.get("side")) + " " + str(row.get("chart")) + " at " + format(shown, ".2f") + " risk " + risk_label)
     try:
-        from zeus3.v19.signals_engine import note_placed
+        from zeus3.v19.signals_engine import note_placed, stop_kind_of, who_hitting
 
+        flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
+        both = [first_px]
+        if further_px:
+            both.append(float(further_px))
         note_placed({
             "who": "machine",
             "symbol": symbol,
@@ -2447,7 +2707,16 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             "reason": row.get("reason"),
             "entry": entry,
             "stop": stop,
-            "target": bank,
+            "target": both[0] if both else bank,
+            "targets": both,
+            "ticket": ticket,
+            "order": word,
+            "switch": chart_name,
+            "stop_kind": stop_kind_of(symbol, str(row.get("chart") or chart_name), entry, stop),
+            "hit": who_hitting(flow),
+            "delta_5s": flow.get("delta_5s"),
+            "delta_60s": flow.get("delta_60s"),
+            "r": row.get("r"),
             "note": "ZEUS PRIVATE",
         })
     except Exception:
@@ -2575,6 +2844,15 @@ def view(host: Any) -> dict[str, Any]:
                 for row in link.positions(symbol):
                     row["name"] = SPECS[symbol][0]
                     positions.append(row)
+                for item in (cfg.get("pending") or {}).get(symbol) or []:
+                    positions.append({
+                        "name": SPECS[symbol][0],
+                        "symbol": symbol,
+                        "side": str(item.get("side") or "") + " LIMIT",
+                        "volume": "working",
+                        "profit": "placed",
+                        "protected": False,
+                    })
         except Exception as exc:
             route_error = route_error or str(exc)
     challenge = challenge_decision(cfg, bound)
@@ -2656,7 +2934,7 @@ td{padding:6px;border-top:1px solid #1a2c3c}
       <button id="armbtn" onclick="arm()">PRIVATE OFF</button>
       <button id="vpsbtn" onclick="toggleVps()">VPS OFF</button>
       <p class="muted" id="sierra">VPS is off. Turn it on only on the computer that stays on with Sierra.</p>
-      <p class="muted">Each symbol is listed. A row is sent only where that box is ticked. Nothing else is sent. It does not send another while that symbol is at the lots number. A limit counts only while MetaTrader still has that order. It does not send a second gold order of a row while that row is still open. The daily loss is the percent or the dollars from the New Zealand day open. Either one stops new orders and cancels working limits. Open tickets stay on their stop. Zero turns that part off. Nothing under 1.5R is sent. An unfinished gold wick under $1.70 is not sent. An unfinished gold wick from $1.70 to under $2 is sent with a $2 stop: half comes off halfway to the first target and the stop on the rest moves to +1R. An Interday or Responsive stop under $2 is not sent. Bitcoin will not take a stop under $20. Off sends nothing. Gold Unfinished, Interday, and Responsive, only when those boxes are ticked, enter after the signal minute has closed once price has traded $0.50 toward the target. The stop stays where it was set. A later price is still sent while the first target or the next one pays 1.5R from that price back to the stop. It is not sent once the first target or the stop has printed. Unfinished takes half off at the first target and moves the stop on the rest to the fill, unless the wick was under $2 and at least $1.70. Interday comes off at the first target. Gold Responsive is not banked at 1R. Once it has been 3R in favor, the stop moves to +1R and the target stays. Bitcoin Responsive and Bitcoin Interday use that same lock at 2R, and Bitcoin Interday still comes off at the first target. Bitcoin Unfinished is the Sierra price. When that box is ticked it is sent, one at a time, with the stop beyond the extreme and the order off at 90% of the first target. Gold's half-off and the $1.70 wick are not used. A missing Bitcoin unfinished price is not filled from a swing and is not sent.</p>
+      <p class="muted">Each symbol has its own switches. Gold unfinished on does not turn Bitcoin unfinished on. The seven autos are Unfinished, Sweep, Pullback, Extreme, Iceberg, Scalp, and Responsive. Off sends nothing on that symbol. A row that says it is not a trade is not sent. One working order: the old ticket has to cancel before a new one is sent, and if the cancel fails nothing new is sent. The stop is the further of the minimum and the candle next to the entry. Gold's $2 is that minimum, not the stop. The stop is not pulled back inside the wick. The first target or the second must still pay 1.5R from that stop, or there is no order. The third target is not used. A scalp whose stop is wider than its band is not a scalp. Unfinished is one limit while price is at the high or low. If that line moves, the old limit is cancelled and the new one is placed with the stop moved. A limit is not sent once price has left. Pullback is one limit with the trend. A rising day buys the low and does not sell it. A falling day sells the high. A balance day is not a pullback. No market and no chase. Extreme is one order. Its market stays off until who is hitting agrees and 1.5R is still there from the live price. Iceberg is one limit while the iceberg is there, and one market when it is eaten, only if who is hitting agrees and 1.5R remains. Responsive is one limit. A trend day keeps that fade off. The 5-second and 60-second clocks are written down. They do not decide. Who is hitting does. The page you are looking at owns that symbol for a few seconds so this book does not send a second ticket. Interday is still the gold row that can take the market after price has traded $0.50 toward the target, and only while 1.5R remains.</p>
       <label>TERMINALS</label>
       <div id="terms" class="muted">Looking for MetaTrader.</div>
       <label>SYMBOLS. TICK THE ROW THAT SYMBOL MAY TRADE.</label>
@@ -2812,7 +3090,7 @@ async function refresh(){
   const want=(state.choices||[]).map(p=>((((state.pick_by_symbol||{})[p.symbol])||state.pick_rows||[]).join(","))).join("|");
   if(document.getElementById("pairs").dataset.rows!==want){
     document.getElementById("pairs").dataset.rows=want;
-    const names={RESPONSIVE:"Responsive",PUSH:"Push",LEAVE:"Leave",EXTREME:"Extreme",UNFINISHED:"Unfinished",INTERDAY:"Interday",INTRADAY:"Intraday"};
+    const names={RESPONSIVE:"Responsive",PUSH:"Push",LEAVE:"Leave",EXTREME:"Extreme",UNFINISHED:"Unfinished",INTERDAY:"Interday",INTRADAY:"Intraday",SWEEP:"Sweep",PULLBACK:"Pullback",ICEBERG:"Iceberg",SCALP:"Scalp"};
     document.getElementById("pairs").innerHTML=(state.choices||[]).map(p=>{
       const on=new Set(((state.symbol_rows||{})[p.symbol])||[]);
       const rows=((state.pick_by_symbol||{})[p.symbol])||state.pick_rows||[];

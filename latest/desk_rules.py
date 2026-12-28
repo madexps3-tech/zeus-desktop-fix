@@ -68,14 +68,12 @@ _BUY_BLOCK = {
     "Wall above. Not a buy.",
     "Sell coming. Not an order yet.",
     "Price is chopping. Not a trade.",
-    "The 5-second and the 60-second do not agree.",
 }
 _SELL_BLOCK = {
     "Price is pushing up.",
     "Wall below. Not a sell.",
     "Buy coming. Not an order yet.",
     "Price is chopping. Not a trade.",
-    "The 5-second and the 60-second do not agree.",
 }
 
 
@@ -446,19 +444,32 @@ def _extreme(
         return engine._wait("EXTREME", "No live price. Not a trade.", market)
     mid = (float(bid) + float(ask)) / 2.0
     near = float(engine.AUTO_STOP.get(symbol, (0.0, 0.0))[0] or 0.0)
-    room = float(engine.RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
-    floor = room if room > 0 else near
+    if symbol == "XAUUSD":
+        near = max(near, float(engine.GOLD_MIN_STOP))
+    floor = near
     high = _price(book, "unfinished_high")
     low = _price(book, "unfinished_low")
     lock = _EXTREME_LOCK.get(symbol)
     if isinstance(lock, dict) and near > 0:
         level = float(lock["level"])
         side = str(lock["side"])
-        want = level - floor if side == "BUY" else level + floor
-        if floor > 0 and abs(float(lock.get("stop") or 0) - want) > 1e-8:
-            lock["stop"] = want
-            _EXTREME_LOCK[symbol] = lock
-        stop = float(lock["stop"])
+        neighbors = []
+        if isinstance(book, dict):
+            raw = book.get("_beside_low" if side == "BUY" else "_beside_high")
+            if isinstance(raw, list):
+                neighbors = list(raw)
+        stop, _widened = engine.structure_stop(symbol, side, float(level), float(level), neighbors)
+        old = float(lock.get("stop") or 0)
+        if side == "BUY":
+            stop = min(float(stop), float(level) - floor)
+            if old > 0 and old < float(stop):
+                stop = old
+        else:
+            stop = max(float(stop), float(level) + floor)
+            if old > float(stop):
+                stop = old
+        lock["stop"] = float(stop)
+        _EXTREME_LOCK[symbol] = lock
         failed = (side == "SELL" and mid > stop) or (side == "BUY" and mid < stop)
         left = (side == "SELL" and mid < level - near) or (side == "BUY" and mid > level + near)
         if failed:
@@ -498,24 +509,46 @@ def _extreme(
     side = str(lock["side"])
     level = float(lock["level"])
     entry = float(lock["entry"])
-    stop = float(lock["stop"])
+    neighbors = []
+    if isinstance(book, dict):
+        raw = book.get("_beside_low" if side == "BUY" else "_beside_high")
+        if isinstance(raw, list):
+            neighbors = list(raw)
+    stop, _widened = engine.structure_stop(symbol, side, float(level), float(level), neighbors)
+    old = float(lock.get("stop") or 0)
+    if side == "BUY":
+        stop = min(float(stop), float(level) - floor)
+        if old > 0 and old < float(stop):
+            stop = old
+    else:
+        stop = max(float(stop), float(level) + floor)
+        if old > float(stop):
+            stop = old
+    lock["stop"] = float(stop)
+    _EXTREME_LOCK[symbol] = lock
     risk = abs(entry - stop)
     chosen, nearest, _kind = engine._ahead_target(symbol, side, entry, risk, book)
     held = str((book or {}).get("_held_line") or "")
-    pushed = (side == "BUY" and held == "Price is pushing up.") or (
-        side == "SELL" and held == "Price is pushing down."
-    )
+    hit = engine.who_hitting(book if isinstance(book, dict) else None)
+    agrees = (side == "BUY" and hit == "BUYERS") or (side == "SELL" and hit == "SELLERS")
     view_line = book_line(engine.depth_state(symbol, book, bid, ask)) if isinstance(book, dict) else ""
     wall_line = "Wall below. Not a sell." if side == "SELL" else "Wall above. Not a buy."
     wall = held == wall_line or view_line == wall_line
     clocks = held == CLOCK_NOTE or view_line == CLOCK_NOTE
+    live = float(ask if side == "BUY" else bid)
+    ahead = []
+    if chosen is not None:
+        ahead.append(float(chosen))
+    if nearest is not None:
+        ahead.append(float(nearest))
+    pays = engine.either_pays(side, live, float(stop), ahead) if ahead else False
     button = chosen is not None
-    market_on = bool(pushed) and not wall and not clocks and button
+    market_on = bool(agrees) and not wall and button and pays
     shown = chosen if chosen is not None else nearest
-    text = "Limit at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is one floor past it. Auto does not send. The limit stays."
+    text = "One extreme order at the unfinished " + ("low." if side == "BUY" else "high.") + " The stop is the further of the minimum and the candle next to it."
     if chosen is None:
         if shown is None:
-            text += " The first target is under 1.5R. Not a trade."
+            text += " Neither target pays 1.5R. Not a trade."
         else:
             near_r = abs(float(shown) - entry) / risk if risk > 0 else 0.0
             text += (
@@ -523,16 +556,16 @@ def _extreme(
                 + format(round(float(shown), 5), ".5f")
                 + " "
                 + format(round(near_r, 2), ".2f")
-                + "R. The first target is under 1.5R. Not a trade."
+                + "R. Neither target pays 1.5R. Not a trade."
             )
     elif market_on:
-        text += " The book is pushing the same way. Market is on."
+        text += " Who is hitting agrees, and 1.5R is still there. One market."
     else:
-        text += " Market stays off until the book is pushing the same way."
+        text += " The limit stays. The market stays off until who is hitting agrees and 1.5R is still there."
     if wall:
         text += " " + wall_line
     elif clocks:
-        text += " " + CLOCK_NOTE
+        text += " The clocks do not agree. They do not decide."
     ratio = None if shown is None or risk <= 0 else round(abs(float(shown) - entry) / risk, 2)
     return {
         "chart": "EXTREME",
@@ -969,7 +1002,9 @@ def _agree(book: dict[str, Any] | None, side: str) -> bool:
 
 
 def _accepted_side(rows: list[dict[str, Any]], book: dict[str, Any] | None) -> str:
-    """The first close outside value, and only while the book agrees. The next bar is not a new price."""
+    """The first close outside value, and only while who is hitting agrees. The clocks do not decide."""
+    engine = _engine()
+    hit = engine.who_hitting(book)
     for row in rows:
         if str(row.get("chart") or "") != "LEAVE" or not row.get("button"):
             continue
@@ -977,7 +1012,9 @@ def _accepted_side(rows: list[dict[str, Any]], book: dict[str, Any] | None) -> s
         note = str(row.get("note") or "")
         if "left the value area" not in note or "Not a trade" in note:
             continue
-        if side in {"BUY", "SELL"} and _agree(book, side):
+        if side == "BUY" and hit == "BUYERS":
+            return side
+        if side == "SELL" and hit == "SELLERS":
             return side
     return ""
 
@@ -1372,8 +1409,25 @@ def log_desk(
                 "r": first_r,
                 "r2": second_r,
                 "day": fact.get("day"),
+                "width": fact.get("width"),
                 "button": button,
                 "why": str(row.get("note") or why or "").strip(),
+                "bid": fact.get("bid"),
+                "ask": fact.get("ask"),
+                "spread": fact.get("spread"),
+                "delta_5s": fact.get("delta_5s"),
+                "delta_60s": fact.get("delta_60s"),
+                "agree": fact.get("agree"),
+                "depth_rows": fact.get("depth_rows"),
+                "thick_bid": fact.get("thick_bid"),
+                "thick_bid_size": fact.get("thick_bid_size"),
+                "thick_ask": fact.get("thick_ask"),
+                "thick_ask_size": fact.get("thick_ask_size"),
+                "mbo": book_extra.get("mbo"),
+                "at_bid": book_extra.get("at_bid"),
+                "at_ask": book_extra.get("at_ask"),
+                "at_wall": book_extra.get("at_wall"),
+                "at_pulled": book_extra.get("at_pulled"),
                 "note": "The signal was shown. This is not a fill.",
             })
     if saw_book:
