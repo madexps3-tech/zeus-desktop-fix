@@ -814,6 +814,81 @@ async function finishLine(){
   }catch(err){setStatus("NOT SENT · "+err.message, 12000)}
   finally{fetch("/api/v19/signals/priority",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({active:false})}).catch(()=>{})}
 }
+function depthBook(){
+  const aligned=!!(data.ladder&&data.ladder.shown&&(data.ladder.levels||[]).length);
+  const src=aligned?data.ladder.levels:((data.depth_book&&data.depth_book.levels)||[]);
+  const bids=[], asks=[];
+  src.forEach(level=>{
+    const price=Number(level.price);
+    const bid=Number(level.bid_contracts)||0;
+    const ask=Number(level.ask_contracts)||0;
+    if(!isFinite(price)||price<=0) return;
+    if(bid>0) bids.push({price:price, size:bid});
+    if(ask>0) asks.push({price:price, size:ask});
+  });
+  bids.sort((a,b)=>b.price-a.price);
+  asks.sort((a,b)=>a.price-b.price);
+  const n=Math.max(bids.length, asks.length);
+  const rows=[];
+  for(let i=0;i<n;i++) rows.push({bid:bids[i]||null, ask:asks[i]||null});
+  return {rows:rows, aligned:aligned};
+}
+function bookSize(n){
+  if(!(n>0)) return "";
+  if(n>=100) return String(Math.round(n));
+  if(n>=10) return n.toFixed(1);
+  return String(Math.round(n*1000)/1000);
+}
+function paintDepth(ctx, book, x0, y0, x1, y1){
+  ctx.fillStyle="#070d14";
+  ctx.fillRect(x0, y0, x1-x0, y1-y0);
+  ctx.font="11px Consolas,monospace";
+  ctx.textAlign="left";
+  if(!book.rows.length){
+    ctx.fillStyle="#8ea3b8";
+    ctx.fillText("No ladder in the file.", x0+8, y0+18);
+    return;
+  }
+  ctx.fillStyle="#8ea3b8";
+  ctx.fillText((book.aligned?"BOOK":"FUTURES BOOK")+"  "+book.rows.length, x0+8, y0+14);
+  const top=y0+20, room=y1-top-14;
+  const rowH=Math.max(13, Math.min(16, room/Math.max(1, book.rows.length)));
+  const fit=Math.max(1, Math.floor(room/rowH));
+  const rows=book.rows.slice(0, fit);
+  let maxSize=1;
+  rows.forEach(row=>{ maxSize=Math.max(maxSize, row.bid?row.bid.size:0, row.ask?row.ask.size:0); });
+  const mid=(x0+x1)/2;
+  const barRoom=Math.max(28, mid-x0-86);
+  rows.forEach((row, i)=>{
+    const y=top+i*rowH;
+    const h=Math.max(9, rowH-2);
+    if(row.bid){
+      const w=Math.max(2, barRoom*row.bid.size/maxSize);
+      ctx.fillStyle="#1e7a45";
+      ctx.fillRect(mid-70-w, y, w, h);
+      ctx.fillStyle="#d7ffe8";
+      ctx.textAlign="right";
+      ctx.fillText(bookSize(row.bid.size), mid-74-w, y+h-2);
+      ctx.fillStyle="#67d6a3";
+      ctx.fillText(px(row.bid.price), mid-4, y+h-2);
+    }
+    if(row.ask){
+      const w=Math.max(2, barRoom*row.ask.size/maxSize);
+      ctx.fillStyle="#7a3038";
+      ctx.fillRect(mid+70, y, w, h);
+      ctx.fillStyle="#ef7f88";
+      ctx.textAlign="left";
+      ctx.fillText(px(row.ask.price), mid+6, y+h-2);
+      ctx.fillStyle="#ffd5d8";
+      ctx.fillText(bookSize(row.ask.size), mid+74+w, y+h-2);
+    }
+  });
+  ctx.textAlign="left";
+  if(book.rows.length>fit){
+    ctx.fillStyle="#8ea3b8";
+    ctx.fillText((book.rows.length-fit)+" more past the screen", x0+8, y1-4);
+  }
+}
 function paintQuote(){
   const q=(data&&data.quote)||{};
   const bid=Number(q.bid), ask=Number(q.ask);
@@ -827,7 +902,9 @@ function draw(){
   const cv=$("cv"), width=Math.max(700,(cv.parentElement.clientWidth||1100)-8);
   cv.width=width; cv.height=520;
   const ctx=cv.getContext("2d"), rows=windowRows();
-  const plotL=56, plotR=width-78, plotT=172, plotB=490;
+  const book=depthBook();
+  const bookW=book.rows.length?(width>=1180?360:280):0;
+  const plotL=56, plotR=width-78-bookW, plotT=172, plotB=490;
   ctx.clearRect(0,0,cv.width,cv.height);
   ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.font="12px Consolas,monospace";
@@ -999,39 +1076,6 @@ function draw(){
     ctx.setLineDash([]);
   }
   const ladder=(data.ladder&&data.ladder.shown)?data.ladder:{levels:[],icebergs:[]};
-  const ladderLevels=(ladder.levels||[]).filter(level=>{
-    const price=Number(level.price);
-    if(!isFinite(price)||price<lo||price>hi) return false;
-    return (Number(level.bid_contracts)||0)>0 || (Number(level.ask_contracts)||0)>0;
-  }).sort((a,b)=>Number(b.price)-Number(a.price));
-  const shown=[];
-  ladderLevels.forEach(level=>{
-    const yy=y(level.price);
-    const size=Math.max(Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
-    const last=shown[shown.length-1];
-    if(last && Math.abs(y(last.price)-yy)<2){
-      const lastSize=Math.max(Number(last.bid_contracts)||0, Number(last.ask_contracts)||0);
-      if(size>lastSize) shown[shown.length-1]=level;
-      return;
-    }
-    shown.push(level);
-  });
-  let ladderMax=1;
-  shown.forEach(level=>{
-    ladderMax=Math.max(ladderMax, Number(level.bid_contracts)||0, Number(level.ask_contracts)||0);
-  });
-  const hitPrice=Number(ladder.hit_price);
-  shown.forEach(level=>{
-    const yy=y(level.price);
-    const bidSize=Number(level.bid_contracts)||0, askSize=Number(level.ask_contracts)||0;
-    const hot=isFinite(hitPrice)&&Math.abs(level.price-hitPrice)<=Math.max((hi-lo)/400, 0.05);
-    const bidWide=Math.max(2, 86*bidSize/ladderMax);
-    const askWide=Math.max(2, 86*askSize/ladderMax);
-    ctx.fillStyle=hot?"#9ec9ff":"#3d6f99";
-    if(bidSize>0) ctx.fillRect(plotR-8-bidWide, yy-2, bidWide, hot?5:4);
-    ctx.fillStyle=hot?"#ffb0b6":"#8a4550";
-    if(askSize>0) ctx.fillRect(plotR-8-bidWide-askWide-2, yy-2, askWide, hot?5:4);
-  });
   function markBook(price, name, color){
     const level=Number(price);
     if(!isFinite(level)||level<=0||level<lo||level>hi) return;
@@ -1113,8 +1157,9 @@ function draw(){
     ctx.beginPath(); ctx.moveTo(cursor.x, plotT); ctx.lineTo(cursor.x, plotB); ctx.stroke();
     ctx.setLineDash([]);
     const label=px(price);
-    ctx.fillStyle="#102033"; ctx.fillRect(plotR+2, cursor.y-9, 74, 18);
-    ctx.fillStyle="#e9c66b"; ctx.fillText(label, plotR+6, cursor.y+4);
+    const tagX=bookW?plotR-78:plotR+2;
+    ctx.fillStyle="#102033"; ctx.fillRect(tagX, cursor.y-9, 74, 18);
+    ctx.fillStyle="#e9c66b"; ctx.fillText(label, tagX+4, cursor.y+4);
     if(bar){
       const when=localWhen(bar.time);
       const info=when+"   O "+px(bar.open)+"  H "+px(bar.high)+"  L "+px(bar.low)+"  C "+px(bar.close);
@@ -1122,6 +1167,7 @@ function draw(){
     }
   }
   paintTickets(ctx, y, lo, hi, plotL, plotR);
+  if(bookW) paintDepth(ctx, book, plotR+70, plotT, width-8, plotB);
   paintQuote();
 }
 function researchLine(title, book){
@@ -1651,7 +1697,7 @@ function paint(){
     <div>ICEBERG</div><b>${f.iceberg_price!=null?("YES · "+f.iceberg_side+" "+f.iceberg_price):(f.iceberg?"YES · no price":"no")}</b>
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
-    <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||"")))}</div>
+    <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(((data.depth_book&&data.depth_book.levels)||[]).length?"The futures book is on the chart. It is not this quote.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))))}</div>
     <div class="muted">${f.note||""}</div>`;
   const stateBox=$("statetape");
   if(stateBox){
