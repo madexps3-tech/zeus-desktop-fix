@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/4b8700c49eb00697bb3c4850049ea4164ee6be1f/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@4b8700c49eb00697bb3c4850049ea4164ee6be1f/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/f53e603ad60e33bd5bd00a4d27bd7257a17c1d6c/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@f53e603ad60e33bd5bd00a4d27bd7257a17c1d6c/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying 4b8700c. Each symbol keeps its own stop floor. Bitcoin sweep and pullback stay at 50. A rising day buys the low.
+echo Copying f53e603. The chart loads. Each symbol keeps its own stop floor. Bitcoin sweep and pullback stay at 50.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
