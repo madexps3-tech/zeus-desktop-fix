@@ -177,10 +177,38 @@ static void WriteDepth(FILE* file, SCStudyInterfaceRef sc)
         if (qty <= 0.0) continue;
         book[sc.Round(entry.AdjustedPrice / tick)].second += qty;
     }
+    if (static_cast<int>(book.size()) < 20)
+    {
+        double mid = 0.0;
+        if (sc.Bid > 0.0 && sc.Ask > 0.0) mid = (sc.Bid + sc.Ask) * 0.5;
+        else if (sc.ArraySize > 0) mid = sc.Close[sc.ArraySize - 1];
+        if (mid > 0.0)
+        {
+            const int center = sc.Round(mid / tick);
+            const int kScanOrders = 64;
+            n_ACSIL::s_MarketOrderData scanOrders[kScanOrders];
+            for (int offset = -120; offset <= 120; ++offset)
+            {
+                const int priceTick = center + offset;
+                std::pair<double, double>& cell = book[priceTick];
+                if (cell.first <= 0.0)
+                {
+                    const int found = sc.GetBidMarketLimitOrdersForPrice(priceTick, kScanOrders, scanOrders);
+                    for (int i = 0; i < found; ++i) cell.first += scanOrders[i].OrderQuantity;
+                }
+                if (cell.second <= 0.0)
+                {
+                    const int found = sc.GetAskMarketLimitOrdersForPrice(priceTick, kScanOrders, scanOrders);
+                    for (int i = 0; i < found; ++i) cell.second += scanOrders[i].OrderQuantity;
+                }
+            }
+        }
+    }
     std::fprintf(file, "\"depth\":[");
     int written = 0;
     for (const auto& item : book)
     {
+        if (item.second.first <= 0.0 && item.second.second <= 0.0) continue;
         if (written > 0) std::fprintf(file, ",");
         const double price = static_cast<double>(item.first) * tick;
         std::fprintf(file, "{\"price\":%.10g,\"bid_contracts\":%.10g,\"ask_contracts\":%.10g}", price, item.second.first, item.second.second);
