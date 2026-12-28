@@ -2,7 +2,7 @@
 setlocal EnableExtensions EnableDelayedExpansion
 title ZEUS
 echo.
-echo ZEUS. This file copies the page, then opens the window.
+echo ZEUS. This file copies the checked page, then opens the window.
 echo It uses the MetaTrader that is already open, on any broker.
 echo It does not send an order by itself.
 echo.
@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/caed8ce43a54d4a875e9c3cc4ac0919b1b51921a/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@caed8ce43a54d4a875e9c3cc4ac0919b1b51921a/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/4b8700c49eb00697bb3c4850049ea4164ee6be1f/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@4b8700c49eb00697bb3c4850049ea4164ee6be1f/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying the page.
+echo Copying 4b8700c. Each symbol keeps its own stop floor. Bitcoin sweep and pullback stay at 50. A rising day buys the low.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
@@ -45,20 +45,19 @@ call :get signals_engine.py "%CD%\src\zeus3\v19\signals_engine.py"
 if errorlevel 1 goto downfail
 call :get signals_page.py "%CD%\src\zeus3\v19\signals_page.py"
 if errorlevel 1 goto downfail
-call :get web.py "%CD%\src\zeus3\v19\web.py"
+call :get private_book.py "%CD%\src\zeus3\v19\private_book.py"
 if errorlevel 1 goto downfail
 call :get mbo_book.py "%CD%\src\gold_shadow\mbo_book.py"
 if errorlevel 1 goto downfail
 call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
 if errorlevel 1 goto downfail
-call :get telegram_alert.py "%CD%\src\zeus3\v19\telegram_alert.py"
-if errorlevel 1 goto downfail
-call :get zeus_desktop.py "%CD%\zeus_desktop.py"
-if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); desk=(root/'src'/'zeus3'/'v19'/'desk_rules.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; assert 'def daily_range_factor' in engine; assert 'let leaveJob' in page; assert 'def _only' in desk; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); private=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'def stop_floor' in engine; assert 'return 20.0, 50.0' in engine; assert 'Rising day. The pullback buys the low. It does not sell.' in engine; assert 'Balance day. Pullback is only with the trend.' in engine; assert 'def stop_kind_of' in engine; assert 'stop_kind_of' in private; assert 'Pullback is one limit with the trend' in private; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+timeout /t 2 /nobreak >nul
+echo Starting ZEUS. Leave the ZEUS Server window open.
 if exist "%CD%\zeus_probe.py" (
   echo Finding MetaTrader.
   "%PY%" "%CD%\zeus_probe.py"
@@ -71,10 +70,6 @@ echo Opening MetaTrader.
 powershell -NoProfile -Command "Start-Process -FilePath $env:ZEUS3_MT5_TERMINAL_PATH"
 timeout /t 12 /nobreak >nul
 :mt5ready
-echo Restarting ZEUS so this page is the one that runs.
-powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-timeout /t 2 /nobreak >nul
-echo Starting ZEUS. Leave the ZEUS Server window open.
 start "ZEUS Server" /D "%CD%" "%PY%" -u -m zeus3.v19.web
 if not exist "%CD%\zeus_desktop.py" goto nodesktop
 echo Opening the ZEUS window.
@@ -110,6 +105,6 @@ pause
 exit /b 2
 :badpages
 echo.
-echo The copied page is not the new one. The server was not started.
+echo The copied page is not the checked one. The server was not started.
 pause
 exit /b 2
