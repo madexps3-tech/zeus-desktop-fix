@@ -558,26 +558,11 @@ async function toggleAuto(pair, name, on){
     setStatus("SWITCH NOT SAVED · "+e.message, 8000);
   }
 }
-function tradeOn(){
-  if(autoOn(arguments[0]||"")) return true;
+function tradeOn(name){
+  const seven=["UNFINISHED","SWEEP","PULLBACK","EXTREME","ICEBERG","SCALP","RESPONSIVE"];
+  if(seven.indexOf(name)>=0) return autoOn(name);
   const rows=((data&&data.symbol_rows)||{})[symbol]||[];
-  if(rows.length) return true;
-  const allowed=(data&&data.trade_symbols)||[];
-  return allowed.indexOf(symbol)>=0;
-}
-async function toggleSymbol(name){
-  const allowed=(data&&data.trade_symbols)||[];
-  const on=allowed.indexOf(name)<0;
-  try{
-    const r=await fetch("/api/v19/signals/symbols",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:name,on:on})});
-    const j=await r.json();
-    if(!r.ok||!j.ok)throw Error(j.message||"the symbol was not saved");
-    if(data) data.trade_symbols=j.symbols||[];
-    paint();
-    armSwitches();
-  }catch(e){
-    setStatus("SYMBOL NOT SAVED · "+e.message, 8000);
-  }
+  return rows.length>0;
 }
 function autoOn(name){
   const rows=((data&&data.symbol_rows)||{})[symbol]||[];
@@ -1619,12 +1604,7 @@ function paintPlay(){
     }).join(" ");
     return "<div style='margin-top:6px'><b>"+pair[1]+"</b> "+bits+"</div>";
   }).join("");
-  const allowed=(data&&data.trade_symbols)||[];
-  const symbolButtons=PAIRS.map(function(pair){
-    const onNow=allowed.indexOf(pair[0])>=0;
-    return "<button type='button' data-on='"+(onNow?"1":"0")+"' onclick=\"toggleSymbol('"+pair[0]+"')\">"+pair[1]+" "+(onNow?"ON":"OFF")+"</button>";
-  }).join(" ");
-  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+symbolButtons+"</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
 }
 function paint(){
   paintMood();
@@ -2423,7 +2403,7 @@ async function leaveTick(){
   finally{if(leaveJob) leaveJob.busy=false;}
 }
 async function trade(chartName, mode){
-  if(!tradeOn()){setStatus("NOT SENT · tick this symbol first. Looking at it does not send it.", 8000);return}
+  if(!tradeOn(chartName)){setStatus("NOT SENT · that switch is off.", 8000);return}
   // the click sends the row on the screen
   if(chartName==="SWEEP"){
     if(mode!=="AUTO"&&mode!=="LIMIT"){setStatus("NOT SENT · the sweep is a limit. No market and no chase.", 8000);return}
@@ -6298,7 +6278,8 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
             continue
         remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
         open_risk += float(remembered.get("risk_usd") or risk_usd)
-    chosen_symbols = [name for name in cfg.get("symbols") or [] if name in PAIRS and name in set(trade_symbols())]
+    rows_on = cfg.get("symbol_rows") if isinstance(cfg.get("symbol_rows"), dict) else {}
+    chosen_symbols = [name for name in cfg.get("symbols") or [] if name in PAIRS and rows_on.get(name)]
     if not chosen_symbols:
         _auto_say(cfg, "Auto is on. No symbol is selected.")
         return
