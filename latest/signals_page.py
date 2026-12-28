@@ -591,7 +591,7 @@ function armSwitches(){
     if(extreme.market_on===true&&bookAgrees(extreme.side)&&pays){
       const key="EXTREME|"+symbol+"|"+extreme.side+"|MARKET|"+extreme.entry+"|"+extreme.stop;
       if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
-    }else if(where==="at"&&extreme.market_on!==true){
+    }else if(extreme.market_on!==true){
       const key="EXTREME|"+symbol+"|"+extreme.side+"|LIMIT|"+extreme.entry+"|"+extreme.stop;
       if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","LIMIT");}
     }
@@ -603,10 +603,11 @@ function armSwitches(){
     const bid=Number(quote.bid), ask=Number(quote.ask);
     const live=unfinished.side==="SELL"?bid:ask;
     const pad=Math.abs(ask-bid)||0;
-    const at=ident>0&&live>0&&live<=ident+pad&&live>=ident-pad;
+    const where=chasePlace(unfinished.side, live, ident, pad);
     const key="UNFINISHED|"+symbol+"|"+unfinished.side;
     window._switchSent=window._switchSent||{};
-    if(at&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
+    const place=unfinished.chase_early?where==="at":where!=="wrong";
+    if(place&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
   }
   const responsive=((data&&data.rows)||[]).find(r=>r.chart==="RESPONSIVE");
   if(autoOn("RESPONSIVE")&&responsive&&responsive.button===true&&(responsive.side==="BUY"||responsive.side==="SELL")){
@@ -617,7 +618,7 @@ function armSwitches(){
     const where=chasePlace(responsive.side, live, Number(responsive.limit_entry!=null?responsive.limit_entry:responsive.entry), spread);
     const key="RESPONSIVE|"+symbol+"|"+responsive.side+"|"+responsive.entry+"|"+responsive.stop;
     window._switchSent=window._switchSent||{};
-    if(where==="at"&&!window._switchSent[key]){window._switchSent[key]=1; trade("RESPONSIVE","LIMIT");}
+    if(where!=="wrong"&&!window._switchSent[key]){window._switchSent[key]=1; trade("RESPONSIVE","LIMIT");}
   }
   const iceberg=((data&&data.rows)||[]).find(r=>r.chart==="ICEBERG");
   if(autoOn("ICEBERG")&&iceberg&&iceberg.button===true&&(iceberg.side==="BUY"||iceberg.side==="SELL")){
@@ -645,7 +646,7 @@ function armSwitches(){
     const where=chasePlace(scalp.side, live, entry, spread);
     const key="SCALP|"+symbol+"|"+scalp.side+"|"+scalp.entry+"|"+scalp.stop;
     window._switchSent=window._switchSent||{};
-    if(where==="at"&&!window._switchSent[key]){window._switchSent[key]=1; trade("SCALP","LIMIT");}
+    if(where!=="wrong"&&!window._switchSent[key]){window._switchSent[key]=1; trade("SCALP","LIMIT");}
   }
 }
 async function toggleIce(){
@@ -1886,54 +1887,22 @@ async function chaseTick(){
     }
     return;
   }
-  if(where!=="at" && !(job.tickets||[]).length) return;
-  if(job.early&&where==="at"&&!job.crossed){
-    if(!job.told){job.told=true; setStatus("CHASE is on "+job.original+". Nothing is sent until price trades back through it.", 12000)}
-    return;
-  }
-  if(where==="at"){
-    if((job.tickets||[]).length) return;
+  if(!(job.tickets||[]).length){
+    if(job.early&&where!=="at") return;
     if(job.side==="SELL"&&!(job.stop>job.original&&job.first<job.original)) return;
     if(job.side==="BUY"&&!(job.stop<job.original&&job.first>job.original)) return;
     if(!chasePays(job.side, job.original, job.stop, job.targets)){
       setStatus("CHASE · neither target pays 1.5R from this stop. No limit.", 12000);
       return;
     }
+    job.crossed=true;
     job.placing=true;
     job.phase="limit";
     const ok=await sendChaseOrders(job, true, job.original);
     job.placing=false;
     if(!ok) job.phase="armed";
-    else setStatus("CHASE · limit is working at "+job.original+". One market if price leaves and the book agrees.", 12000);
-    return;
+    else setStatus("CHASE · limit is working at "+job.original+".", 12000);
   }
-  if(!bookAgrees(job.side)){
-    if((job.tickets||[]).length){
-      const cancelled=await cancelChaseTickets(job);
-      if(!cancelled){setStatus("CHASE · the limit is still working. The market was not sent.", 12000); return}
-      job.tickets=[];
-      setStatus("CHASE · price left and the book does not agree. The limit is off. No market.", 12000);
-    }
-    return;
-  }
-  if(!chasePays(job.side, live, job.stop, job.targets)){job.phase="done"; await finishChase("CHASE · cancelled. Under 1.5R. No market.");return}
-  if((job.tickets||[]).some(item=>!(item.ticket>0))){
-    if(!job.warned){job.warned=true; setStatus("CHASE is still on "+job.original+". Its limit ticket did not come back, so the market was not sent.", 12000)}
-    return;
-  }
-  job.phase="market";
-  if((job.tickets||[]).length){
-    const cancelled=await cancelChaseTickets(job);
-    if(!cancelled){
-      job.phase="armed";
-      setStatus("CHASE · the limit is still working. The market was not sent.", 12000);
-      return;
-    }
-  }
-  job.tickets=[];
-  const sent=await sendChaseOrders(job, false, live);
-  chaseJob=null;
-  if(!sent) setStatus("CHASE · the market was not accepted. It does not send a second one.", 12000);
 }
 async function runChase(row, sentKey){
   if(window._chaseLock||chaseJob){setStatus("NOT SENT · a chase is already working.", 8000);return}
@@ -1951,8 +1920,12 @@ async function runChase(row, sentKey){
   if(!(first>0)){setStatus("NOT SENT · no target ahead of the unfinished price.", 8000);return}
   if(chasePrinted(side, live, first)){setStatus("NOT SENT · the first target has printed.", 8000);return}
   const whereNow=chasePlace(side, live, original, spread);
-  if(whereNow!=="at"){
-    setStatus(chasePays(side, live, stop, targets)?"NOT SENT · the limit is only placed while price is at the unfinished price.":"NOT SENT · price has left and neither target pays 1.5R. No limit.", 8000);
+  if(row.chase_early&&whereNow!=="at"){
+    setStatus("NOT SENT · the unfinished limit waits until price is at the line.", 8000);
+    return;
+  }
+  if(!row.chase_early&&whereNow==="wrong"){
+    setStatus("NOT SENT · price is already through the unfinished price.", 8000);
     return;
   }
   const before={};

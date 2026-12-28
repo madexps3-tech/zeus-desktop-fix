@@ -2303,21 +2303,39 @@ def _desk_has(symbol: str) -> bool:
 
 
 def _price_left(symbol: str, side: str, entry: float | None, stop: Any, bid: Any, ask: Any, targets: Any) -> bool:
-    """A new order is not opened once price has left the entry window. The working limit is the one that can move or become one market."""
-    from zeus3.v19.signals_engine import AUTO_STOP
-
+    """Do not open a limit that is already dead. Price still on the way to the limit is the order."""
     if entry is None or side not in {"BUY", "SELL"}:
         return True
     try:
         live = float(bid if side == "SELL" else ask)
-        window = float((AUTO_STOP.get(symbol) or (0.0, 0.0))[0] or 0.0)
+        entry_f = float(entry)
     except (TypeError, ValueError):
         return True
-    if window <= 0 or live <= 0:
+    if live <= 0 or entry_f <= 0:
+        return True
+    try:
+        stop_f = float(stop) if stop not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        stop_f = 0.0
+    if stop_f > 0 and ((side == "BUY" and live <= stop_f) or (side == "SELL" and live >= stop_f)):
+        return True
+    first = None
+    for raw in list(targets or []):
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if price <= 0:
+            continue
+        if side == "BUY" and price > entry_f and (first is None or price < first):
+            first = price
+        if side == "SELL" and price < entry_f and (first is None or price > first):
+            first = price
+    if first is None:
         return False
-    if side == "SELL":
-        return live < float(entry) - window
-    return live > float(entry) + window
+    if side == "BUY":
+        return live >= first
+    return live <= first
 
 
 def _write_live(event: str, symbol: str, row: dict[str, Any], ticket: str, clocks: dict[str, Any]) -> None:
