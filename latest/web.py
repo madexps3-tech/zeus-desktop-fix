@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import os
 import hashlib
 from pathlib import Path
+import socket
 import threading
 from time import monotonic
 import webbrowser
@@ -2155,19 +2156,43 @@ def main() -> int:
     print(f"MT5 terminal: {runtime.worker.config.terminal_path}")
     print(f"Mapped markets: {len(mapped)}")
     print("Market-data rest: 0.25s")
-    print(f"V1.9 URL: http://{args.host}:{args.port}/")
-    print("Press Ctrl+C to stop.")
+    bound = None
+    chosen = args.port
+    last_bind: OSError | None = None
+    for port in range(int(args.port), int(args.port) + 8):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((args.host, port))
+            sock.listen(128)
+        except OSError as exc:
+            last_bind = exc
+            sock.close()
+            print(f"Port {port} was not taken. {exc}")
+            continue
+        bound = sock
+        chosen = port
+        break
+    if bound is None:
+        print("ZEUS could not take a port. The window cannot open.")
+        if last_bind is not None:
+            print(last_bind)
+        return 4
+    Path("zeus_port.txt").write_text(str(chosen), encoding="utf-8")
+    print(f"Listening on http://{args.host}:{chosen}/v19/private")
+    print("The window can open now.")
 
     if args.open_browser:
         threading.Timer(
             1.0,
-            lambda: webbrowser.open(f"http://{args.host}:{args.port}/"),
+            lambda: webbrowser.open(f"http://{args.host}:{chosen}/v19/private"),
         ).start()
 
     web.run_app(
         V19WebApp(runtime).application(),
-        host=args.host,
-        port=args.port,
+        sock=bound,
+        host=None,
+        port=None,
         print=None,
         handle_signals=True,
     )
