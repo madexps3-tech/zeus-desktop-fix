@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/55be6759a0f7d3cfd9ad2dcdd67f7d9a99d5b8b5/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@55be6759a0f7d3cfd9ad2dcdd67f7d9a99d5b8b5/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/d50d89de1263a7ef8ed7e1c56c84c5dbbb2df717/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@d50d89de1263a7ef8ed7e1c56c84c5dbbb2df717/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying 55be675. A valid limit is placed. It is not refused because price is still on the way to it.
+echo Copying the page. The server takes the port before the window opens.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
@@ -47,12 +47,16 @@ call :get signals_page.py "%CD%\src\zeus3\v19\signals_page.py"
 if errorlevel 1 goto downfail
 call :get private_book.py "%CD%\src\zeus3\v19\private_book.py"
 if errorlevel 1 goto downfail
+call :get web.py "%CD%\src\zeus3\v19\web.py"
+if errorlevel 1 goto downfail
+call :get zeus_desktop.py "%CD%\zeus_desktop.py"
+if errorlevel 1 goto downfail
 call :get mbo_book.py "%CD%\src\gold_shadow\mbo_book.py"
 if errorlevel 1 goto downfail
 call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); private=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'def stop_floor' in engine; assert 'return 20.0, 50.0' in engine; assert 'Rising day. The pullback buys the low. It does not sell.' in engine; assert 'Balance day. Pullback is only with the trend.' in engine; assert 'def stop_kind_of' in engine; assert 'stop_kind_of' in private; assert 'Pullback is one limit with the trend' in private; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'zeus3'/'v19'/'web.py', root/'zeus_desktop.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); private=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); desk=(root/'zeus_desktop.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'def stop_floor' in engine; assert 'return 20.0, 50.0' in engine; assert 'Rising day. The pullback buys the low. It does not sell.' in engine; assert 'Balance day. Pullback is only with the trend.' in engine; assert 'def stop_kind_of' in engine; assert 'stop_kind_of' in private; assert 'Pullback is one limit with the trend' in private; assert 'zeus_port.txt' in page; assert 'The server has not taken a port yet' in desk; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*zeus3.v19.web*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
