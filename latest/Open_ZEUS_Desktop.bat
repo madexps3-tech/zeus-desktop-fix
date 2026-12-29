@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/2e628c71247065742d5d27e96fb0a54f18728b72/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@2e628c71247065742d5d27e96fb0a54f18728b72/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/bcb8d923b9368f30b9c1d3f4f89fb5e8e28f9a3d/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@bcb8d923b9368f30b9c1d3f4f89fb5e8e28f9a3d/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying 2e628c7. Switches that are on send even when that symbol is not on the screen. The risk is the one shown on the signal page.
+echo Copying bcb8d92. A Nasdaq gap under 400 points is moved onto the quote. The book is not left on the futures price.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
@@ -56,7 +56,7 @@ if errorlevel 1 goto downfail
 call :get zeus_desktop.py "%CD%\zeus_desktop.py"
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; assert 'def daily_range_factor' in engine; assert 'let leaveJob' in page; assert 'function sweepPays' in page; assert 'def _switch_pass' in page; assert 'No risk is set on the signal page' in page; assert '/api/v19/signals/risk' in web; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; assert 'def daily_range_factor' in engine; assert 'let leaveJob' in page; assert 'function sweepPays' in page; assert 'def _switch_pass' in page; assert 'No risk is set on the signal page' in page; assert '400.0' in engine; assert '/api/v19/signals/risk' in web; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
 if exist "%CD%\zeus_probe.py" (
