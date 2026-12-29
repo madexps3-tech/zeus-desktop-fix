@@ -2207,6 +2207,9 @@ def main() -> int:
     print(f"MT5 terminal: {runtime.worker.config.terminal_path}")
     print(f"Mapped markets: {len(mapped)}")
     print("Market-data rest: 0.25s")
+    print("Loading the desk. The window waits for this.")
+    from zeus3.v19.signals_page import render_signals_page
+    render_signals_page()
     bound = None
     chosen = args.port
     last_bind: OSError | None = None
@@ -2230,7 +2233,7 @@ def main() -> int:
             print(last_bind)
         return 4
     Path("zeus_port.txt").write_text(str(chosen), encoding="utf-8")
-    print(f"Listening on http://{args.host}:{chosen}/v19/private")
+    print(f"Listening on http://{args.host}:{chosen}/v19/signals")
     print("The window can open now.")
 
     if args.open_browser:

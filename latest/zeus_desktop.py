@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import socket
 import sys
 import time
 import urllib.request
@@ -25,9 +24,10 @@ def _page(port: int) -> str:
 
 def _page_is_up(port: int) -> bool:
     try:
-        with urllib.request.urlopen(_page(port), timeout=4) as response:
+        with urllib.request.urlopen(_page(port), timeout=25) as response:
             body = response.read(300)
-    except Exception:
+    except Exception as exc:
+        print("The page did not answer. " + type(exc).__name__ + ": " + str(exc), flush=True)
         return False
     return b"html" in body.lower()
 
@@ -38,25 +38,12 @@ def wait_until_up(timeout: float = 180.0) -> int | None:
     next_note = time.time() + 10
     while time.time() < deadline:
         port = _port() or 8783
-        sock = socket.socket()
-        sock.settimeout(1)
-        listening = False
-        try:
-            sock.connect(("127.0.0.1", port))
-            listening = True
-        except OSError:
-            listening = False
-        finally:
-            sock.close()
-        if listening and _page_is_up(port):
+        if _page_is_up(port):
             return port
         if time.time() >= next_note:
-            if not listening:
-                print("Still waiting. The server has not taken a port yet.", flush=True)
-            else:
-                print("The port is open. The page has not answered yet.", flush=True)
-            next_note = time.time() + 15
-        time.sleep(0.4)
+            print("Still waiting for the page.", flush=True)
+            next_note = time.time() + 20
+        time.sleep(1)
     print("ZEUS did not put the page up. Leave the ZEUS Server window open and read its last line.")
     return None
 
