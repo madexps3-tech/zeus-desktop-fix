@@ -544,7 +544,8 @@ async function submitOrder(body){
   const ok=r.ok&&j.ok!==false&&ex.submitted!==false&&j.submitted!==false;
   const nested=(broker.result||broker.broker_result)||{};
   const ticket=Number(broker.order_id||broker.order||nested.order_id||nested.order||ex.order||j.order||0);
-  return {ok:ok, ticket:ticket>0?ticket:0, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
+  const volume=Number(ex.volume||(ex.plan&&ex.plan.volume)||(broker.volume)||0);
+  return {ok:ok, ticket:ticket>0?ticket:0, volume:volume>0?volume:null, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
 }
 async function toggleAuto(pair, name, on){
   try{
@@ -1946,7 +1947,7 @@ async function sendChaseOrders(job, limit, price){
         if(limit) job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
         const sentKeys=window._sentKeys||(window._sentKeys={});
         sentKeys[job.key]=true;
-        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"UNFINISHED",side:job.side,reason:job.reason,entry:limit?job.original:price,stop:job.stop,target:job.first,time:""})}).catch(()=>{});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"UNFINISHED",side:job.side,reason:job.reason,entry:limit?job.original:price,stop:job.stop,target:job.first,time:"",ticket:sent.ticket||0,lot:sent.volume,order:limit?"LIMIT":"MARKET"})}).catch(()=>{});
       }
     }
     if(home) await usePath(home);
@@ -2123,7 +2124,7 @@ async function pullSend(job){
       if(sent.ok){
         any=true;
         job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
-        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"PULLBACK",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"PULLBACK",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,time:"",ticket:sent.ticket||0,lot:sent.volume,order:"LIMIT"})}).catch(()=>{});
       }
     }
     if(home) await usePath(home);
@@ -2266,7 +2267,7 @@ async function sweepSend(job, market){
       if(sent.ok){
         any=true;
         if(!market) job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
-        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"SWEEP",side:job.side,reason:job.reason,entry:market?null:job.entry,stop:job.stop,target:job.target,time:""})}).catch(()=>{});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:"SWEEP",side:job.side,reason:job.reason,entry:market?null:job.entry,stop:job.stop,target:job.target,time:"",ticket:sent.ticket||0,lot:sent.volume,order:market?"MARKET":"LIMIT"})}).catch(()=>{});
       }
     }
     if(home) await usePath(home);
@@ -2614,7 +2615,7 @@ async function trade(chartName, mode){
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
       if(sent.ok){
         sentKeys[sentKey]=true;
-        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time})}).catch(()=>{});
+        fetch("/api/v19/signals/taken",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time,ticket:sent.ticket||0,lot:sent.volume,order:limit?"LIMIT":"MARKET",targets:snap?null:(row&&row.targets)})}).catch(()=>{});
         if(chartName==="LEAVE"&&!leaveJob){
           const flow=(data&&data.flow)||{};
           const edge=side==="BUY"?Number(flow.vah):Number(flow.val);
@@ -2933,7 +2934,7 @@ function positionBox(list){
     const guide=p.manage_line||ticketGuide(p);
     return `<tr>
       <td>${p.symbol||""}</td>
-      <td>${p.ticket}</td>
+      <td>${p.row ? (p.row + " " + p.ticket) : p.ticket}</td>
       <td class="${p.side==="BUY"?"good":"bad"}">${p.side}</td>
       <td>${p.volume}</td>
       <td>${p.price_open}</td>
@@ -3530,6 +3531,56 @@ def _protect_quick(host: Any, symbol: str, positions: list[dict[str, Any]], rows
             continue
 
 
+def _close_from_broker(host: Any, ticket: int) -> dict[str, Any] | None:
+    """The broker's close. No price here means the line does not invent one."""
+    mt5 = _execution_mt5(host)
+    if mt5 is None or not hasattr(mt5, "history_deals_get"):
+        return None
+    deals = None
+    try:
+        deals = mt5.history_deals_get(position=int(ticket))
+    except TypeError:
+        try:
+            from datetime import datetime, timedelta
+
+            deals = mt5.history_deals_get(datetime.now() - timedelta(days=5), datetime.now())
+        except Exception:
+            return None
+    except Exception:
+        return None
+    if not deals:
+        return None
+    matched = []
+    for deal in deals:
+        try:
+            position_id = int(getattr(deal, "position_id", 0) or getattr(deal, "position", 0) or 0)
+        except (TypeError, ValueError):
+            position_id = 0
+        if position_id == int(ticket) or position_id == 0:
+            matched.append(deal)
+    rows = matched or list(deals)
+    out = [deal for deal in rows if int(getattr(deal, "entry", -1) or -1) == 1]
+    deal = (out or rows)[-1]
+    try:
+        price = float(getattr(deal, "price", 0) or 0)
+    except (TypeError, ValueError):
+        price = 0.0
+    try:
+        dollars = float(getattr(deal, "profit", 0) or 0) + float(getattr(deal, "swap", 0) or 0) + float(getattr(deal, "commission", 0) or 0)
+    except (TypeError, ValueError):
+        dollars = None
+    reason = int(getattr(deal, "reason", -1) or -1)
+    comment = str(getattr(deal, "comment", "") or "").lower()
+    kind = None
+    if reason == 4 or "sl" in comment:
+        kind = "stop"
+    elif reason == 5 or "[tp" in comment or comment.startswith("tp"):
+        kind = "target"
+    elif reason == 3:
+        kind = "banked"
+    return {"price": price if price > 0 else None, "dollars": dollars, "kind": kind}
+
+
 def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
     try:
         truth = host.runtime.core.broker_truth.get(host.runtime.worker.profile_id)
@@ -3580,6 +3631,12 @@ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
         )
     _attach_manage(found)
     _apply_guides(found)
+    try:
+        from zeus3.v19.desk_rules import stamp_rows
+
+        stamp_rows(found)
+    except Exception:
+        pass
     return found
 
 
@@ -4208,7 +4265,7 @@ function draw(){
     if(own(entry, candleLo, candleHi)){lo=Math.min(lo, entry); hi=Math.max(hi, entry);}
     if(own(stop, candleLo, candleHi)){lo=Math.min(lo, stop); hi=Math.max(hi, stop);}
     if(own(target, candleLo, candleHi)){lo=Math.min(lo, target); hi=Math.max(hi, target);}
-    lines.push({ticket:p.ticket, kind:"entry", price:entry, color:"#67d6a3", name:"ENTRY "+p.side+" "+p.ticket});
+    lines.push({ticket:p.ticket, kind:"entry", price:entry, color:"#67d6a3", name:"ENTRY "+(p.row?p.row+" ":"")+p.side+" "+p.ticket});
     if(stop>0) lines.push({ticket:p.ticket, kind:"stop", price:stop, color:"#ef7f88", name:"SL "+p.ticket});
     if(target>0) lines.push({ticket:p.ticket, kind:"target", price:target, color:"#e9c66b", name:"TP "+p.ticket});
   });
@@ -5591,6 +5648,12 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         dom_day["idle"] = dom_reason["text"]
     _broker_protection(rows, positions)
     _present_rows(symbol, rows, positions, bid, ask, book, bars_by_chart)
+    try:
+        from zeus3.v19.desk_rules import note_tickets
+
+        note_tickets(symbol, positions, bid, ask, lambda ticket: _close_from_broker(host, ticket))
+    except Exception:
+        pass
     news = _news(symbol)
     spike = False
     for item in news.get("upcoming") or []:
@@ -6059,6 +6122,9 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
             "entry": entry,
             "stop": stop,
             "target": target,
+            "ticket": _switch_ticket(result) if isinstance(result, dict) else None,
+            "lot": _switch_lot(result) if isinstance(result, dict) else None,
+            "order": "MARKET",
             "note": "ZEUS SCALP AUTO",
         })
     except Exception:
@@ -6677,6 +6743,23 @@ async def signals_risk(host: Any, request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "risk": _shown_risk_store(body)})
 
 
+def _switch_lot(result: dict[str, Any]) -> float | None:
+    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
+    if not isinstance(execution, dict):
+        return None
+    plan = execution.get("plan") if isinstance(execution.get("plan"), dict) else {}
+    for source in (execution, plan):
+        if not isinstance(source, dict):
+            continue
+        try:
+            volume = float(source.get("volume"))
+        except (TypeError, ValueError):
+            continue
+        if volume > 0:
+            return volume
+    return None
+
+
 def _switch_send(
     host: Any,
     cfg: dict[str, Any],
@@ -6689,7 +6772,7 @@ def _switch_send(
     stop: float,
     target: float,
     risk_pct: float,
-) -> int | None:
+) -> tuple[int | None, float | None]:
     label = LABELS.get(symbol, symbol)
     order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
     try:
@@ -6707,12 +6790,12 @@ def _switch_send(
         )
     except Exception as exc:
         _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
-        return None
+        return None, None
     if not isinstance(result, dict) or not result.get("submitted"):
         blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
         _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
-        return None
-    return _switch_ticket(result)
+        return None, None
+    return _switch_ticket(result), _switch_lot(result)
 
 
 def _switch_cancel(host: Any, ticket: int) -> bool:
@@ -6724,11 +6807,12 @@ def _switch_cancel(host: Any, ticket: int) -> bool:
         return False
 
 
-def _switch_pass(host: Any, cfg: dict[str, Any]) -> None:
+def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
     """The seven switches for every symbol the page is not showing. Off cancels the limit this pass placed."""
     from zeus3.v19.private_book import _desk_has
     from zeus3.v19.signals_engine import either_pays
 
+    read: set[str] = set()
     rows_on = _symbol_rows()
     jobs = cfg.get("switch_jobs")
     if not isinstance(jobs, list):
@@ -6755,6 +6839,7 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> None:
         if not wanted:
             continue
         try:
+            read.add(symbol)
             payload = _payload(symbol, "M1", host, True)
         except Exception as exc:
             _auto_say(cfg, label + " could not be read. " + str(exc))
@@ -6808,13 +6893,33 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> None:
                     if ticket > 0 and not _switch_cancel(host, ticket):
                         _auto_say(cfg, label + " " + chart.lower() + " limit is still working. No market.")
                         continue
-                    sent = _switch_send(host, cfg, payload, symbol, chart, side, "MARKET", None, stop, targets[0], risk_pct)
+                    sent, lot = _switch_send(host, cfg, payload, symbol, chart, side, "MARKET", None, stop, targets[0], risk_pct)
                     if sent is None:
                         jobs.remove(job)
                         continue
                     job["mode"] = "MARKET"
                     job["chased"] = True
                     job["ticket"] = sent
+                    try:
+                        from zeus3.v19.signals_engine import note_placed
+
+                        note_placed({
+                            "who": "machine",
+                            "symbol": symbol,
+                            "chart": chart,
+                            "side": side,
+                            "reason": row.get("reason") or chart,
+                            "entry": entry,
+                            "stop": stop,
+                            "target": targets[0],
+                            "targets": targets,
+                            "ticket": sent,
+                            "lot": lot,
+                            "order": "MARKET",
+                            "note": "SWITCH",
+                        })
+                    except Exception:
+                        pass
                     _auto_say(cfg, label + " " + chart.lower() + " limit was missed. One market.")
                     continue
             plan = _switch_plan(symbol, payload, chart, row)
@@ -6855,17 +6960,18 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> None:
                 continue
             elif side == "SELL" and not (stop > ask and target_px < bid):
                 continue
-            sent = _switch_send(host, cfg, payload, symbol, chart, side, plan[0], entry, stop, target_px, risk_pct)
+            sent, lot = _switch_send(host, cfg, payload, symbol, chart, side, plan[0], entry, stop, target_px, risk_pct)
             if sent is None:
                 continue
             if sent <= 0 and plan[0] == "LIMIT" and entry is not None:
                 sent = _switch_match(host, symbol, side, entry)
             jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "ticket": sent, "chased": plan[0] == "MARKET"})
             try:
-                mark_taken({"symbol": symbol, "chart": chart, "side": side, "reason": row.get("reason") or chart, "entry": entry, "stop": stop, "target": target_px, "time": row.get("time") or ""})
+                mark_taken({"symbol": symbol, "chart": chart, "side": side, "reason": row.get("reason") or chart, "entry": entry, "stop": stop, "target": target_px, "targets": target, "time": row.get("time") or "", "ticket": sent, "lot": lot, "order": plan[0], "who": "machine"})
             except Exception:
                 pass
             _auto_say(cfg, "SENT " + label + " " + chart.lower() + " " + side + " " + plan[0].lower() + ". Risk " + risk_label + ".")
+    return read
 
 
 def _auto_choose(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -6965,6 +7071,17 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
         _auto_say(cfg, "Looking. Nothing new to send.")
 
 
+def _log_rest(host: Any, skip: set[str]) -> None:
+    """A row on a symbol that is not on the screen is still written. A symbol with nothing there writes nothing."""
+    for symbol in PAIRS:
+        if symbol in skip:
+            continue
+        try:
+            _payload(symbol, "M1", host, True)
+        except Exception:
+            continue
+
+
 def _auto_loop() -> None:
     import time
 
@@ -6974,9 +7091,14 @@ def _auto_loop() -> None:
             with _AUTO_GUARD:
                 fresh = _auto_load()
                 try:
-                    _switch_pass(host, fresh)
+                    seen = _switch_pass(host, fresh)
                 except Exception as exc:
+                    seen = set()
                     _auto_say(fresh, "Switches stopped this pass. " + str(exc))
+                try:
+                    _log_rest(host, seen)
+                except Exception as exc:
+                    _auto_say(fresh, "The log stopped this pass. " + str(exc))
                 if fresh.get("armed"):
                     try:
                         _auto_pass(host, fresh)
@@ -7424,7 +7546,7 @@ async function refresh(){
   const acct=state.account||{};
   document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
   const rows=state.positions||[];
-  document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.symbol}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>No open position on these pairs.</td></tr>";
+  document.getElementById("open").innerHTML=rows.length?rows.map(p=>`<tr><td>${p.symbol}</td><td>${p.row?(p.row+" "+p.ticket):(p.ticket||"")}</td><td>${p.side}</td><td>${p.volume}</td><td>${p.protected?"AT ENTRY":"OPEN RISK"}</td><td>${money(p.profit)}</td></tr>`).join(""):"<tr><td class='muted'>No open position on these pairs.</td></tr>";
   document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
 }
 async function save(armed){

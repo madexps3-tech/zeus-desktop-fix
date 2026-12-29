@@ -6898,6 +6898,36 @@ def _save_state(state: dict[str, Any]) -> None:
 
 LIVE_LOG = Path("signal_live.jsonl")
 _LIVE_SEEN: set[str] = set()
+_RECEIPT: dict[str, dict[str, Any]] = {}
+
+
+def remember_receipt(symbol: str, ticket: Any, lot: Any, order: Any) -> None:
+    """The broker answer, kept a few seconds so the signal line can carry the ticket and the lot."""
+    try:
+        number = int(ticket or 0)
+    except (TypeError, ValueError):
+        number = 0
+    if number <= 0:
+        return
+    _RECEIPT[str(symbol or "").upper()] = {
+        "ticket": number,
+        "lot": lot,
+        "order": order,
+        "at": datetime.now(timezone.utc).timestamp(),
+    }
+
+
+def take_receipt(symbol: str) -> dict[str, Any]:
+    row = _RECEIPT.pop(str(symbol or "").upper(), None)
+    if not isinstance(row, dict):
+        return {}
+    try:
+        age = datetime.now(timezone.utc).timestamp() - float(row.get("at") or 0)
+    except (TypeError, ValueError):
+        return {}
+    if age > 20:
+        return {}
+    return row
 
 
 def note_live(row: dict[str, Any]) -> None:
@@ -6906,17 +6936,20 @@ def note_live(row: dict[str, Any]) -> None:
         return
     event = str(row.get("event") or "SENT")
     ticket = str(row.get("ticket") or "")
-    key = "|".join(
-        [
-            event,
-            ticket,
-            str(row.get("symbol") or ""),
-            str(row.get("chart") or ""),
-            str(row.get("side") or ""),
-            str(row.get("entry") or ""),
-            str(row.get("stop") or ""),
-        ]
-    )
+    if event == "SENT" and ticket not in {"", "0", "None"}:
+        key = "SENT|" + ticket
+    else:
+        key = "|".join(
+            [
+                event,
+                ticket,
+                str(row.get("symbol") or ""),
+                str(row.get("chart") or ""),
+                str(row.get("side") or ""),
+                str(row.get("entry") or ""),
+                str(row.get("stop") or ""),
+            ]
+        )
     if key in _LIVE_SEEN:
         return
     _LIVE_SEEN.add(key)
@@ -6938,11 +6971,23 @@ def note_placed(row: dict[str, Any]) -> None:
     who = str(row.get("who") or "")
     if who not in {"manual", "machine"}:
         return
+    symbol = str(row.get("symbol") or "").upper()
+    receipt = take_receipt(symbol)
+    ticket = row.get("ticket") or receipt.get("ticket")
+    lot = row.get("lot")
+    if lot in (None, ""):
+        lot = receipt.get("lot")
+    order = row.get("order") or receipt.get("order")
+    text = str(order or "").upper()
+    if "LIMIT" in text:
+        order = "LIMIT"
+    elif "MARKET" in text:
+        order = "MARKET"
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     _append({
         "event": "PLACED",
         "who": who,
-        "symbol": str(row.get("symbol") or "").upper(),
+        "symbol": symbol,
         "at": now,
         "chart": row.get("chart"),
         "side": row.get("side"),
@@ -6950,42 +6995,54 @@ def note_placed(row: dict[str, Any]) -> None:
         "entry": row.get("entry"),
         "stop": row.get("stop"),
         "target": row.get("target"),
+        "ticket": ticket,
+        "lot": lot,
+        "order": order,
         "note": str(row.get("note") or ""),
     })
     _append({
         "event": "SENT",
         "book": "sent",
         "who": who,
-        "symbol": str(row.get("symbol") or "").upper(),
+        "symbol": symbol,
         "at": now,
         "chart": row.get("chart"),
         "side": row.get("side"),
         "entry": row.get("entry"),
         "stop": row.get("stop"),
         "target": row.get("target"),
+        "ticket": ticket,
+        "lot": lot,
+        "order": order,
     })
-    note_live(
-        {
-            "event": "SENT",
-            "who": who,
-            "symbol": str(row.get("symbol") or "").upper(),
-            "chart": row.get("chart"),
-            "side": row.get("side"),
-            "entry": row.get("entry"),
-            "stop": row.get("stop"),
-            "target": row.get("target"),
-            "targets": row.get("targets"),
-            "r": row.get("r"),
-            "ticket": row.get("ticket"),
-            "order": row.get("order"),
-            "switch": row.get("switch"),
-            "hit": row.get("hit"),
-            "stop_kind": row.get("stop_kind"),
-            "delta_5s": row.get("delta_5s"),
-            "delta_60s": row.get("delta_60s"),
-            "note": str(row.get("note") or ""),
-        }
-    )
+    sent = {
+        "event": "SENT",
+        "who": who,
+        "symbol": symbol,
+        "chart": row.get("chart"),
+        "side": row.get("side"),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "target": row.get("target"),
+        "targets": row.get("targets"),
+        "r": row.get("r"),
+        "ticket": ticket,
+        "lot": lot,
+        "order": order,
+        "switch": row.get("switch"),
+        "hit": row.get("hit"),
+        "stop_kind": row.get("stop_kind"),
+        "delta_5s": row.get("delta_5s"),
+        "delta_60s": row.get("delta_60s"),
+        "note": str(row.get("note") or ""),
+    }
+    note_live(sent)
+    try:
+        from zeus3.v19.desk_rules import remember_ticket
+
+        remember_ticket(dict(sent, at=now))
+    except Exception:
+        pass
 
 
 _CHECK_SEEN: set[str] = set()
@@ -8113,8 +8170,26 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
     symbol = str(row.get("symbol") or "").upper()
     if symbol not in PAIRS or row.get("side") not in ("BUY", "SELL"):
         raise ValueError("unknown pair or side")
-    if row.get("entry") is None or row.get("stop") is None or row.get("target") is None:
+    who = "machine" if str(row.get("who") or "") == "machine" else "manual"
+    if row.get("stop") is None or row.get("target") is None or (row.get("entry") is None and not row.get("ticket")):
         raise ValueError("missing prices")
+    if row.get("entry") is None:
+        note_placed({
+            "who": who,
+            "symbol": symbol,
+            "chart": row.get("chart"),
+            "side": row.get("side"),
+            "reason": row.get("reason"),
+            "entry": None,
+            "stop": row.get("stop"),
+            "target": row.get("target"),
+            "targets": row.get("targets"),
+            "ticket": row.get("ticket"),
+            "lot": row.get("lot") if row.get("lot") not in (None, "") else row.get("volume"),
+            "order": row.get("order"),
+            "note": "PAGE",
+        })
+        return {"ok": True, "logged": True}
     from zeus3.v19.desk_rules import remember_send
 
     entry = float(row["entry"])
@@ -8154,7 +8229,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
     _append({
         "event": "TAKEN",
         "order": "yes",
-        "who": "manual",
+        "who": who,
         "symbol": symbol,
         "at": now,
         "chart": row.get("chart"),
@@ -8166,7 +8241,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "market": str(row.get("market") or "").strip() or "not read",
     })
     note_placed({
-        "who": "manual",
+        "who": who,
         "symbol": symbol,
         "chart": row.get("chart"),
         "side": row.get("side"),
@@ -8174,6 +8249,10 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "entry": row.get("entry"),
         "stop": row.get("stop"),
         "target": row.get("target"),
+        "targets": row.get("targets"),
+        "ticket": row.get("ticket"),
+        "lot": row.get("lot") if row.get("lot") not in (None, "") else row.get("volume"),
+        "order": row.get("order"),
         "note": "PAGE",
     })
     _save_state(state)

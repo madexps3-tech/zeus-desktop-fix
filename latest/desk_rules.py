@@ -8,7 +8,7 @@ _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
 ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
-BOOK_CHARTS = {"SCALP", "EXTREME", "SWEEP", "PULLBACK", "UNFINISHED"}
+BOOK_CHARTS = {"SCALP", "EXTREME", "SWEEP", "PULLBACK", "UNFINISHED", "ICEBERG", "LEAVE"}
 _BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
 AUTO_CHARTS: set[str] = set()
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
@@ -1152,6 +1152,117 @@ def _remember_favor(watch: dict[str, Any], bid: float, ask: float) -> None:
         watch["mfe"] = round(favor, 5)
 
 
+def _which(count: int, total: int) -> str:
+    """Which targets have traded. None, the first, the first and the second, or all."""
+    if count <= 0 or total <= 0:
+        return "none"
+    if count >= total:
+        return "all"
+    if count == 1:
+        return "the first"
+    if count == 2:
+        return "the first and the second"
+    return "the first " + str(count)
+
+
+def _favor_r(watch: dict[str, Any]) -> float | None:
+    try:
+        favor = float(watch.get("mfe") or 0.0)
+        risk = float(watch.get("risk") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if risk <= 0:
+        return None
+    return round(max(favor, 0.0) / risk, 2)
+
+
+def _favor_text(favor: Any, favor_r: Any) -> str:
+    try:
+        price = format(float(favor), ".5f")
+    except (TypeError, ValueError):
+        price = "0"
+    if favor_r is None:
+        return price
+    return price + " (" + format(float(favor_r), ".2f") + "R)"
+
+
+def _finish_note(name: str, watch: dict[str, Any]) -> dict[str, Any]:
+    """What price did after the row was shown. No dollars. The row was not a fill."""
+    total = len(list(watch.get("targets") or []))
+    done = [int(n) for n in (watch.get("done") or [])]
+    favor = watch.get("mfe")
+    favor_r = _favor_r(watch)
+    if name == "SL":
+        which = _which(len(done), total)
+        no_target = len(done) == 0
+        if no_target:
+            text = "Stop. No target. Price went " + _favor_text(favor, favor_r) + " before it turned."
+        else:
+            text = "Stop. " + which + " had already traded. Price went " + _favor_text(favor, favor_r) + " before it turned."
+        return {
+            "which": which,
+            "targets_hit": [f"TP{i + 1}" for i in done],
+            "no_target": no_target,
+            "favor": favor,
+            "favor_r": favor_r,
+            "note": text,
+        }
+    if name == "LATE":
+        return {
+            "which": "none",
+            "targets_hit": [],
+            "no_target": True,
+            "favor": favor,
+            "favor_r": favor_r,
+            "note": "The first quote was already through. Nothing is awarded.",
+        }
+    if name.startswith("TP"):
+        try:
+            n = int(name[2:])
+        except ValueError:
+            n = 0
+        so_far = sum(1 for i in done if i < n)
+        which = _which(so_far, total)
+        return {
+            "which": which,
+            "targets_hit": [f"TP{i + 1}" for i in done if i < n],
+            "no_target": False,
+            "favor": favor,
+            "favor_r": favor_r,
+            "note": "Price traded " + which + ". This is not a fill.",
+        }
+    return {"which": "none", "targets_hit": [], "no_target": True, "favor": favor, "favor_r": favor_r, "note": ""}
+
+
+def _dom_block(
+    symbol: str,
+    chart: str,
+    side: str,
+    entry: float,
+    prior: dict[float, tuple[float, float]],
+    book: dict[str, Any] | None,
+    have: bool,
+    entry_book: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The book at the entry. Unfinished and extreme also keep the book at the unfinished high and the unfinished low."""
+    if chart not in BOOK_CHARTS:
+        return None
+    block: dict[str, Any] = {"entry": entry_book, "side": side, "entry_price": entry}
+    if chart not in {"UNFINISHED", "EXTREME"}:
+        return block
+    high = _price(book, "unfinished_high")
+    low = _price(book, "unfinished_low")
+    if high is not None:
+        high_book = _entry_book(symbol, "SELL", high, prior, book, have)
+        high_book["price"] = high
+        block["unfinished_high"] = high_book
+    if low is not None:
+        low_book = _entry_book(symbol, "BUY", low, prior, book, have)
+        low_book["price"] = low
+        block["unfinished_low"] = low_book
+    return block
+
+
 def _live_write(row: dict[str, Any]) -> None:
     """One truthful line. A shown signal is not a fill. Favor is kept when the stop prints."""
     import json
@@ -1166,6 +1277,319 @@ def _live_write(row: dict[str, Any]) -> None:
     with lock:
         with Path("signal_live.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(line + "\n")
+
+
+def _ticket_path():
+    from pathlib import Path
+
+    return Path("signal_tickets.json")
+
+
+def _load_tickets() -> dict[str, Any]:
+    import json
+
+    path = _ticket_path()
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _save_tickets(data: dict[str, Any]) -> None:
+    import json
+
+    try:
+        _ticket_path().write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        return
+
+
+def _order_mode(value: Any) -> str:
+    text = str(value or "").upper()
+    if "LIMIT" in text:
+        return "LIMIT"
+    if "MARKET" in text:
+        return "MARKET"
+    return ""
+
+
+def remember_ticket(row: dict[str, Any]) -> None:
+    """A ticket Zeus opened. An older ticket is not added, so it is not given a made-up best price."""
+    try:
+        ticket = int(row.get("ticket") or 0)
+    except (TypeError, ValueError):
+        return
+    if ticket <= 0:
+        return
+    data = _load_tickets()
+    key = str(ticket)
+    if key in data:
+        return
+    targets: list[float] = []
+    for price in list(row.get("targets") or []) + [row.get("target")]:
+        try:
+            number = float(price)
+        except (TypeError, ValueError):
+            continue
+        if number > 0 and number not in targets:
+            targets.append(number)
+    try:
+        lot = float(row.get("lot"))
+    except (TypeError, ValueError):
+        lot = None
+    if lot is not None and lot <= 0:
+        lot = None
+    data[key] = {
+        "ticket": ticket,
+        "symbol": str(row.get("symbol") or "").upper(),
+        "chart": str(row.get("chart") or ""),
+        "side": str(row.get("side") or ""),
+        "entry": row.get("entry"),
+        "stop": row.get("stop"),
+        "targets": targets,
+        "lot": lot,
+        "order": _order_mode(row.get("order")),
+        "who": str(row.get("who") or ""),
+        "at": str(row.get("at") or ""),
+        "favor": None,
+        "hit": [],
+        "seen": False,
+        "misses": 0,
+        "closed": False,
+        "tick_value": None,
+        "tick_size": None,
+    }
+    _save_tickets(data)
+
+
+def stamp_rows(positions: list[dict[str, Any]]) -> None:
+    """The row name next to a ticket Zeus opened. Any other ticket stays a number."""
+    data = _load_tickets()
+    for row in positions:
+        try:
+            key = str(int(row.get("ticket") or 0))
+        except (TypeError, ValueError):
+            continue
+        saved = data.get(key)
+        if isinstance(saved, dict) and saved.get("chart"):
+            row["row"] = saved["chart"]
+
+
+def _ticket_favor(saved: dict[str, Any], bid: float | None, ask: float | None) -> None:
+    try:
+        entry = float(saved.get("entry"))
+    except (TypeError, ValueError):
+        return
+    side = str(saved.get("side") or "")
+    if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool) and float(bid) > 0:
+        favor = float(bid) - entry
+    elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool) and float(ask) > 0:
+        favor = entry - float(ask)
+    else:
+        return
+    if favor < 0:
+        favor = 0.0
+    try:
+        prior = float(saved.get("favor")) if saved.get("favor") is not None else 0.0
+    except (TypeError, ValueError):
+        prior = 0.0
+    if saved.get("favor") is None or favor > prior:
+        saved["favor"] = round(favor, 5)
+
+
+def _ticket_hits(saved: dict[str, Any], bid: float | None, ask: float | None) -> None:
+    side = str(saved.get("side") or "")
+    hit = [str(name) for name in (saved.get("hit") or [])]
+    for index, price in enumerate(saved.get("targets") or []):
+        name = f"TP{index + 1}"
+        if name in hit:
+            continue
+        try:
+            level = float(price)
+        except (TypeError, ValueError):
+            continue
+        traded = False
+        if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
+            traded = float(bid) >= level
+        elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
+            traded = float(ask) <= level
+        if traded:
+            hit.append(name)
+    saved["hit"] = hit
+
+
+def _close_kind(saved: dict[str, Any], info: dict[str, Any]) -> str:
+    kind = str(info.get("kind") or "")
+    if kind in {"stop", "target", "banked", "cancelled"}:
+        return kind
+    if str(saved.get("working") or "") == "limit":
+        return "cancelled"
+    try:
+        price = float(info.get("price"))
+        stop = float(saved.get("stop"))
+        entry = float(saved.get("entry"))
+    except (TypeError, ValueError):
+        return "closed"
+    side = str(saved.get("side") or "")
+    if side == "BUY" and price <= stop:
+        return "stop"
+    if side == "SELL" and price >= stop:
+        return "stop"
+    for level in saved.get("targets") or []:
+        try:
+            target = float(level)
+        except (TypeError, ValueError):
+            continue
+        if side == "BUY" and price >= target:
+            return "target"
+        if side == "SELL" and 0 < price <= target:
+            return "target"
+    if price != entry and ((side == "BUY" and price > entry) or (side == "SELL" and price < entry)):
+        return "banked"
+    return "closed"
+
+
+def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+    kind = _close_kind(saved, info)
+    hit = [str(name) for name in (saved.get("hit") or [])]
+    total = len(saved.get("targets") or [])
+    which = _which(len(hit), total)
+    try:
+        entry = float(saved.get("entry"))
+        stop = float(saved.get("stop"))
+        risk = abs(entry - stop)
+    except (TypeError, ValueError):
+        entry = None
+        risk = 0.0
+    price = info.get("price")
+    result_r = None
+    try:
+        if entry is not None and risk > 0 and price is not None:
+            closed = float(price)
+            reward = closed - entry if str(saved.get("side") or "") == "BUY" else entry - closed
+            result_r = round(reward / risk, 2)
+    except (TypeError, ValueError):
+        result_r = None
+    favor = saved.get("favor")
+    favor_r = None
+    if favor is not None and risk > 0:
+        try:
+            favor_r = round(float(favor) / risk, 2)
+        except (TypeError, ValueError):
+            favor_r = None
+    favor_dollars = None
+    if kind == "stop" and not hit and favor is not None:
+        try:
+            tick_value = float(saved.get("tick_value"))
+            tick_size = float(saved.get("tick_size"))
+            lot = float(saved.get("lot"))
+            if tick_size > 0 and lot > 0:
+                favor_dollars = round(float(favor) / tick_size * tick_value * lot, 2)
+        except (TypeError, ValueError):
+            favor_dollars = None
+    if kind == "cancelled":
+        note = "The limit was cancelled. It was not a fill."
+    elif kind == "stop" and not hit and favor is None:
+        note = "Stop. No target. How far it went was not measured."
+    elif kind == "stop" and not hit:
+        note = "Stop. No target. Price went " + _favor_text(favor, favor_r) + " before it turned."
+    elif kind == "stop" and favor is None:
+        note = "Stop. " + which + " had already traded. How far it went was not measured."
+    elif kind == "stop":
+        note = "Stop. " + which + " had already traded. Price went " + _favor_text(favor, favor_r) + " before it turned."
+    elif kind == "target":
+        note = "The broker closed it at " + which + "."
+    elif kind == "banked":
+        note = "The ticket was banked."
+    elif price is None:
+        note = "The ticket is gone. The broker did not give the close price."
+    else:
+        note = "The broker closed the ticket."
+    line = {
+        "event": "CLOSED",
+        "order": kind,
+        "fill": True,
+        "symbol": saved.get("symbol"),
+        "at": now,
+        "chart": saved.get("chart"),
+        "side": saved.get("side"),
+        "entry": saved.get("entry"),
+        "stop": saved.get("stop"),
+        "ticket": saved.get("ticket"),
+        "lot": saved.get("lot"),
+        "which": which,
+        "targets_hit": hit,
+        "no_target": kind == "stop" and not hit,
+        "price": price,
+        "dollars": info.get("dollars"),
+        "r": result_r,
+        "note": note,
+    }
+    if kind == "stop" and favor is not None:
+        line["favor"] = favor
+        line["favor_r"] = favor_r
+        line["favor_dollars"] = favor_dollars
+    _live_write(line)
+
+
+def note_tickets(symbol: str, positions: list[dict[str, Any]], bid: float | None, ask: float | None, deal: Any = None, now: str = "") -> None:
+    """Remember how far a Zeus ticket went. A ticket that was already open is not in this file."""
+    from datetime import datetime, timezone
+
+    data = _load_tickets()
+    if not data:
+        return
+    if not now:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    open_ids: set[str] = set()
+    changed = False
+    for pos in positions:
+        if not isinstance(pos, dict):
+            continue
+        if str(pos.get("symbol") or symbol) != symbol:
+            continue
+        try:
+            key = str(int(pos.get("ticket") or 0))
+        except (TypeError, ValueError):
+            continue
+        saved = data.get(key)
+        if not isinstance(saved, dict) or saved.get("closed"):
+            continue
+        open_ids.add(key)
+        saved["seen"] = True
+        saved["misses"] = 0
+        saved["working"] = "limit" if pos.get("working") == "limit" or "LIMIT" in str(pos.get("side") or "") else "position"
+        if saved["working"] == "position":
+            _ticket_favor(saved, bid, ask)
+            _ticket_hits(saved, bid, ask)
+        if pos.get("tick_value") is not None:
+            saved["tick_value"] = pos.get("tick_value")
+            saved["tick_size"] = pos.get("tick_size")
+        changed = True
+    for key, saved in list(data.items()):
+        if not isinstance(saved, dict) or saved.get("closed") or str(saved.get("symbol") or "") != symbol:
+            continue
+        if key in open_ids or not saved.get("seen"):
+            continue
+        saved["misses"] = int(saved.get("misses") or 0) + 1
+        changed = True
+        if saved["misses"] < 2:
+            continue
+        info: dict[str, Any] = {}
+        if callable(deal):
+            try:
+                found = deal(int(saved.get("ticket") or 0))
+            except Exception:
+                found = None
+            if isinstance(found, dict):
+                info = found
+        _write_close(saved, info, now)
+        saved["closed"] = True
+    if changed:
+        _save_tickets(data)
 
 
 def _mark_levels(
@@ -1221,6 +1645,7 @@ def _mark_levels(
                 "favor": watch.get("mfe"),
                 "note": "Price printed this after the signal was shown. It is not a fill.",
             })
+            finished = _finish_note(name, watch)
             _live_write({
                 "event": name,
                 "order": "price",
@@ -1232,17 +1657,16 @@ def _mark_levels(
                 "entry": watch.get("entry"),
                 "stop": watch.get("stop"),
                 "target": target,
+                "targets": watch.get("targets"),
                 "r": multiple,
-                "favor": watch.get("mfe"),
+                "which": finished.get("which"),
+                "targets_hit": finished.get("targets_hit"),
+                "no_target": finished.get("no_target"),
+                "favor": finished.get("favor"),
+                "favor_r": finished.get("favor_r"),
                 "why": watch.get("why") or "",
                 "day": fact.get("day"),
-                "note": (
-                    "Price reversed and hit the stop. Favor is how far it went the right way before that."
-                    if name == "SL"
-                    else "The first quote was already through. Nothing is awarded."
-                    if name == "LATE"
-                    else "Price printed this target. It is not a fill."
-                ),
+                "note": finished.get("note"),
             })
 
 
@@ -1418,6 +1842,10 @@ def log_desk(
                 "at_ask": book_extra.get("at_ask"),
                 "at_wall": book_extra.get("at_wall"),
                 "at_pulled": book_extra.get("at_pulled"),
+                "reason": str(row.get("reason") or ""),
+                "hitting": engine.who_hitting(book if isinstance(book, dict) else None),
+                "targets": prices,
+                "dom": _dom_block(symbol, chart, side, entry, prior, book, ladder_now, book_extra),
                 "note": "The signal was shown. This is not a fill.",
             })
     if saw_book:

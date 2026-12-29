@@ -481,27 +481,36 @@ class V19WebApp(ChartWebApp):
                 owner_note=owner_note,
             )
             try:
-                from zeus3.v19.signals_engine import note_live
+                from zeus3.v19.signals_engine import note_placed, remember_receipt
 
                 execution = payload.get("execution") if isinstance(payload, dict) else {}
                 broker = execution.get("broker_result") if isinstance(execution, dict) else {}
+                plan = execution.get("plan") if isinstance(execution, dict) and isinstance(execution.get("plan"), dict) else {}
                 ticket = 0
                 if isinstance(broker, dict):
                     ticket = int(broker.get("order_id") or broker.get("order") or 0)
+                volume = plan.get("volume")
+                if volume in (None, "") and isinstance(execution, dict):
+                    volume = execution.get("volume")
                 if payload.get("submitted") or ticket:
-                    note_live(
-                        {
-                            "event": "SENT",
+                    note = owner_note.upper()
+                    if "SIGNALS PAGE" in note or note.startswith("GOLD ADD"):
+                        remember_receipt(symbol, ticket, volume, order_type)
+                    else:
+                        chart = "FAST" if "FAST" in note else ""
+                        note_placed({
                             "who": "manual",
                             "symbol": symbol,
+                            "chart": chart,
                             "order": order_type,
                             "entry": entry,
                             "stop": stop,
                             "targets": list(targets),
+                            "target": targets[0] if targets else None,
                             "ticket": ticket,
+                            "lot": volume,
                             "note": owner_note,
-                        }
-                    )
+                        })
             except Exception:
                 pass
             return web.json_response({"ok": True, **payload})
