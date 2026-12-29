@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/c5dcab4bdb518de1edcee69363b06518cd4ad39a/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@c5dcab4bdb518de1edcee69363b06518cd4ad39a/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/7bafa856facd4d3a8f1cdc4adf19342ecc9ac12c/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@7bafa856facd4d3a8f1cdc4adf19342ecc9ac12c/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying c5dcab4. A Nasdaq gap under 400 points is moved onto the quote. The Bitcoin study file is copied as well. It does not load until Sierra compiles it.
+echo Copying 7bafa85. A shown row is logged for every symbol. A sent ticket keeps its row. A stop with no target keeps how far price went.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
