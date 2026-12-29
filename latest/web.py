@@ -64,6 +64,7 @@ class V19WebApp(ChartWebApp):
     """Separate V1.9 owner UI server over the proven V1.8.1 backend runtime."""
 
     def __init__(self, runtime: ChartHostRuntime) -> None:
+        print("Preparing the server.", flush=True)
         super().__init__(runtime)
         self.trailing = V19TrailingManager()
         # Stage-8 V1 management uses the existing physical V3 broker bridge.
@@ -82,16 +83,10 @@ class V19WebApp(ChartWebApp):
         self.native_auto = V19NativeAutoDispatcher(
             self.legacy_world_brain_bridge
         )
-        # Exactly one in-process producer. The Sierra source is the original
-        # runtime.sierra_flow, and no second MT5 or execution connection exists.
-        try:
-            self.integrated_brain = self._new_integrated_brain(runtime)
-            brain_start_error = None
-        except Exception as exc:
-            # A failed/corrupt research journal must never stop the owner's
-            # known-working manual trading desk from starting.
-            self.integrated_brain = None
-            brain_start_error = f'{type(exc).__name__}: {exc}'
+        # The research brain starts after the page is already answering.
+        # A large journal must not keep the window closed.
+        self.integrated_brain = None
+        brain_start_error = None
         self._v1_demo_last_tick = {'status':'BLOCKED', 'blockers':['V1_DEMO_OWNER_AUTO_OFF'], 'broker_writes':0}
         self._brain_task: asyncio.Task[None] | None = None
         self._brain_last_tick: dict | None = (
@@ -102,6 +97,7 @@ class V19WebApp(ChartWebApp):
         self._trailing_last_tick: dict | None = None
         self._native_auto_task: asyncio.Task[None] | None = None
         self._native_auto_last_tick: dict | None = None
+        self._boot_task: asyncio.Task[None] | None = None
         self._terminal_probe_lock = threading.RLock()
         self._terminal_probe_cache_paths: tuple[str, ...] = ()
         self._terminal_probe_cache_rows: tuple[dict, ...] = ()
@@ -110,6 +106,7 @@ class V19WebApp(ChartWebApp):
         self._runtime_switch_lock = asyncio.Lock()
         self._runtime_use_lock = asyncio.Lock()
         self._last_runtime_switch: dict | None = None
+        print("Server is prepared.", flush=True)
 
     def _new_integrated_brain(self, runtime: ChartHostRuntime) -> IntegratedWorldBrainProducer:
         """Scope persistent research memory to the actual bound MT5 account.
@@ -309,13 +306,26 @@ class V19WebApp(ChartWebApp):
 
     async def on_startup(self, app: web.Application) -> None:
         await super().on_startup(app)
+        print("The page is accepting.", flush=True)
+        self._boot_task = asyncio.create_task(self._boot_after_open(), name="v19-boot")
+
+    async def _boot_after_open(self) -> None:
+        """Research and the auto loops start after the page can answer."""
+        try:
+            self.integrated_brain = await asyncio.to_thread(self._new_integrated_brain, self.runtime)
+            self._brain_last_tick = None
+        except Exception as exc:
+            self.integrated_brain = None
+            self._brain_last_tick = {
+                'status': 'RESEARCH_PRODUCER_FAIL_CLOSED',
+                'error': f'{type(exc).__name__}: {exc}',
+                'broker_writes': 0,
+            }
         try:
             self._v1_crash_recovery_count = await asyncio.to_thread(
                 self._scrub_orphaned_v1_demo_authority, self.runtime)
             self._v1_crash_recovery_error = None
         except Exception as exc:
-            # Manual desktop remains available, but no native AUTO task may
-            # start until possibly persisted orphan authority is revoked.
             self._v1_crash_recovery_error = f'{type(exc).__name__}: {exc}'
             self._v1_demo_last_tick = {
                 'status': 'BLOCKED',
@@ -350,6 +360,7 @@ class V19WebApp(ChartWebApp):
                 'blockers': ['V1_ORPHANED_CANONICAL_EXECUTION_STATE_UNVERIFIED'],
                 'broker_writes': 0,
             }
+        print("Research is loaded.", flush=True)
 
     async def on_cleanup(self, app: web.Application) -> None:
         if self._brain_task is not None:
