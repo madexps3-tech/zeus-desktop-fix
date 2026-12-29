@@ -31,8 +31,8 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/12f10982c9c0d116cfef81186fa36ef57105fd37/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@12f10982c9c0d116cfef81186fa36ef57105fd37/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/27a4d925b3739f0d5502ffc4d10310f7500389fb/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@27a4d925b3739f0d5502ffc4d10310f7500389fb/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
@@ -62,7 +62,7 @@ if errorlevel 1 goto downfail
 call :get ZeusMboFlags.cpp "%CD%\ZeusMboFlags.cpp"
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'zeus3'/'v19'/'manager_book.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); book=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); mgr=(root/'src'/'zeus3'/'v19'/'manager_book.py').read_text(encoding='utf-8'); assert 'The stop is inside $50' in engine; assert 'def _switch_pass' in page; assert '/v19/manager' in web; assert 'BITCOIN' in book and '50.0, 50.0' in book; assert 'def tend' in mgr; assert '_HostBook' in mgr; assert '_switch_adopt' in page; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'zeus3'/'v19'/'manager_book.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); book=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); mgr=(root/'src'/'zeus3'/'v19'/'manager_book.py').read_text(encoding='utf-8'); assert 'The stop is inside $50' in engine; assert 'def _switch_pass' in page; assert '/v19/manager' in web; assert 'BITCOIN' in book and '50.0, 50.0' in book; assert 'def tend' in mgr; assert '_HostBook' in mgr; assert '_switch_adopt' in page; assert '_switch_adds' in page; assert 'The thick price printed' in mgr; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
 if exist "%CD%\zeus_probe.py" (
