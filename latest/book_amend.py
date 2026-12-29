@@ -7,7 +7,7 @@ from typing import Any
 
 GATED = {"PUSH", "INTERDAY", "INTRADAY", "PULLBACK", "RESPONSIVE", "UNFINISHED", "EXTREME", "LEAVE", "SWEEP", "SCALP", "ICEBERG"}
 BOOK_DEFEND = {"UNFINISHED", "EXTREME", "SWEEP", "PULLBACK"}
-BOOK_VETO = {"RESPONSIVE", "PUSH", "INTERDAY", "INTRADAY"}
+BOOK_VETO: set[str] = set()
 SCALP_STOP = (0.50, 2.0)
 SCALP_TARGET = (2.0, 5.0)
 SCALP_R = 1.5
@@ -97,9 +97,11 @@ def _pulled(symbol: str, price: float, band: float, index: int, size: float) -> 
 
 
 def _scalp_band(symbol: str) -> tuple[tuple[float, float], tuple[float, float]]:
-    """Gold stays 0.50 to 2 and 2 to 5. The other pairs use the same proportions."""
+    """Gold stays 0.50 to 2 and 2 to 5. Bitcoin's stop is at least $50 and has no ceiling."""
     from zeus3.v19.signals_engine import BE_MOVE
 
+    if symbol == "BTCUSD":
+        return (50.0, 1e12), (0.0, 1e12)
     base = float(BE_MOVE.get(symbol, 0.0) or 0.0)
     if base <= 0:
         return (0.0, 0.0), (0.0, 0.0)
@@ -283,16 +285,12 @@ def gate_reason(
         return _against_text(side) if state == "against" else ""
     if chart == "LEAVE":
         if state == "missing":
-            return ""
-        rows = _rows(view)
-        edge_name = "vah" if side == "BUY" else "val"
-        edge = _num(source.get(edge_name))
-        if edge is None or not rows:
-            return ""
-        index = 2 if side == "BUY" else 1
-        size = _near(rows, float(edge), _band(symbol, spread), index)
-        cap = _max_size(rows, index)
-        if cap > 0 and size + 1e-9 >= cap * 0.5:
+            return "The book is not on this price. Not a trade."
+        kind = str(view.get("kind") or "")
+        hit = str(view.get("hit") or "")
+        if side == "BUY" and kind == "wall" and hit == "BUYERS":
+            return "The wall is still there. Price has not left."
+        if side == "SELL" and kind == "wall" and hit == "SELLERS":
             return "The wall is still there. Price has not left."
         return ""
     if chart == "SWEEP":

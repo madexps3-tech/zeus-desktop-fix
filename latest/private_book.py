@@ -69,10 +69,10 @@ MAIN_MAGIC = 22004021
 # The 50% button already on the desk. One half banks. The other half is the remainder.
 HALF = 50.0
 NZ = ZoneInfo("Pacific/Auckland")
-# min stop, then the distance that protects the open lot. Gold's $2. Bitcoin's $20.
+# min stop, then the distance that protects the open lot. Gold's $2. Bitcoin's $50.
 SPECS = {
     "XAUUSD": ("GOLD", 2.0, 2.0),
-    "BTCUSD": ("BITCOIN", 20.0, 20.0),
+    "BTCUSD": ("BITCOIN", 50.0, 50.0),
     "XAGUSD": ("SILVER", 0.20, 0.20),
     "NAS100": ("NASDAQ", 20.0, 20.0),
     "EURUSD": ("EURO", 0.0020, 0.0020),
@@ -1942,8 +1942,6 @@ def _sweep(link: Any, cfg: dict[str, Any], symbol: str, rows: list[dict[str, Any
                 if removed:
                     say(cfg, SPECS[symbol][0] + " chase cancelled. The stop traded first.")
                     continue
-            kept.append(item)
-            continue
         blocked = _push_only(symbol, chart, line_blocks(str(item.get("side") or ""), line))
         if blocked:
             try:
@@ -2545,6 +2543,13 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
         chart = str(candidate.get("chart") or "")
         if chart not in allowed:
             continue
+        same_way = any(
+            str(item.get("side") or "").startswith(str(candidate.get("side") or ""))
+            for item in list(positions) + list(kept)
+            if str(candidate.get("side") or "") in {"BUY", "SELL"}
+        )
+        if same_way:
+            continue
         if symbol == "BTCUSD" and chart == "UNFINISHED" and not candidate.get("tradeable") and not candidate.get("chase_early"):
             continue
         eaten = chart == "ICEBERG" and str(candidate.get("ice_order") or "") == "market"
@@ -2554,6 +2559,17 @@ def _one(host: Any, link: Any, cfg: dict[str, Any], symbol: str, risk: float, ri
             continue
         if chart == "EXTREME" and not candidate.get("market_on") and _price_left(symbol, str(candidate.get("side") or ""), signal_entry(candidate), candidate.get("risk_stop") or candidate.get("stop"), bid, ask, candidate.get("targets") or [candidate.get("target")]):
             continue
+        if chart in {"EXTREME", "UNFINISHED"} and ("UNFINISHED" if chart == "EXTREME" else "EXTREME") in busy:
+            other_name = "UNFINISHED" if chart == "EXTREME" else "EXTREME"
+            other = next((item for item in rows if str(item.get("chart") or "") == other_name), None)
+            try:
+                here = float(signal_entry(candidate) or 0)
+                there = float(signal_entry(other) or 0) if isinstance(other, dict) else 0.0
+                gap = abs(float(candidate.get("stop") or here) - here)
+            except (TypeError, ValueError):
+                here = there = gap = 0.0
+            if here > 0 and there > 0 and str((other or {}).get("side") or "") == str(candidate.get("side") or "") and abs(here - there) <= max(gap, 1e-6):
+                continue
         if not row_ok(candidate, min_stop):
             continue
         mark = mark_of(candidate)

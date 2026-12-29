@@ -227,6 +227,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   <a class="here" href="/v19/signals">Desk</a>
   <a href="/v19/gold">Gold</a>
   <a href="/v19/ftmo">FTMO</a>
+  <a href="/v19/manager">Manager</a>
   <a href="/v19/state">Record</a>
   <a id="bookon" href="/v19/private">ON</a>
   <span class="muted" id="clock"></span>
@@ -569,17 +570,37 @@ function autoOn(name){
   const rows=((data&&data.symbol_rows)||{})[symbol]||[];
   return rows.indexOf(name)>=0;
 }
+function wayOpen(side){
+  return (data.positions||[]).some(function(p){return (!p.symbol||p.symbol===symbol)&&String(p.side||"").indexOf(side)===0;});
+}
+function sweepTakes(row){
+  const flow=(data&&data.flow)||{};
+  if(!flow.sweep_consumed||!row) return false;
+  const price=Number(row.limit_entry!=null?row.limit_entry:row.entry);
+  const old=(data.positions||[]).filter(function(p){return (!p.symbol||p.symbol===symbol)&&String(p.side||"").indexOf(row.side)===0;});
+  if(!old.length) return false;
+  return old.every(function(p){return String(p.row||"")==="UNFINISHED"&&p.working==="limit"&&Math.abs(Number(p.price_open)-price)<=Math.max(Math.abs(price)*1e-4,0.5);});
+}
 function armSwitches(){
   const sweep=sweepRow();
   if(!autoOn("SWEEP")&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
   if(!autoOn("PULLBACK")&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
   if(!autoOn("UNFINISHED")&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
-  if(autoOn("SWEEP")&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)) runSweep();
+  if(autoOn("SWEEP")&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)&&(!wayOpen(sweep.side)||sweepTakes(sweep))) runSweep();
   const pull=pullRow();
   const same=pull&&sweep&&pull.entry!=null&&sweep.entry!=null&&Math.abs(Number(pull.entry)-Number(sweep.entry))<1e-6;
-  if(autoOn("PULLBACK")&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready") runPull(pull);
+  if(autoOn("PULLBACK")&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready"&&!wayOpen(pull.side)) runPull(pull);
   const extreme=((data&&data.rows)||[]).find(r=>r.chart==="EXTREME");
-  if(autoOn("EXTREME")&&extreme&&extreme.button===true&&(extreme.side==="BUY"||extreme.side==="SELL")){
+  const unfinished=((data&&data.rows)||[]).find(r=>r.chart==="UNFINISHED");
+  function sameAuction(left, right){
+    if(!left||!right||left.side!==right.side) return false;
+    const a=Number(left.limit_entry!=null?left.limit_entry:left.entry);
+    const b=Number(right.limit_entry!=null?right.limit_entry:right.entry);
+    if(!(a>0)||!(b>0)) return false;
+    const stop=Math.max(Math.abs(a-Number(left.stop||a)), Math.abs(b-Number(right.stop||b)));
+    return Math.abs(a-b)<=stop+1e-6;
+  }
+  if(autoOn("EXTREME")&&extreme&&extreme.button===true&&(extreme.side==="BUY"||extreme.side==="SELL")&&!wayOpen(extreme.side)&&!(chaseJob&&sameAuction(extreme, unfinished))){
     const quote=(data&&data.quote)||{};
     const bid=Number(quote.bid), ask=Number(quote.ask);
     const live=extreme.side==="SELL"?bid:ask;
@@ -597,8 +618,8 @@ function armSwitches(){
       if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","LIMIT");}
     }
   }
-  const unfinished=((data&&data.rows)||[]).find(r=>r.chart==="UNFINISHED");
-  if(autoOn("UNFINISHED")&&unfinished&&(unfinished.button===true||unfinished.chase_early)&&(unfinished.side==="BUY"||unfinished.side==="SELL")){
+  const extremeLive=autoOn("EXTREME")&&extreme&&extreme.button===true&&bookState(extreme.side)==="defend";
+  if(autoOn("UNFINISHED")&&unfinished&&unfinished.button===true&&!unfinished.chase_early&&(unfinished.side==="BUY"||unfinished.side==="SELL")&&!wayOpen(unfinished.side)&&!(extremeLive&&sameAuction(unfinished, extreme))){
     const ident=Number(unfinished.limit_entry!=null?unfinished.limit_entry:unfinished.entry);
     const quote=(data&&data.quote)||{};
     const bid=Number(quote.bid), ask=Number(quote.ask);
@@ -607,11 +628,11 @@ function armSwitches(){
     const where=chasePlace(unfinished.side, live, ident, pad);
     const key="UNFINISHED|"+symbol+"|"+unfinished.side;
     window._switchSent=window._switchSent||{};
-    const place=bookState(unfinished.side)==="defend"&&(unfinished.chase_early?where==="at":where!=="wrong");
+    const place=bookState(unfinished.side)==="defend"&&where!=="wrong";
     if(place&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
   }
   const responsive=((data&&data.rows)||[]).find(r=>r.chart==="RESPONSIVE");
-  if(autoOn("RESPONSIVE")&&responsive&&responsive.button===true&&(responsive.side==="BUY"||responsive.side==="SELL")){
+  if(autoOn("RESPONSIVE")&&responsive&&responsive.button===true&&(responsive.side==="BUY"||responsive.side==="SELL")&&!wayOpen(responsive.side)){
     const quote=(data&&data.quote)||{};
     const bid=Number(quote.bid), ask=Number(quote.ask);
     const live=responsive.side==="SELL"?bid:ask;
@@ -622,7 +643,7 @@ function armSwitches(){
     if(where!=="wrong"&&!window._switchSent[key]){window._switchSent[key]=1; trade("RESPONSIVE","LIMIT");}
   }
   const iceberg=((data&&data.rows)||[]).find(r=>r.chart==="ICEBERG");
-  if(autoOn("ICEBERG")&&iceberg&&iceberg.button===true&&(iceberg.side==="BUY"||iceberg.side==="SELL")){
+  if(autoOn("ICEBERG")&&iceberg&&iceberg.button===true&&(iceberg.side==="BUY"||iceberg.side==="SELL")&&!wayOpen(iceberg.side)){
     const stop=Number(iceberg.risk_stop!=null?iceberg.risk_stop:iceberg.stop);
     const targets=(iceberg.targets||[]).map(Number).filter(n=>n>0);
     const quote=(data&&data.quote)||{};
@@ -638,7 +659,7 @@ function armSwitches(){
     }
   }
   const scalp=((data&&data.rows)||[]).find(r=>r.chart==="SCALP");
-  if(autoOn("SCALP")&&scalp&&scalp.button===true&&(scalp.side==="BUY"||scalp.side==="SELL")){
+  if(autoOn("SCALP")&&scalp&&scalp.button===true&&(scalp.side==="BUY"||scalp.side==="SELL")&&!wayOpen(scalp.side)){
     const quote=(data&&data.quote)||{};
     const bid=Number(quote.bid), ask=Number(quote.ask);
     const live=scalp.side==="SELL"?bid:ask;
@@ -1853,7 +1874,7 @@ function chaseLevel(job){
   return job.original;
 }
 function chaseStop(side, price){
-  const base={XAUUSD:2,XAGUSD:0.2,WTI:0.2,EURUSD:0.002,USDJPY:0.2,NAS100:20,GER40:20,BTCUSD:20,"NG-C":0.05};
+  const base={XAUUSD:2,XAGUSD:0.2,WTI:0.2,EURUSD:0.002,USDJPY:0.2,NAS100:20,GER40:20,BTCUSD:50,"NG-C":0.05};
   const pip={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1};
   let dist=base[symbol]||0;
   const pad=pip[symbol]||0;
@@ -2002,13 +2023,26 @@ async function chaseTick(){
       return;
     }
     job.stop=moved;
+    job.wasAt=false;
     job.phase="armed";
     if(!chasePays(job.side, level, moved, job.targets)){
       chaseJob=null;
       setStatus("CHASE · the stop is wider and neither target pays 1.5R. No new limit.", 12000);
       return;
     }
-    setStatus("CHASE · the limit moves to "+level+". The stop moves to "+moved+".", 12000);
+    const whereNow=chasePlace(job.side, live, level, spread);
+    const stateNow=bookState(job.side);
+    if(whereNow==="wrong"||stateNow!=="defend"){
+      setStatus(stateNow==="against"?"CHASE · the other side is hitting. The new limit is not sent.":"CHASE · the line moved to "+level+". The book is not defending it. No limit.", 12000);
+      return;
+    }
+    job.wasAt=whereNow==="at";
+    job.placing=true;
+    job.phase="limit";
+    const placed=await sendChaseOrders(job, true, level);
+    job.placing=false;
+    if(!placed) job.phase="armed";
+    else setStatus("CHASE · the limit moves to "+level+". The stop moves to "+moved+".", 12000);
     return;
   }
   if(chasePrinted(job.side, live, job.first)){job.phase="done"; await finishChase("CHASE · cancelled. The first target has printed.");return}
@@ -2017,7 +2051,7 @@ async function chaseTick(){
   const where=chasePlace(job.side, live, job.original, spread);
   const state=bookState(job.side);
   const had=(job.tickets||[]).some(item=>item.ticket>0);
-  if(where==="toward"&&had&&!job.chased&&state!=="against"){
+  if(where==="toward"&&had&&!job.chased&&job.wasAt&&state==="defend"){
     job.phase="pulling";
     const cancelled=await cancelChaseTickets(job);
     if(!cancelled){job.phase="armed"; setStatus("CHASE · the old limit is still working. Nothing new was sent.", 12000); return}
@@ -2055,6 +2089,7 @@ async function chaseTick(){
       return;
     }
     job.crossed=true;
+    job.wasAt=where==="at";
     job.placing=true;
     job.phase="limit";
     const ok=await sendChaseOrders(job, true, job.original);
@@ -2368,8 +2403,8 @@ async function sweepTick(){
     }
     if(liveState==="left"){
       if(job.chased){await sweepFinish("SWEEP · one market was already sent. No second.","One market already sent.");return}
-      if(bookState(job.side)==="against"){
-        await sweepFinish("SWEEP · cancelled. The other side is hitting. No market.","The other side is hitting.");
+      if(bookState(job.side)!=="defend"){
+        await sweepFinish("SWEEP · cancelled. The book is not defending the wick. No market.","The book is not defending the wick.");
         return;
       }
       if(!sweepPays(job.side, live, job.stop, job.target||target)){
@@ -2423,6 +2458,14 @@ async function sweepTick(){
   job.target=target;
   job.reason=row.reason||"";
   job.decision=row.decision||"";
+  if(sweepTakes(row)){
+    const old=(data.positions||[]).filter(function(p){return String(p.row||"")==="UNFINISHED"&&String(p.side||"").indexOf(row.side)===0&&p.working==="limit";});
+    for(const item of old){
+      try{
+        await fetch("/api/v19/signals/ticket",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({owner_approved:true,fast_ack:true,ticket:item.ticket,action:"CANCEL",reason:"SWEEP"})});
+      }catch(e){}
+    }
+  }
   const ok=await sweepSend(job, false);
   if(sweepJob) sweepJob.placing=false;
   if(!ok){
@@ -6660,11 +6703,9 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
             return ("LIMIT", entry)
         return None
     if chart == "UNFINISHED":
-        if state != "defend" or not (button or row.get("chase_early")):
+        if row.get("chase_early") or not button or state != "defend" or where == "wrong":
             return None
-        if row.get("chase_early"):
-            return ("LIMIT", entry) if where == "at" else None
-        return None if where == "wrong" else ("LIMIT", entry)
+        return ("LIMIT", entry)
     if chart == "RESPONSIVE":
         return ("LIMIT", entry) if button and where != "wrong" else None
     if chart == "ICEBERG":
@@ -6807,6 +6848,47 @@ def _switch_cancel(host: Any, ticket: int) -> bool:
         return False
 
 
+def _way_taken(payload: dict[str, Any], jobs: list[dict[str, Any]], symbol: str, side: str, chart: str, entry: float | None, host: Any) -> bool:
+    """A second ticket the same way is not sent. A sweep that traded through takes the unfinished limit off first."""
+    depth = payload.get("depth_book") if isinstance(payload.get("depth_book"), dict) else {}
+    same: list[tuple[str, dict[str, Any]]] = []
+    for job in jobs:
+        if job.get("symbol") == symbol and str(job.get("side") or "") == side:
+            same.append(("job", job))
+    for pos in payload.get("positions") or []:
+        if isinstance(pos, dict) and str(pos.get("side") or "").startswith(side):
+            same.append(("pos", pos))
+    if not same:
+        return False
+    if chart != "SWEEP" or not depth.get("sweep_consumed") or entry is None:
+        return True
+    floor = max(abs(float(entry)) * 1e-4, 0.5)
+    removable: list[dict[str, Any]] = []
+    for kind, item in same:
+        if kind == "job" and str(item.get("chart") or "") == "UNFINISHED":
+            price = _switch_float(item.get("entry"))
+            if price is not None and abs(price - float(entry)) <= floor:
+                removable.append(item)
+                continue
+            return True
+        if kind == "pos" and str(item.get("row") or "") == "UNFINISHED" and str(item.get("working") or "") == "limit":
+            price = _switch_float(item.get("price_open"))
+            if price is None or abs(price - float(entry)) > floor:
+                return True
+            ticket = int(item.get("ticket") or 0)
+            if ticket <= 0 or not _switch_cancel(host, ticket):
+                return True
+            continue
+        return True
+    for item in removable:
+        ticket = int(item.get("ticket") or 0)
+        if ticket > 0 and not _switch_cancel(host, ticket):
+            return True
+        if item in jobs:
+            jobs.remove(item)
+    return False
+
+
 def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
     """The seven switches for every symbol the page is not showing. Off cancels the limit this pass placed."""
     from zeus3.v19.private_book import _desk_has
@@ -6879,6 +6961,7 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                 and str(job.get("mode") or "") == "LIMIT"
                 and chart in _SWITCH_CHASE
                 and not job.get("chased")
+                and job.get("at_line")
                 and state == "defend"
             ):
                 entry = _switch_float(job.get("entry"))
@@ -6954,18 +7037,27 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                     continue
                 if side == "SELL" and not (target_px < entry < stop):
                     continue
+                if chart in {"EXTREME", "UNFINISHED"}:
+                    other = "UNFINISHED" if chart == "EXTREME" else "EXTREME"
+                    other_row = by_chart.get(other)
+                    other_entry = _switch_float((other_row or {}).get("limit_entry") if isinstance(other_row, dict) and other_row.get("limit_entry") is not None else (other_row or {}).get("entry"))
+                    floor = max(abs(entry - stop), abs(entry) * 1e-5, 1e-6)
+                    if other_entry is not None and abs(other_entry - entry) <= floor and _switch_busy(payload, jobs, symbol, side, other_entry, spread):
+                        continue
                 if _switch_busy(payload, jobs, symbol, side, entry, spread):
                     continue
             elif side == "BUY" and not (stop < bid and target_px > ask):
                 continue
             elif side == "SELL" and not (stop > ask and target_px < bid):
                 continue
+            if _way_taken(payload, jobs, symbol, side, chart, entry, host):
+                continue
             sent, lot = _switch_send(host, cfg, payload, symbol, chart, side, plan[0], entry, stop, target_px, risk_pct)
             if sent is None:
                 continue
             if sent <= 0 and plan[0] == "LIMIT" and entry is not None:
                 sent = _switch_match(host, symbol, side, entry)
-            jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "ticket": sent, "chased": plan[0] == "MARKET"})
+            jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "ticket": sent, "chased": plan[0] == "MARKET", "at_line": plan[0] == "LIMIT" and entry is not None and _switch_place(side, bid if side == "SELL" else ask, float(entry), spread) == "at"})
             try:
                 mark_taken({"symbol": symbol, "chart": chart, "side": side, "reason": row.get("reason") or chart, "entry": entry, "stop": stop, "target": target_px, "targets": target, "time": row.get("time") or "", "ticket": sent, "lot": lot, "order": plan[0], "who": "machine"})
             except Exception:
@@ -7099,6 +7191,12 @@ def _auto_loop() -> None:
                     _log_rest(host, seen)
                 except Exception as exc:
                     _auto_say(fresh, "The log stopped this pass. " + str(exc))
+                try:
+                    from zeus3.v19.manager_book import tend
+
+                    tend(host)
+                except Exception as exc:
+                    _auto_say(fresh, "The manager stopped this pass. " + str(exc))
                 if fresh.get("armed"):
                     try:
                         _auto_pass(host, fresh)

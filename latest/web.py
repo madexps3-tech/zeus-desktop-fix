@@ -1955,6 +1955,11 @@ class V19WebApp(ChartWebApp):
 
         return web.Response(text=render_signals_page(), content_type="text/html")
 
+    async def manager_page(self, request: web.Request) -> web.Response:
+        from zeus3.v19.manager_book import render
+
+        return web.Response(text=render(), content_type="text/html")
+
     async def signals_snapshot(self, request: web.Request) -> web.Response:
         from zeus3.v19.signals_page import signals_snapshot
 
@@ -2063,6 +2068,7 @@ class V19WebApp(ChartWebApp):
         app.router.add_get("/v19/strategies", self.strategy_portfolio_page)
         app.router.add_get("/v19/shadow", self.shadow_book_page)
         app.router.add_get("/v19/signals", self.signals_page)
+        app.router.add_get("/v19/manager", self.manager_page)
         app.router.add_get("/v19/state", self.state_page)
         app.router.add_get("/v19/state.pdf", self.state_pdf)
         app.router.add_get("/api/v19/signals", self.signals_snapshot)

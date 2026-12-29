@@ -887,21 +887,6 @@ def enforce_desk(
             else:
                 _refuse(row, "The first target is under 1.5R. Not a trade.")
             continue
-        if chart == "RESPONSIVE":
-            if extreme_live and str((extreme or {}).get("side") or "") != str(row.get("side") or ""):
-                _refuse(row, "The other side is still pushing. Not an order.")
-                continue
-            if (
-                extreme_live
-                and isinstance(extreme, dict)
-                and str(extreme.get("side") or "") == str(row.get("side") or "")
-                and extreme.get("entry") is not None
-                and _near(symbol, float(extreme["entry"]), entry)
-            ):
-                _refuse(row, "The extreme row has this price. Not an order.")
-                continue
-            if row.get("high_risk") and "Bank the first target." not in str(row.get("note") or ""):
-                row["note"] = (str(row.get("note") or "") + " Bank the first target.").strip()
         if already_sent(symbol, chart, str(row.get("side") or ""), entry):
             _refuse(row, "The same signal was already sent.")
             continue
@@ -921,49 +906,18 @@ def enforce_desk(
         if str(row.get("chart") or "") == "ICEBERG":
             continue
         if chart in {"PULLBACK", "SWEEP"}:
-            row["auto_order"] = False
+            row["auto_order"] = True
             continue
         side = str(row.get("side") or "")
         if confirmed:
             blocked = line_blocks(side, confirmed)
         elif live:
-            blocked = line_blocks(side, live) or "The book is changing. Not an order yet."
+            blocked = line_blocks(side, live)
         else:
             blocked = ""
-        if chart == "EXTREME" and blocked:
+        if blocked and chart in {"EXTREME", "UNFINISHED"}:
             row["market_on"] = False
-            row["auto_order"] = False
-            _refuse(row, blocked + " The limit is off.")
             continue
-        if chart == "UNFINISHED" and blocked:
-            row["auto_order"] = False
-            _refuse(row, blocked + " The limit is off.")
-            continue
-        if blocked in {"Price is pushing up.", "Price is pushing down."} or (
-            not confirmed and live in {"Price is pushing up.", "Price is pushing down."}
-        ):
-            row["auto_order"] = False
-            extra = "Price is pushing. The button stays. This can be a reentry. Auto does not send."
-            note = str(row.get("note") or "")
-            if "This can be a reentry." not in note:
-                row["note"] = (note + " " + extra).strip()
-            continue
-        if blocked and gold_note_only(symbol, chart, blocked):
-            if blocked in WALL_NOTE:
-                extra = "Wall above. The buy stays." if side == "BUY" else "Wall below. The sell stays."
-            elif blocked == CLOCK_NOTE:
-                extra = CLOCK_NOTE + " The trade stays."
-            else:
-                extra = blocked
-            note = str(row.get("note") or "")
-            if extra not in note:
-                row["note"] = (note + " " + extra).strip()
-            continue
-        if blocked and chart in HOLD_BUTTONS:
-            row["auto_order"] = False
-            continue
-        if blocked:
-            _refuse(row, blocked)
     _session_gate(symbol, rows, book)
     try:
         from zeus3.v19.book_amend import apply_gates
@@ -1034,24 +988,6 @@ def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] 
         if chart == "SWING":
             _refuse(row, "Swing is off.")
             continue
-        if accepted and chart == "RESPONSIVE" and side and side != accepted and row.get("button"):
-            _refuse(row, "Price has accepted outside value. The fade stays off.")
-            continue
-        if day == "BALANCE" and chart == "INTERDAY" and row.get("button"):
-            _refuse(row, "Balance day. This row stays off.")
-        elif day == "BALANCE" and chart == "LEAVE" and row.get("button") and side != accepted:
-            _refuse(row, "Balance day. This row stays off.")
-        elif day in {"TREND UP", "TREND DOWN"} and chart in {"SCALP", "RESPONSIVE"} and row.get("button"):
-            _refuse(row, "Trend day. This row stays off.")
-        if chart not in {"SCALP", "EXTREME", "RESPONSIVE"} or not row.get("button") or loud is None:
-            continue
-        try:
-            entry = float(row.get("entry"))
-            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
-        except (TypeError, ValueError):
-            continue
-        if abs(entry - stop) + 1e-9 < loud:
-            _refuse(row, "The last minute is bigger than the stop. Not a trade.")
 
 
 def _on_side(side: str, entry: float, prices: list[float]) -> list[float]:
