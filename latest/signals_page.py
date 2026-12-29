@@ -403,19 +403,32 @@ async function load(force, view){
     if(id!==loadId || want!==symbol || wantChart!==chart)return;
     if(j.chart && j.chart!==wantChart)return;
     if(!r.ok||!j.ok)throw Error(j.message||("HTTP "+r.status));
-    data=j; rememberView(j); $("clock").textContent=j.server_time||"";
-    if(j.partial) setStatus("Candles are up. Reading the rows.");
+    if(j.partial){
+      const kept=data&&data.symbol===want&&(data.rows||[]).length&&!(j.rows||[]).length?data:null;
+      if(kept){
+        kept.candles=j.candles||kept.candles;
+        kept.quote=j.quote||kept.quote;
+        kept.server_time=j.server_time||kept.server_time;
+        if(j.symbol_rows) kept.symbol_rows=j.symbol_rows;
+      }else{
+        if(data&&data.symbol_rows&&!j.symbol_rows) j.symbol_rows=data.symbol_rows;
+        data=j;
+      }
+      setStatus("Candles are up. Reading the rows.", 15000);
+    }else data=j;
+    if(!j.partial) rememberView(j);
+    $("clock").textContent=j.server_time||"";
     const manage=$("manage");
-    if(manage){
+    if(manage && j.manage!=null){
       manage.dataset.on=j.manage?"1":"0";
       manage.textContent=j.manage?"MANAGE ON":"MANAGE OFF";
     }
     const ice=$("ice");
-    if(ice){
+    if(ice && j.ice_auto!=null){
       ice.dataset.on=j.ice_auto?"1":"0";
       ice.textContent=j.ice_auto?"ICE AUTO ON":"ICE AUTO OFF";
       const scalp=$("scalp");
-      if(scalp){scalp.dataset.on=j.scalp_auto?"1":"0";scalp.textContent=j.scalp_auto?"SCALP AUTO ON":"SCALP AUTO OFF";}
+      if(scalp && j.scalp_auto!=null){scalp.dataset.on=j.scalp_auto?"1":"0";scalp.textContent=j.scalp_auto?"SCALP AUTO ON":"SCALP AUTO OFF";}
     }
     draw(); paint(); consider(j); chaseTick(); leaveTick(); pullTick(); sweepTick(); armSwitches();
   }catch(e){
@@ -1828,7 +1841,9 @@ function paint(){
       return `<div class="item ${cls}"><span><span class="tag">${impact||"—"}</span>${name}</span><span class="when">${ev.when||""}</span></div>`;
     }).join("");
   }
-  if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(data&&data.destination?" "+data.destination:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
+  if(data&&data.partial){
+    if(Date.now()>=holdStatusUntil) $("status").textContent="Candles are up. Reading the rows.";
+  }else if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(data&&data.destination?" "+data.destination:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
 }
 function isProtected(position){
   const sl=Number(position.stop_loss), entry=Number(position.price_open);
@@ -2871,6 +2886,7 @@ setInterval(fastQuote,250);
 let watchAt=0, scanning=false;
 async function watchOthers(){
   if(document.visibilityState==="hidden"||scanning) return;
+  if(!data||data.partial||!((data.rows||[]).length)) return;
   const pair=PAIRS[watchAt%PAIRS.length];
   watchAt++;
   if(pair[0]===symbol){
@@ -5612,17 +5628,13 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     except Exception:
         pass
     quote = None
-    if not scan:
+    try:
+        quote = core.quote(symbol)
+    except Exception:
+        quote = None
+    if quote is None:
         try:
             quote = core.refresh_quote(symbol)
-        except Exception:
-            try:
-                quote = core.quote(symbol)
-            except Exception:
-                quote = None
-    else:
-        try:
-            quote = core.quote(symbol)
         except Exception:
             quote = None
     direct = None
@@ -6362,6 +6374,8 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
         "positions": [],
         "pools": [],
         "broker": symbol,
+        "symbol_rows": _symbol_rows(),
+        "switches": row_switches(),
         "server_time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
         "partial": True,
     }
