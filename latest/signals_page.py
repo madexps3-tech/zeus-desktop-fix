@@ -4855,7 +4855,7 @@ def _plan_read(host: Any, symbol: str) -> dict[str, Any] | None:
             gap = abs(float(poc) - bid)
         except (TypeError, ValueError):
             gap = None
-        if gap is None or gap > float(MAX_BASIS.get(symbol, 0.0) or 0.0):
+        if gap is None or (book.get("value_on_quote") is not True and gap > float(MAX_BASIS.get(symbol, 0.0) or 0.0)):
             book["val"] = book["vah"] = book["poc"] = None
     else:
         book["val"] = book["vah"] = book["poc"] = None

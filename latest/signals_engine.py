@@ -281,7 +281,7 @@ AUTO_STOP = {
 MAX_BASIS = {
     "XAUUSD": 80.0,
     "XAGUSD": 2.0,
-    "NAS100": 80.0,
+    "NAS100": 400.0,
     "WTI": 5.0,
     "EURUSD": 0.02,
     "USDJPY": 2.0,
@@ -6088,16 +6088,20 @@ def place_value(book: dict[str, Any] | None, symbol: str, bid: float | None, ask
         return
     mid = (float(bid) + float(ask)) / 2.0
     if abs(poc - mid) <= _band(symbol):
+        book["value_on_quote"] = True
         return
     last = book.get("last")
     if isinstance(last, bool) or not isinstance(last, (int, float)) or float(last) <= 0:
         return
-    shift = mid - float(last)
-    if abs(shift) > float(MAX_BASIS.get(symbol, 0.0) or 0.0):
+    last_f = float(last)
+    # The profile and the futures last come from the same study. A number on neither scale is not moved onto the quote.
+    if abs(poc - last_f) > max(abs(last_f) * 0.05, float(MAX_BASIS.get(symbol, 0.0) or 0.0)):
         return
+    shift = mid - last_f
     book["val"] = round(val + shift, 5)
     book["poc"] = round(poc + shift, 5)
     book["vah"] = round(vah + shift, 5)
+    book["value_on_quote"] = True
 
 
 def _hold_full(side: str, book: dict[str, Any] | None) -> bool:
@@ -6555,6 +6559,8 @@ def _value_area(
     vah = _price_field(book, "vah")
     if val is None or poc is None or vah is None or not (val <= poc <= vah) or vah <= val:
         return None
+    if isinstance(book, dict) and book.get("value_on_quote") is True:
+        return val, poc, vah
     if isinstance(bid, (int, float)) and not isinstance(bid, bool):
         limit = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
         if limit and abs(float(poc) - float(bid)) > limit:
