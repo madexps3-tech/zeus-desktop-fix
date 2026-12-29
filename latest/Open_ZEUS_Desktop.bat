@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/7bafa856facd4d3a8f1cdc4adf19342ecc9ac12c/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@7bafa856facd4d3a8f1cdc4adf19342ecc9ac12c/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/6484e0939cf599b93acd75065ebf61862b331f72/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@6484e0939cf599b93acd75065ebf61862b331f72/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying 7bafa85. A shown row is logged for every symbol. A sent ticket keeps its row. A stop with no target keeps how far price went.
+echo Copying the audited desk. The manager is on gold, bitcoin, Nasdaq, and oil. A switch that is on can send. The old day label does not turn it off.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
@@ -53,12 +53,16 @@ call :get hunt.py "%CD%\src\gold_shadow\hunt.py"
 if errorlevel 1 goto downfail
 call :get telegram_alert.py "%CD%\src\zeus3\v19\telegram_alert.py"
 if errorlevel 1 goto downfail
+call :get private_book.py "%CD%\src\zeus3\v19\private_book.py"
+if errorlevel 1 goto downfail
+call :get manager_book.py "%CD%\src\zeus3\v19\manager_book.py"
+if errorlevel 1 goto downfail
 call :get zeus_desktop.py "%CD%\zeus_desktop.py"
 if errorlevel 1 goto downfail
 call :get ZeusMboFlags.cpp "%CD%\ZeusMboFlags.cpp"
 if errorlevel 1 goto downfail
 echo Checking the page.
-"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; book=(root/'src'/'gold_shadow'/'mbo_book.py').read_text(encoding='utf-8'); engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); assert 'def latch' in book; assert 'def _keep_first' in engine; assert 'ICE_AUTO' in engine; assert 'def daily_range_factor' in engine; assert 'let leaveJob' in page; assert 'function sweepPays' in page; assert 'def _switch_pass' in page; assert 'No risk is set on the signal page' in page; assert '400.0' in engine; assert '/api/v19/signals/risk' in web; print('Page ok')"
+"%PY%" -c "import ast, pathlib; root=pathlib.Path(r'%CD%'); files=[root/'src'/'zeus3'/'v19'/'desk_rules.py', root/'src'/'zeus3'/'v19'/'signals_engine.py', root/'src'/'zeus3'/'v19'/'signals_page.py', root/'src'/'zeus3'/'v19'/'web.py', root/'src'/'zeus3'/'v19'/'private_book.py', root/'src'/'zeus3'/'v19'/'manager_book.py', root/'src'/'gold_shadow'/'mbo_book.py']; [ast.parse(p.read_text(encoding='utf-8')) for p in files]; engine=(root/'src'/'zeus3'/'v19'/'signals_engine.py').read_text(encoding='utf-8'); page=(root/'src'/'zeus3'/'v19'/'signals_page.py').read_text(encoding='utf-8'); web=(root/'src'/'zeus3'/'v19'/'web.py').read_text(encoding='utf-8'); book=(root/'src'/'zeus3'/'v19'/'private_book.py').read_text(encoding='utf-8'); mgr=(root/'src'/'zeus3'/'v19'/'manager_book.py').read_text(encoding='utf-8'); assert 'The stop is inside $50' in engine; assert 'def _switch_pass' in page; assert '/v19/manager' in web; assert 'BITCOIN' in book and '50.0, 50.0' in book; assert 'def tend' in mgr; print('Page ok')"
 if errorlevel 1 goto badpages
 echo.
 if exist "%CD%\zeus_probe.py" (
