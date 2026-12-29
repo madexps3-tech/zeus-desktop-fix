@@ -133,13 +133,13 @@ def _result(saved: dict[str, Any], bid: float | None, ask: float | None) -> str:
 def tend(host: Any) -> None:
     from zeus3.v19.book_amend import book_state
     from zeus3.v19.desk_rules import _load_tickets
-    from zeus3.v19.private_book import _SideBook
+    from zeus3.v19.private_book import _HostBook
     from zeus3.v19.signals_engine import depth_state
     from zeus3.v19.signals_page import _payload, _positions
 
     saved = _load_tickets()
     memory = _load_state()
-    link = _SideBook(host)
+    link = _HostBook(host)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for symbol in MANAGED:
         try:
@@ -174,6 +174,7 @@ def tend(host: Any) -> None:
             hit = str(view.get("hit") or "")
             prior = memory.get(str(ticket)) if isinstance(memory.get(str(ticket)), dict) else {}
             action, why, level = decide(side, entry, stop, target, bid, ask, book, state, hit, bool(prior.get("halved")))
+            link.last_error = ""
             done = ""
             if action == "bank":
                 if link.close_ticket(ticket, pos):
@@ -193,6 +194,9 @@ def tend(host: Any) -> None:
                     done = "The target was not moved."
             else:
                 done = "Left."
+            reason = str(getattr(link, "last_error", "") or "").strip()
+            if reason and reason not in done:
+                done = done + " " + reason
             text = why + " " + done
             if prior.get("last") == text:
                 memory[str(ticket)] = prior

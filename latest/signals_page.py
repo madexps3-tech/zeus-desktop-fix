@@ -614,90 +614,7 @@ function armSwitches(){
   if(!autoOn("SWEEP")&&sweepJob){sweepFinish("SWEEP · off. The limit is cancelled. No market.","The switch is off.");}
   if(!autoOn("PULLBACK")&&pullJob){pullFinish("PULLBACK · off. The limit is cancelled. No market and no chase.");}
   if(!autoOn("UNFINISHED")&&typeof chaseJob!=="undefined"&&chaseJob){finishChase("UNFINISHED · off. The limit is cancelled. It does not chase.");}
-  if(autoOn("SWEEP")&&!sweepJob&&sweep&&sweep.sweep_live==="ready"&&sweep.button===true&&!sweepUsed(sweep)&&(!wayOpen(sweep.side)||sweepTakes(sweep))) runSweep();
-  const pull=pullRow();
-  const same=pull&&sweep&&pull.entry!=null&&sweep.entry!=null&&Math.abs(Number(pull.entry)-Number(sweep.entry))<1e-6;
-  if(autoOn("PULLBACK")&&!same&&!pullJob&&pull&&pull.button===true&&pull.pull_live==="ready"&&!wayOpen(pull.side)) runPull(pull);
-  const extreme=((data&&data.rows)||[]).find(r=>r.chart==="EXTREME");
-  const unfinished=((data&&data.rows)||[]).find(r=>r.chart==="UNFINISHED");
-  function sameAuction(left, right){
-    if(!left||!right||left.side!==right.side) return false;
-    const a=Number(left.limit_entry!=null?left.limit_entry:left.entry);
-    const b=Number(right.limit_entry!=null?right.limit_entry:right.entry);
-    if(!(a>0)||!(b>0)) return false;
-    const stop=Math.max(Math.abs(a-Number(left.stop||a)), Math.abs(b-Number(right.stop||b)));
-    return Math.abs(a-b)<=stop+1e-6;
-  }
-  if(autoOn("EXTREME")&&extreme&&extreme.button===true&&(extreme.side==="BUY"||extreme.side==="SELL")&&!wayOpen(extreme.side)&&!(chaseJob&&sameAuction(extreme, unfinished))){
-    const quote=(data&&data.quote)||{};
-    const bid=Number(quote.bid), ask=Number(quote.ask);
-    const live=extreme.side==="SELL"?bid:ask;
-    const stop=Number(extreme.risk_stop!=null?extreme.risk_stop:extreme.stop);
-    const targets=(extreme.targets||[]).map(Number).filter(n=>n>0);
-    const spread=Math.abs(ask-bid)||0;
-    const where=chasePlace(extreme.side, live, Number(extreme.entry), spread);
-    const pays=chasePays(extreme.side, live, stop, targets.length?targets:[Number(extreme.target)]);
-    window._switchSent=window._switchSent||{};
-    if(extreme.market_on===true&&bookAgrees(extreme.side)&&bookState(extreme.side)!=="against"&&pays){
-      const key="EXTREME|"+symbol+"|"+extreme.side+"|MARKET|"+extreme.entry+"|"+extreme.stop;
-      if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","MARKET");}
-    }else if(extreme.market_on!==true&&bookState(extreme.side)==="defend"){
-      const key="EXTREME|"+symbol+"|"+extreme.side+"|LIMIT|"+extreme.entry+"|"+extreme.stop;
-      if(!window._switchSent[key]){window._switchSent[key]=1; trade("EXTREME","LIMIT");}
-    }
-  }
-  const extremeLive=autoOn("EXTREME")&&extreme&&extreme.button===true&&bookState(extreme.side)==="defend";
-  if(autoOn("UNFINISHED")&&unfinished&&unfinished.button===true&&!unfinished.chase_early&&(unfinished.side==="BUY"||unfinished.side==="SELL")&&!wayOpen(unfinished.side)&&!(extremeLive&&sameAuction(unfinished, extreme))){
-    const ident=Number(unfinished.limit_entry!=null?unfinished.limit_entry:unfinished.entry);
-    const quote=(data&&data.quote)||{};
-    const bid=Number(quote.bid), ask=Number(quote.ask);
-    const live=unfinished.side==="SELL"?bid:ask;
-    const pad=Math.abs(ask-bid)||0;
-    const where=chasePlace(unfinished.side, live, ident, pad);
-    const key="UNFINISHED|"+symbol+"|"+unfinished.side;
-    window._switchSent=window._switchSent||{};
-    const place=bookState(unfinished.side)==="defend"&&where!=="wrong";
-    if(place&&!window._switchSent[key]&&!(typeof chaseJob!=="undefined"&&chaseJob)){window._switchSent[key]=1; runChase(unfinished, key);}
-  }
-  const responsive=((data&&data.rows)||[]).find(r=>r.chart==="RESPONSIVE");
-  if(autoOn("RESPONSIVE")&&responsive&&responsive.button===true&&(responsive.side==="BUY"||responsive.side==="SELL")&&!wayOpen(responsive.side)){
-    const quote=(data&&data.quote)||{};
-    const bid=Number(quote.bid), ask=Number(quote.ask);
-    const live=responsive.side==="SELL"?bid:ask;
-    const spread=Math.abs(ask-bid)||0;
-    const where=chasePlace(responsive.side, live, Number(responsive.limit_entry!=null?responsive.limit_entry:responsive.entry), spread);
-    const key="RESPONSIVE|"+symbol+"|"+responsive.side+"|"+responsive.entry+"|"+responsive.stop;
-    window._switchSent=window._switchSent||{};
-    if(where!=="wrong"&&!window._switchSent[key]){window._switchSent[key]=1; trade("RESPONSIVE","LIMIT");}
-  }
-  const iceberg=((data&&data.rows)||[]).find(r=>r.chart==="ICEBERG");
-  if(autoOn("ICEBERG")&&iceberg&&iceberg.button===true&&(iceberg.side==="BUY"||iceberg.side==="SELL")&&!wayOpen(iceberg.side)){
-    const stop=Number(iceberg.risk_stop!=null?iceberg.risk_stop:iceberg.stop);
-    const targets=(iceberg.targets||[]).map(Number).filter(n=>n>0);
-    const quote=(data&&data.quote)||{};
-    const live=iceberg.side==="SELL"?Number(quote.bid):Number(quote.ask);
-    const key="ICEBERG|"+symbol+"|"+iceberg.side+"|"+(iceberg.ice_order||"limit")+"|"+iceberg.entry+"|"+iceberg.stop;
-    window._switchSent=window._switchSent||{};
-    if(!window._switchSent[key]){
-      if(iceberg.ice_order==="market"&&bookAgrees(iceberg.side)&&chasePays(iceberg.side, live, stop, targets.length?targets:[Number(iceberg.target)])){
-        window._switchSent[key]=1; trade("ICEBERG","MARKET");
-      }else if(iceberg.ice_order!=="market"){
-        window._switchSent[key]=1; trade("ICEBERG","LIMIT");
-      }
-    }
-  }
-  const scalp=((data&&data.rows)||[]).find(r=>r.chart==="SCALP");
-  if(autoOn("SCALP")&&scalp&&scalp.button===true&&(scalp.side==="BUY"||scalp.side==="SELL")&&!wayOpen(scalp.side)){
-    const quote=(data&&data.quote)||{};
-    const bid=Number(quote.bid), ask=Number(quote.ask);
-    const live=scalp.side==="SELL"?bid:ask;
-    const spread=Math.abs(ask-bid)||0;
-    const entry=Number(scalp.limit_entry!=null?scalp.limit_entry:scalp.entry);
-    const where=chasePlace(scalp.side, live, entry, spread);
-    const key="SCALP|"+symbol+"|"+scalp.side+"|"+scalp.entry+"|"+scalp.stop;
-    window._switchSent=window._switchSent||{};
-    if(where!=="wrong"&&!window._switchSent[key]){window._switchSent[key]=1; trade("SCALP","LIMIT");}
-  }
+  return;
 }
 async function toggleIce(){
   const button=$("ice");
@@ -6962,9 +6879,78 @@ def _way_taken(payload: dict[str, Any], jobs: list[dict[str, Any]], symbol: str,
     return False
 
 
+def _switch_through(side: str, target: float | None, bid: float | None, ask: float | None) -> bool:
+    """The limit's own target has traded. The order is finished even if it never filled."""
+    if target is None:
+        return False
+    if side == "SELL" and ask is not None and ask <= target:
+        return True
+    if side == "BUY" and bid is not None and bid >= target:
+        return True
+    return False
+
+
+def _switch_drop(host: Any, cfg: dict[str, Any], jobs: list[dict[str, Any]], job: dict[str, Any], label: str, why: str) -> bool:
+    """Cancel the working limit. Leave the job in place when the broker keeps it."""
+    ticket = int(job.get("ticket") or 0)
+    chart = str(job.get("chart") or "").lower()
+    if ticket > 0 and not _switch_cancel(host, ticket):
+        _auto_say(cfg, label + " " + chart + " " + why + " The limit is still working.")
+        return False
+    if job in jobs:
+        jobs.remove(job)
+    _auto_say(cfg, label + " " + chart + " " + why)
+    return True
+
+
+def _switch_adopt(symbol: str, jobs: list[dict[str, Any]], payload: dict[str, Any]) -> None:
+    """A working limit Zeus opened is a job even when the page that sent it is gone."""
+    known = {int(item.get("ticket") or 0) for item in jobs}
+    held = {(item.get("symbol"), item.get("chart")) for item in jobs}
+    for pos in payload.get("positions") or []:
+        if not isinstance(pos, dict) or pos.get("working") != "limit":
+            continue
+        chart = str(pos.get("row") or "")
+        if chart not in _SWITCH_DEFEND and chart != "RESPONSIVE":
+            continue
+        try:
+            ticket = int(pos.get("ticket") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ticket <= 0:
+            continue
+        target = _switch_float(pos.get("take_profit"))
+        if ticket in known:
+            for item in jobs:
+                if int(item.get("ticket") or 0) == ticket and target is not None and item.get("target") is None:
+                    item["target"] = target
+            continue
+        if (symbol, chart) in held:
+            continue
+        side = str(pos.get("side") or "")
+        if side.startswith("BUY"):
+            side = "BUY"
+        elif side.startswith("SELL"):
+            side = "SELL"
+        else:
+            continue
+        jobs.append({
+            "symbol": symbol,
+            "chart": chart,
+            "side": side,
+            "mode": "LIMIT",
+            "entry": _switch_float(pos.get("price_open")),
+            "target": target,
+            "ticket": ticket,
+            "chased": False,
+            "at_line": False,
+        })
+        known.add(ticket)
+        held.add((symbol, chart))
+
+
 def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
-    """The seven switches for every symbol the page is not showing. Off cancels the limit this pass placed."""
-    from zeus3.v19.private_book import _desk_has
+    """The seven switches. The ticket is managed whether or not that symbol is on the screen."""
     from zeus3.v19.signals_engine import either_pays
 
     read: set[str] = set()
@@ -6977,22 +6963,8 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
     risk_pct = shown[0] if shown else None
     risk_label = shown[1] if shown else ""
     for symbol in PAIRS:
-        if _desk_has(symbol):
-            continue
         wanted = [name for name in (rows_on.get(symbol) or []) if name in _SWITCHES]
         label = LABELS.get(symbol, symbol)
-        for job in list(jobs):
-            if job.get("symbol") != symbol or str(job.get("chart") or "") in wanted:
-                continue
-            ticket = int(job.get("ticket") or 0)
-            if ticket > 0 and str(job.get("mode") or "") == "LIMIT" and not _switch_cancel(host, ticket):
-                _auto_say(cfg, label + " " + str(job.get("chart") or "").lower() + " is off. The limit is still working.")
-                continue
-            if ticket > 0 and str(job.get("mode") or "") == "LIMIT":
-                _auto_say(cfg, label + " " + str(job.get("chart") or "").lower() + " is off. The limit is cancelled.")
-            jobs.remove(job)
-        if not wanted:
-            continue
         try:
             read.add(symbol)
             payload = _payload(symbol, "M1", host, True)
@@ -7010,38 +6982,52 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
             _auto_say(cfg, label + " has no live price.")
             continue
         spread = abs(ask - bid)
+        _switch_adopt(symbol, jobs, payload)
+        for job in list(jobs):
+            if job.get("symbol") != symbol or str(job.get("chart") or "") in wanted:
+                continue
+            if not _switch_drop(host, cfg, jobs, job, label, "is off. The limit is off."):
+                continue
+        if not wanted:
+            continue
         by_chart = {str(row.get("chart") or ""): row for row in (payload.get("rows") or []) if isinstance(row, dict)}
         for chart in wanted:
             row = by_chart.get(chart)
             job = next((item for item in jobs if item.get("symbol") == symbol and item.get("chart") == chart), None)
             if not isinstance(row, dict):
+                if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
+                    _switch_drop(host, cfg, jobs, job, label, "the row is gone. The limit is off.")
                 continue
             side = str(row.get("side") or "")
             state = _switch_state(payload, side) if side in {"BUY", "SELL"} else "quiet"
-            if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
-                pull = (chart in _SWITCH_DEFEND and state != "defend") or (chart == "RESPONSIVE" and state == "against")
-                if pull:
-                    ticket = int(job.get("ticket") or 0)
-                    if ticket > 0 and not _switch_cancel(host, ticket):
-                        _auto_say(cfg, label + " " + chart.lower() + " is not being defended. The limit is still working.")
-                        continue
-                    jobs.remove(job)
-                    _auto_say(cfg, label + " " + chart.lower() + " is not being defended. The limit is off.")
-                    job = None
-            if (
-                job
-                and side in {"BUY", "SELL"}
-                and str(job.get("mode") or "") == "LIMIT"
-                and chart in _SWITCH_CHASE
-                and not job.get("chased")
-                and job.get("at_line")
-                and state == "defend"
-            ):
-                entry = _switch_float(job.get("entry"))
+            if state == "missing" and job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
+                _auto_say(cfg, label + " " + chart.lower() + " book is not on this pass. The limit stays.")
+                continue
+            if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased") and side in {"BUY", "SELL"}:
+                held = _switch_float(job.get("entry"))
                 live = bid if side == "SELL" else ask
+                done = _switch_through(side, _switch_float(job.get("target")), bid, ask)
+                gone = done or (chart in _SWITCH_DEFEND and state != "defend") or (chart == "RESPONSIVE" and state == "against")
+                if gone:
+                    why = "the target has traded. The limit is off." if done else "is not being defended. The limit is off."
+                    _switch_drop(host, cfg, jobs, job, label, why)
+                    continue
+                if held is not None and state == "defend" and live is not None and _switch_place(side, live, held, spread) == "at":
+                    job["at_line"] = True
                 stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
                 targets = _switch_targets(row)
-                if entry is not None and stop is not None and targets and _switch_place(side, live, entry, spread) == "toward" and either_pays(side, live, stop, targets):
+                missed = bool(job.get("at_line") or row.get("chase"))
+                if (
+                    chart in _SWITCH_CHASE
+                    and missed
+                    and state == "defend"
+                    and held is not None
+                    and live is not None
+                    and stop is not None
+                    and targets
+                    and _switch_place(side, live, held, spread) == "toward"
+                    and either_pays(side, live, stop, targets)
+                ):
                     if risk_pct is None:
                         _auto_say(cfg, "No risk is set on the signal page. Nothing sent.")
                         continue
@@ -7049,13 +7035,12 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                     if ticket > 0 and not _switch_cancel(host, ticket):
                         _auto_say(cfg, label + " " + chart.lower() + " limit is still working. No market.")
                         continue
+                    if job in jobs:
+                        jobs.remove(job)
                     sent, lot = _switch_send(host, cfg, payload, symbol, chart, side, "MARKET", None, stop, targets[0], risk_pct)
                     if sent is None:
-                        jobs.remove(job)
                         continue
-                    job["mode"] = "MARKET"
-                    job["chased"] = True
-                    job["ticket"] = sent
+                    jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": "MARKET", "entry": held, "target": targets[0], "ticket": sent, "chased": True, "at_line": False})
                     try:
                         from zeus3.v19.signals_engine import note_placed
 
@@ -7065,7 +7050,7 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                             "chart": chart,
                             "side": side,
                             "reason": row.get("reason") or chart,
-                            "entry": entry,
+                            "entry": held,
                             "stop": stop,
                             "target": targets[0],
                             "targets": targets,
@@ -7079,19 +7064,29 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                     _auto_say(cfg, label + " " + chart.lower() + " limit was missed. One market.")
                     continue
             plan = _switch_plan(symbol, payload, chart, row)
-            if job:
-                if plan and plan[0] == "LIMIT" and plan[1] is not None and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
-                    old = _switch_float(job.get("entry"))
-                    if old is not None and abs(old - plan[1]) > max(spread, abs(plan[1]) * 1e-5, 1e-6):
-                        ticket = int(job.get("ticket") or 0)
-                        if ticket > 0 and not _switch_cancel(host, ticket):
-                            continue
-                        jobs.remove(job)
-                        job = None
-                    else:
-                        continue
-                else:
+            if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
+                old = _switch_float(job.get("entry"))
+                same = (
+                    plan is not None
+                    and plan[0] == "LIMIT"
+                    and plan[1] is not None
+                    and old is not None
+                    and abs(old - plan[1]) <= max(spread, abs(plan[1]) * 1e-5, 1e-6)
+                )
+                if same:
                     continue
+                if chart in _SWITCH_CHASE and plan is not None and plan[0] == "LIMIT" and plan[1] is not None and state == "defend":
+                    if not _switch_drop(host, cfg, jobs, job, label, "the limit moves."):
+                        continue
+                    job = None
+                else:
+                    if not _switch_drop(host, cfg, jobs, job, label, "the price has left. The limit is off."):
+                        continue
+                    if chart in _SWITCH_CHASE or plan is None or state != "defend":
+                        continue
+                    job = None
+            elif job:
+                continue
             if plan is None or side not in {"BUY", "SELL"}:
                 continue
             if risk_pct is None:
@@ -7130,7 +7125,7 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
                 continue
             if sent <= 0 and plan[0] == "LIMIT" and entry is not None:
                 sent = _switch_match(host, symbol, side, entry)
-            jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "ticket": sent, "chased": plan[0] == "MARKET", "at_line": plan[0] == "LIMIT" and entry is not None and _switch_place(side, bid if side == "SELL" else ask, float(entry), spread) == "at"})
+            jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "target": target_px, "ticket": sent, "chased": plan[0] == "MARKET", "at_line": plan[0] == "LIMIT" and entry is not None and _switch_place(side, bid if side == "SELL" else ask, float(entry), spread) == "at"})
             try:
                 mark_taken({"symbol": symbol, "chart": chart, "side": side, "reason": row.get("reason") or chart, "entry": entry, "stop": stop, "target": target_px, "targets": target, "time": row.get("time") or "", "ticket": sent, "lot": lot, "order": plan[0], "who": "machine"})
             except Exception:
