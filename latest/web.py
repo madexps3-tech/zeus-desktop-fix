@@ -311,7 +311,7 @@ class V19WebApp(ChartWebApp):
 
     async def _boot_after_open(self) -> None:
         """Research and the auto loops start after the chart has had the feed."""
-        await asyncio.sleep(20)
+        await asyncio.sleep(45)
         try:
             self.integrated_brain = await asyncio.to_thread(self._new_integrated_brain, self.runtime)
             self._brain_last_tick = None

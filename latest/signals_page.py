@@ -404,6 +404,7 @@ async function load(force, view){
     if(j.chart && j.chart!==wantChart)return;
     if(!r.ok||!j.ok)throw Error(j.message||("HTTP "+r.status));
     data=j; rememberView(j); $("clock").textContent=j.server_time||"";
+    if(j.partial) setStatus("Candles are up. Reading the rows.");
     const manage=$("manage");
     if(manage){
       manage.dataset.on=j.manage?"1":"0";
@@ -6367,7 +6368,6 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
 
 
 async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
-    _auto_ensure(host)
     symbol = str(request.query.get("symbol") or "XAUUSD").upper()
     chart = str(request.query.get("chart") or "M5").upper()
     scan = str(request.query.get("scan") or "") == "1"
@@ -6429,6 +6429,7 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     if not scan and payload.get("candles"):
         _LAST[symbol + "|" + chart] = payload
         _VIEW[symbol] = payload
+        _auto_ensure(host)
     try:
         from zeus3.v19.telegram_alert import announce, start
 
@@ -7218,6 +7219,7 @@ def _log_rest(host: Any, skip: set[str]) -> None:
 def _auto_loop() -> None:
     import time
 
+    time.sleep(30)
     while True:
         host = _AUTO_HOST
         if host is not None:
