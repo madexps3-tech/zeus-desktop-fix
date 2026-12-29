@@ -316,7 +316,7 @@ let symbol=localStorage.getItem("sig_symbol")||"XAUUSD";
 let chart=localStorage.getItem("sig_chart")||"M5";
 let data=null, visible=80, pan=0, drag=null, cursor=null, selected=chart, pickedRow="INTRADAY";
 let chartBox=null, lineDrag=null, audioCtx=null, priceLock=null;
-let busy=false, timer=null, control=null, holdStatusUntil=0, loadId=0;
+let busy=false, timer=null, control=null, holdStatusUntil=0, loadId=0, switchStamp=0, playDrawn="";
 const saved={};
 let showZones=localStorage.getItem("sig_zones")!=="0";
 let showM5=localStorage.getItem("sig_m5")==="1";
@@ -390,6 +390,7 @@ async function load(force, view){
   if(document.visibilityState==="hidden")return;
   if(busy && !force)return;
   const id=++loadId;
+  const stampAtStart=switchStamp;
   const want=symbol, wantChart=chart;
   if(control)control.abort();
   control=new AbortController();
@@ -403,6 +404,7 @@ async function load(force, view){
     if(id!==loadId || want!==symbol || wantChart!==chart)return;
     if(j.chart && j.chart!==wantChart)return;
     if(!r.ok||!j.ok)throw Error(j.message||("HTTP "+r.status));
+    if(stampAtStart!==switchStamp && data && data.symbol_rows) j.symbol_rows=data.symbol_rows;
     if(j.partial){
       const kept=data&&data.symbol===want&&(data.rows||[]).length&&!(j.rows||[]).length?data:null;
       if(kept){
@@ -563,15 +565,27 @@ async function submitOrder(body){
   return {ok:ok, ticket:ticket>0?ticket:0, volume:volume>0?volume:null, text:ok?("SENT · volume "+(ex.volume??"—")+" · "+(broker.comment||"check the MT5 Trade tab")):("NOT SENT · "+reason)};
 }
 async function toggleAuto(pair, name, on){
+  const stamp=++switchStamp;
+  if(data){
+    const rows=Object.assign({}, data.symbol_rows||{});
+    const cur=(rows[pair]||[]).slice();
+    const at=cur.indexOf(name);
+    if(on&&at<0) cur.push(name);
+    if(!on&&at>=0) cur.splice(at,1);
+    rows[pair]=cur;
+    data.symbol_rows=rows;
+    paint();
+  }
   try{
     const r=await fetch("/api/v19/signals/switch",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol:pair,name:name,on:!!on})});
     const j=await r.json();
     if(!r.ok||!j.ok)throw Error(j.message||"the switch was not saved");
+    if(stamp!==switchStamp) return;
     if(data) data.symbol_rows=j.symbol_rows||{};
     paint();
     armSwitches();
   }catch(e){
-    setStatus("SWITCH NOT SAVED · "+e.message, 8000);
+    if(stamp===switchStamp) setStatus("SWITCH NOT SAVED · "+e.message, 8000);
   }
 }
 function tradeOn(name){
@@ -1762,7 +1776,10 @@ function paintPlay(){
     }).join(" ");
     return "<div style='margin-top:6px'><b>"+pair[1]+"</b> "+bits+"</div>";
   }).join("");
-  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. On sends that symbol from the background while you are looking at another page. The page you are on still sends itself. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  const html="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. On sends that symbol from the background while you are looking at another page. The page you are on still sends itself. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  if(html===playDrawn) return;
+  playDrawn=html;
+  box.innerHTML=html;
 }
 function paint(){
   paintMood();
