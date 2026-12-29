@@ -87,6 +87,20 @@ def _printed(side: str, level: float, bid: float | None, ask: float | None) -> b
     return False
 
 
+def _is_add(chart: str) -> bool:
+    text = str(chart or "")
+    return text == "ADD" or text.endswith(" ADD")
+
+
+def _stop_ahead(side: str, entry: float, stop: float) -> bool:
+    """The stop is in profit. Sitting on the entry is not."""
+    if side == "BUY":
+        return stop > entry
+    if side == "SELL":
+        return stop < entry
+    return False
+
+
 def decide(
     side: str,
     entry: float,
@@ -98,6 +112,8 @@ def decide(
     state: str,
     hit: str,
     halved: bool,
+    chart: str = "",
+    hold: bool = False,
 ) -> tuple[str, str, float | None]:
     """bank, part, move, or leave. The price is the new target when the action is move."""
     live = bid if side == "BUY" else ask
@@ -107,15 +123,26 @@ def decide(
     ahead, _kind = _next_level(side, float(live), book)
     opposite = (side == "BUY" and hit == "SELLERS") or (side == "SELL" and hit == "BUYERS")
     hitting_next = bool(ahead is not None and opposite and state != "against")
+    name = str(chart or "")
+    if name == "SCALP" and target is not None and _printed(side, target, bid, ask):
+        return "bank", "The thick price printed. The whole scalp came off.", None
     if favor > 0 and state == "against":
+        if _is_add(name):
+            return "bank", "The other side is hitting and the size came off. The third came off.", None
         return "bank", "The other side is hitting and the size came off. The ticket came off.", None
+    if _is_add(name) and favor > 0 and hitting_next:
+        return "bank", "The next level is being hit against the trade. The third came off.", ahead
+    if hold and hitting_next:
+        if _stop_ahead(side, entry, stop):
+            return "leave", "The third is the one that comes off. The stop is in profit. The original stays.", None
+        return "bank", "The next level is being hit against the trade. The stop is not in profit. The original came off.", None
     if favor > 0 and hitting_next and not halved:
         return "part", "The next level is being hit against the trade. Half off.", ahead
-    if target is not None and _printed(side, target, bid, ask) and _with_trade(side, state, hit):
+    if name != "SCALP" and target is not None and _printed(side, target, bid, ask) and _with_trade(side, state, hit):
         further, further_kind = _next_level(side, target, book)
         if further is not None and abs(further - target) > 1e-9:
-            name = "unfinished price" if further_kind == "unfinished" else "value edge"
-            return "move", "That price printed and the book is still going. The rest is for the next " + name + " " + format(further, ".5f") + ".", further
+            kind_name = "unfinished price" if further_kind == "unfinished" else "value edge"
+            return "move", "That price printed and the book is still going. The rest is for the next " + kind_name + " " + format(further, ".5f") + ".", further
     if favor > 0 and hitting_next and halved:
         return "bank", "The next level is being hit against the trade again. The rest came off.", ahead
     return "leave", "Left. None of those.", None
@@ -151,6 +178,7 @@ def tend(host: Any) -> None:
         ask = _num(quote.get("ask"))
         book = payload.get("depth_book") if isinstance(payload.get("depth_book"), dict) else {}
         view = depth_state(symbol, book, bid, ask)
+        ready: list[dict[str, Any]] = []
         for pos in _positions(host, symbol):
             if str(pos.get("working") or "") != "position":
                 continue
@@ -170,10 +198,33 @@ def tend(host: Any) -> None:
                 target = _num(targets[0]) if targets else None
             if side not in {"BUY", "SELL"} or entry is None or stop is None:
                 continue
+            ready.append({
+                "pos": pos,
+                "ticket": ticket,
+                "row": row,
+                "side": side,
+                "entry": entry,
+                "stop": stop,
+                "target": target,
+            })
+        held = {(item["side"]) for item in ready if _is_add(str(item["row"].get("chart") or ""))}
+        ready.sort(key=lambda item: 0 if _is_add(str(item["row"].get("chart") or "")) else 1)
+        for item in ready:
+            pos = item["pos"]
+            ticket = item["ticket"]
+            row = item["row"]
+            side = item["side"]
+            entry = item["entry"]
+            stop = item["stop"]
+            target = item["target"]
+            chart = str(row.get("chart") or "")
             state = book_state(side, view, book)
             hit = str(view.get("hit") or "")
             prior = memory.get(str(ticket)) if isinstance(memory.get(str(ticket)), dict) else {}
-            action, why, level = decide(side, entry, stop, target, bid, ask, book, state, hit, bool(prior.get("halved")))
+            action, why, level = decide(
+                side, entry, stop, target, bid, ask, book, state, hit, bool(prior.get("halved")),
+                chart, side in held and not _is_add(chart),
+            )
             link.last_error = ""
             done = ""
             if action == "bank":

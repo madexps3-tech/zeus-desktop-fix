@@ -6949,6 +6949,268 @@ def _switch_adopt(symbol: str, jobs: list[dict[str, Any]], payload: dict[str, An
         held.add((symbol, chart))
 
 
+
+def _switch_locked(side: str, entry: float, stop: float) -> float:
+    """Price already locked in. A stop on the entry locks nothing."""
+    if side == "BUY" and stop > entry:
+        return stop - entry
+    if side == "SELL" and stop < entry:
+        return entry - stop
+    return 0.0
+
+
+
+def _switch_third_risk(host: Any, broker: str, lot: float, entry: float, stop: float) -> float | None:
+    """The percent that sizes this third on the terminal already open. A zero percent sends nothing."""
+    account = _account(host)
+    try:
+        equity = float(account.get("equity") or account.get("balance") or 0)
+    except (TypeError, ValueError):
+        equity = 0.0
+    try:
+        spec = host.runtime.worker.symbol_spec(str(broker))
+        tick_size = float(spec.tick_size or 0)
+        tick_value = float(spec.tick_value or 0)
+        step = float(spec.volume_step or 0)
+    except Exception:
+        return None
+    dist = abs(float(entry) - float(stop))
+    if equity <= 0 or tick_size <= 0 or tick_value <= 0 or dist <= 0 or lot <= 0:
+        return None
+    loss = (dist / tick_size) * tick_value
+    if loss <= 0:
+        return None
+    bump = step * 0.5 if step > 0 else 0.0
+    return ((float(lot) + bump) * loss / equity) * 100.0
+
+
+def _switch_third(host: Any, broker: str, volume: float) -> float | None:
+    """One third of the open lot, on this terminal's step. Under the minimum is not a size."""
+    try:
+        spec = host.runtime.worker.symbol_spec(str(broker))
+        step = float(spec.volume_step or 0)
+        minimum = float(spec.volume_min or 0)
+    except Exception:
+        return None
+    if step <= 0 or volume <= 0:
+        return None
+    lot = round(int((float(volume) / 3.0) / step) * step, 8)
+    if lot <= 0 or (minimum > 0 and lot + 1e-12 < minimum):
+        return None
+    return lot
+
+
+def _switch_adds(
+    host: Any,
+    cfg: dict[str, Any],
+    symbol: str,
+    payload: dict[str, Any],
+    jobs: list[dict[str, Any]],
+    wanted: list[str],
+    bid: float,
+    ask: float,
+    spread: float,
+    label: str,
+) -> None:
+    """One third, once, on an open unfinished or leave. Same price is not an add. A scalp is not an add."""
+    if symbol not in {"XAUUSD", "BTCUSD", "NAS100", "WTI"}:
+        return
+    from zeus3.v19.signals_engine import either_pays
+
+    def _is_add(chart: str) -> bool:
+        return str(chart or "").endswith(" ADD")
+
+    def _parents(parent: str, side: str) -> list[dict[str, Any]]:
+        found = []
+        for pos in payload.get("positions") or []:
+            if not isinstance(pos, dict) or str(pos.get("working") or "") != "position":
+                continue
+            if str(pos.get("row") or "") != parent or not str(pos.get("side") or "").startswith(side):
+                continue
+            found.append(pos)
+        return found
+
+    by_chart = {str(row.get("chart") or ""): row for row in (payload.get("rows") or []) if isinstance(row, dict)}
+    replace: dict[str, Any] | None = None
+    for job in list(jobs):
+        if job.get("symbol") != symbol or not _is_add(str(job.get("chart") or "")):
+            continue
+        parent = str(job.get("parent") or "")
+        if parent == "UNFINISHED" and "UNFINISHED" not in wanted:
+            _switch_drop(host, cfg, jobs, job, label, "is off. The third is off.")
+            continue
+        if job.get("chased"):
+            ticket = int(job.get("ticket") or 0)
+            still = any(isinstance(pos, dict) and int(pos.get("ticket") or 0) == ticket and str(pos.get("working") or "") == "position" for pos in (payload.get("positions") or []))
+            if not still and job in jobs:
+                jobs.remove(job)
+            continue
+        if str(job.get("mode") or "") != "LIMIT":
+            continue
+        side = str(job.get("side") or "")
+        if side not in {"BUY", "SELL"}:
+            continue
+        state = _switch_state(payload, side)
+        if state == "missing":
+            _auto_say(cfg, label + " " + parent.lower() + " add book is not on this pass. The third stays.")
+            continue
+        held = _switch_float(job.get("entry"))
+        live = bid if side == "SELL" else ask
+        done = _switch_through(side, _switch_float(job.get("target")), bid, ask)
+        if done or state != "defend":
+            why = "the target has traded. The third is off." if done else "is not being defended. The third is off."
+            _switch_drop(host, cfg, jobs, job, label, why)
+            continue
+        if parent != "UNFINISHED":
+            if held is not None and live is not None and _switch_place(side, live, held, spread) == "at":
+                job["at_line"] = True
+            continue
+        row = by_chart.get("UNFINISHED") if isinstance(by_chart.get("UNFINISHED"), dict) else {}
+        if held is not None and live is not None and _switch_place(side, live, held, spread) == "at":
+            job["at_line"] = True
+        stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        targets = _switch_targets(row)
+        missed = bool(job.get("at_line") or row.get("chase"))
+        if (
+            missed
+            and state == "defend"
+            and held is not None
+            and live is not None
+            and stop is not None
+            and targets
+            and _switch_place(side, live, held, spread) == "toward"
+            and either_pays(side, live, stop, targets)
+        ):
+            ticket = int(job.get("ticket") or 0)
+            if ticket > 0 and not _switch_cancel(host, ticket):
+                _auto_say(cfg, label + " unfinished add limit is still working. No market.")
+                continue
+            lot = _switch_float(job.get("lot"))
+            if job in jobs:
+                jobs.remove(job)
+            if lot is None:
+                continue
+            risk = _switch_third_risk(host, str(payload.get("broker") or symbol), lot, held, stop)
+            if risk is None:
+                _auto_say(cfg, label + " unfinished add could not be sized. Nothing sent.")
+                continue
+            sent, filled = _switch_send(host, cfg, payload, symbol, "UNFINISHED ADD", side, "MARKET", None, stop, targets[0], risk)
+            if sent is None:
+                continue
+            jobs.append({"symbol": symbol, "chart": "UNFINISHED ADD", "parent": "UNFINISHED", "side": side, "mode": "MARKET", "entry": held, "target": targets[0], "ticket": sent, "chased": True, "at_line": False, "lot": filled or lot})
+            try:
+                mark_taken({"symbol": symbol, "chart": "UNFINISHED ADD", "side": side, "reason": "UNFINISHED", "entry": held, "stop": stop, "target": targets[0], "targets": targets, "time": row.get("time") or "", "ticket": sent, "lot": filled or lot, "order": "MARKET", "who": "machine"})
+            except Exception:
+                pass
+            _auto_say(cfg, label + " unfinished add limit was missed. One market, one third.")
+            return
+        new_entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+        if (
+            row.get("button") is True
+            and state == "defend"
+            and new_entry is not None
+            and held is not None
+            and abs(new_entry - held) > max(spread, abs(new_entry) * 1e-5, 1e-6)
+        ):
+            lot = _switch_float(job.get("lot"))
+            if lot is not None:
+                replace = {"parent": "UNFINISHED", "side": side, "lot": lot, "row": row, "job": job}
+    if replace is not None:
+        choices = [("UNFINISHED", replace["row"], replace["side"], replace["lot"])]
+    elif any(item.get("symbol") == symbol and _is_add(str(item.get("chart") or "")) for item in jobs):
+        return
+    elif any(isinstance(pos, dict) and _is_add(str(pos.get("row") or "")) for pos in (payload.get("positions") or [])):
+        return
+    else:
+        choices = []
+        if "UNFINISHED" in wanted and isinstance(by_chart.get("UNFINISHED"), dict):
+            choices.append(("UNFINISHED", by_chart["UNFINISHED"], "", None))
+        if isinstance(by_chart.get("LEAVE"), dict):
+            choices.append(("LEAVE", by_chart["LEAVE"], "", None))
+    for parent, row, forced_side, forced_lot in choices:
+        if not isinstance(row, dict) or row.get("button") is not True:
+            continue
+        side = forced_side or str(row.get("side") or "")
+        if side not in {"BUY", "SELL"}:
+            continue
+        if parent == "UNFINISHED" and (row.get("chase_early") or _switch_state(payload, side) != "defend"):
+            continue
+        if parent == "LEAVE" and _switch_state(payload, side) in {"against", "missing"}:
+            continue
+        entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+        stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        targets = _switch_targets(row)
+        target_px = targets[0] if targets else None
+        if entry is None or stop is None or target_px is None:
+            continue
+        live = bid if side == "SELL" else ask
+        if parent == "UNFINISHED" and _switch_place(side, live, entry, spread) == "wrong":
+            continue
+        if side == "BUY" and not (stop < entry < target_px):
+            continue
+        if side == "SELL" and not (target_px < entry < stop):
+            continue
+        if _switch_busy(payload, jobs, symbol, side, entry, spread):
+            continue
+        if forced_lot is None:
+            need = abs(entry - stop) / 3.0
+            parent_pos = None
+            for pos in _parents(parent, side):
+                opened = _switch_float(pos.get("price_open"))
+                guarded = _switch_float(pos.get("stop_loss"))
+                if opened is None or guarded is None:
+                    continue
+                if abs(opened - entry) <= max(spread, abs(entry) * 1e-5, 1e-6):
+                    continue
+                if _switch_locked(side, opened, guarded) + 1e-12 < need:
+                    continue
+                parent_pos = pos
+                break
+            if parent_pos is None:
+                continue
+            try:
+                opened_lot = float(parent_pos.get("volume") or 0)
+            except (TypeError, ValueError):
+                opened_lot = 0.0
+            lot = _switch_third(host, str(payload.get("broker") or symbol), opened_lot)
+            if lot is None:
+                _auto_say(cfg, label + " " + parent.lower() + " third is under the minimum lot. Nothing sent.")
+                return
+        else:
+            lot = float(forced_lot)
+            moving = replace.get("job") if replace else None
+            if isinstance(moving, dict) and not _switch_drop(host, cfg, jobs, moving, label, "the third moves."):
+                return
+        risk = _switch_third_risk(host, str(payload.get("broker") or symbol), lot, entry, stop)
+        if risk is None:
+            _auto_say(cfg, label + " " + parent.lower() + " add could not be sized. Nothing sent.")
+            return
+        sent, filled = _switch_send(host, cfg, payload, symbol, parent + " ADD", side, "LIMIT", entry, stop, target_px, risk)
+        if sent is None:
+            return
+        if sent <= 0:
+            sent = _switch_match(host, symbol, side, entry)
+        jobs.append({
+            "symbol": symbol,
+            "chart": parent + " ADD",
+            "parent": parent,
+            "side": side,
+            "mode": "LIMIT",
+            "entry": entry,
+            "target": target_px,
+            "ticket": sent,
+            "chased": False,
+            "at_line": _switch_place(side, live, entry, spread) == "at",
+            "lot": filled or lot,
+        })
+        try:
+            mark_taken({"symbol": symbol, "chart": parent + " ADD", "side": side, "reason": parent, "entry": entry, "stop": stop, "target": target_px, "targets": targets, "time": row.get("time") or "", "ticket": sent, "lot": filled or lot, "order": "LIMIT", "who": "machine"})
+        except Exception:
+            pass
+        _auto_say(cfg, "SENT " + label + " " + parent.lower() + " add " + side + " one third.")
+        return
+
+
 def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
     """The seven switches. The ticket is managed whether or not that symbol is on the screen."""
     from zeus3.v19.signals_engine import either_pays
@@ -6984,10 +7246,11 @@ def _switch_pass(host: Any, cfg: dict[str, Any]) -> set[str]:
         spread = abs(ask - bid)
         _switch_adopt(symbol, jobs, payload)
         for job in list(jobs):
-            if job.get("symbol") != symbol or str(job.get("chart") or "") in wanted:
+            if job.get("symbol") != symbol or str(job.get("chart") or "") in wanted or str(job.get("chart") or "").endswith(" ADD"):
                 continue
             if not _switch_drop(host, cfg, jobs, job, label, "is off. The limit is off."):
                 continue
+        _switch_adds(host, cfg, symbol, payload, jobs, wanted, bid, ask, spread, label)
         if not wanted:
             continue
         by_chart = {str(row.get("chart") or ""): row for row in (payload.get("rows") or []) if isinstance(row, dict)}
