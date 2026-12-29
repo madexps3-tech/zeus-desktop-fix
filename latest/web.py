@@ -480,6 +480,30 @@ class V19WebApp(ChartWebApp):
                 horizon_lane=horizon_lane,
                 owner_note=owner_note,
             )
+            try:
+                from zeus3.v19.signals_engine import note_live
+
+                execution = payload.get("execution") if isinstance(payload, dict) else {}
+                broker = execution.get("broker_result") if isinstance(execution, dict) else {}
+                ticket = 0
+                if isinstance(broker, dict):
+                    ticket = int(broker.get("order_id") or broker.get("order") or 0)
+                if payload.get("submitted") or ticket:
+                    note_live(
+                        {
+                            "event": "SENT",
+                            "who": "manual",
+                            "symbol": symbol,
+                            "order": order_type,
+                            "entry": entry,
+                            "stop": stop,
+                            "targets": list(targets),
+                            "ticket": ticket,
+                            "note": owner_note,
+                        }
+                    )
+            except Exception:
+                pass
             return web.json_response({"ok": True, **payload})
         except Exception as exc:
             return web.json_response(
@@ -1957,10 +1981,20 @@ class V19WebApp(ChartWebApp):
 
         return await signals_scalp(self, request)
 
+    async def signals_risk(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_risk
+
+        return await signals_risk(self, request)
+
     async def signals_switch(self, request: web.Request) -> web.Response:
         from zeus3.v19.signals_page import signals_switch
 
         return await signals_switch(self, request)
+
+    async def signals_symbols(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_symbols
+
+        return await signals_symbols(self, request)
 
     async def signals_priority(self, request: web.Request) -> web.Response:
         from zeus3.v19.signals_page import signals_priority
@@ -2029,7 +2063,9 @@ class V19WebApp(ChartWebApp):
         app.router.add_post("/api/v19/signals/manage", self.signals_manage)
         app.router.add_post("/api/v19/signals/ice", self.signals_ice)
         app.router.add_post("/api/v19/signals/scalp", self.signals_scalp)
+        app.router.add_post("/api/v19/signals/risk", self.signals_risk)
         app.router.add_post("/api/v19/signals/switch", self.signals_switch)
+        app.router.add_post("/api/v19/signals/symbols", self.signals_symbols)
         app.router.add_post("/api/v19/signals/priority", self.signals_priority)
         app.router.add_get("/v19/private", self.private_page)
         app.router.add_get("/v19/gold", self.gold_page)

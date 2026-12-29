@@ -1275,6 +1275,13 @@ function saveRisk(){
   if($("brokerB")) localStorage.setItem("sig_broker_b", $("brokerB").value);
   if($("sendto")) localStorage.setItem("sig_send", $("sendto").value);
   paintRisk();
+  fetch("/api/v19/signals/risk",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({
+    a_pct:$("risk")?$("risk").value:"",
+    a_cash:$("cash")?$("cash").value:"",
+    b_pct:$("riskB")?$("riskB").value:"",
+    b_cash:$("cashB")?$("cashB").value:"",
+    send:$("sendto")?$("sendto").value:"a"
+  })}).catch(function(){});
 }
 function loadRisk(){
   const pct=localStorage.getItem("sig_risk");
@@ -1287,6 +1294,7 @@ function loadRisk(){
   if($("riskB")&&pctB) $("riskB").value=pctB;
   if($("cashB")&&cashB!=null) $("cashB").value=cashB;
   if($("sendto")&&send) $("sendto").value=send;
+  saveRisk();
 }
 function nzTime(hour, minute){
   const now=new Date();
@@ -1718,7 +1726,7 @@ function paintPlay(){
     }).join(" ");
     return "<div style='margin-top:6px'><b>"+pair[1]+"</b> "+bits+"</div>";
   }).join("");
-  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  box.innerHTML="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. On sends that symbol from the background while you are looking at another page. The page you are on still sends itself. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
 }
 function paint(){
   paintMood();
@@ -3998,7 +4006,7 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
   <button id="h1" onclick="setChart('H1')">H1</button>
   <button id="h4" onclick="setChart('H4')">H4</button>
   <button id="d1" onclick="setChart('D1')">D1</button>
-  <label>RISK % <input id="risk" value="2" style="width:64px" oninput="saveRisk()"></label>
+  <label>RISK % <input id="risk" value="" placeholder="0.25" style="width:64px" oninput="saveRisk()"></label>
   <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk()"></label>
   <span id="riskread" style="color:#8ea3b8;font-size:12px"></span>
 </div>
@@ -6435,6 +6443,431 @@ def _auto_hit(side: str, target: float, bid: float, ask: float) -> bool:
     return False
 
 
+_SWITCHES = ("UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE")
+_SWITCH_DEFEND = {"UNFINISHED", "EXTREME", "SWEEP", "PULLBACK", "SCALP", "ICEBERG"}
+_SWITCH_CHASE = {"UNFINISHED", "SWEEP"}
+
+
+def _switch_float(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number <= 0:
+        return None
+    return number
+
+
+def _switch_state(payload: dict[str, Any], side: str) -> str:
+    """The same defend rule the open page uses. A missing ladder is not a defend."""
+    ladder = payload.get("ladder") if isinstance(payload.get("ladder"), dict) else {}
+    flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
+    depth = payload.get("depth_book") if isinstance(payload.get("depth_book"), dict) else {}
+    kind = str(ladder.get("kind") or "")
+    hit = str(ladder.get("hit") or flow.get("stepping") or "")
+    pulled = bool(flow.get("pulled") or depth.get("size_pulled"))
+    if not ladder.get("have") and not kind:
+        return "missing"
+    if side == "BUY":
+        if kind == "flip_down" or (hit == "SELLERS" and pulled):
+            return "against"
+        if kind == "flip_up" or (ladder.get("thick_bid") is not None and kind in {"wall", "quiet", "hitting"} and not (hit == "SELLERS" and pulled)):
+            return "defend"
+        return "quiet"
+    if side == "SELL":
+        if kind == "flip_up" or (hit == "BUYERS" and pulled):
+            return "against"
+        if kind == "flip_down" or (ladder.get("thick_ask") is not None and kind in {"wall", "quiet", "hitting"} and not (hit == "BUYERS" and pulled)):
+            return "defend"
+        return "quiet"
+    return "quiet"
+
+
+def _switch_place(side: str, live: float, entry: float, spread: float) -> str:
+    pad = max(float(spread or 0.0), 0.0)
+    if side == "BUY":
+        if live > entry + pad:
+            return "toward"
+        if live < entry - pad:
+            return "wrong"
+        return "at"
+    if live < entry - pad:
+        return "toward"
+    if live > entry + pad:
+        return "wrong"
+    return "at"
+
+
+def _switch_targets(row: dict[str, Any]) -> list[float]:
+    found: list[float] = []
+    for raw in list(row.get("targets") or []) + [row.get("target")]:
+        price = _switch_float(raw)
+        if price is not None and price not in found:
+            found.append(price)
+    return found
+
+
+def _switch_ticket(result: dict[str, Any]) -> int:
+    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
+    if not isinstance(execution, dict):
+        return 0
+    broker = execution.get("broker_result") if isinstance(execution.get("broker_result"), dict) else {}
+    for source in (execution, broker):
+        for key in ("order", "order_id", "ticket", "deal"):
+            try:
+                ticket = int(source.get(key) or 0)
+            except (TypeError, ValueError):
+                ticket = 0
+            if ticket > 0:
+                return ticket
+    return 0
+
+
+def _switch_match(host: Any, symbol: str, side: str, entry: float) -> int:
+    want = "BUY" if side == "BUY" else "SELL"
+    for row in _positions(host, symbol):
+        if row.get("working") != "limit" or want not in str(row.get("side") or ""):
+            continue
+        price = _switch_float(row.get("price_open"))
+        if price is None:
+            continue
+        if abs(price - entry) <= max(abs(entry) * 1e-5, 0.02):
+            return int(row.get("ticket") or 0)
+    return 0
+
+
+def _switch_busy(payload: dict[str, Any], jobs: list[dict[str, Any]], symbol: str, side: str, entry: float, spread: float) -> bool:
+    """One order at this price. A second row on the same entry does not add a ticket."""
+    pad = max(float(spread or 0.0), abs(entry) * 1e-5, 1e-6)
+    for job in jobs:
+        if job.get("symbol") != symbol:
+            continue
+        price = _switch_float(job.get("entry"))
+        if price is not None and abs(price - entry) <= pad:
+            return True
+    for row in payload.get("positions") or []:
+        if not isinstance(row, dict) or side not in str(row.get("side") or ""):
+            continue
+        price = _switch_float(row.get("price_open"))
+        if price is not None and abs(price - entry) <= pad:
+            return True
+    return False
+
+
+def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str, Any]) -> tuple[str, float | None] | None:
+    """What the open page would send for this switch. None means it would not send."""
+    side = str(row.get("side") or "")
+    if side not in {"BUY", "SELL"}:
+        return None
+    quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+    bid = _switch_float(quote.get("bid"))
+    ask = _switch_float(quote.get("ask"))
+    if bid is None or ask is None:
+        return None
+    spread = abs(ask - bid)
+    live = bid if side == "SELL" else ask
+    entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+    stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+    if entry is None or stop is None:
+        return None
+    from zeus3.v19.signals_engine import either_pays
+
+    where = _switch_place(side, live, entry, spread)
+    state = _switch_state(payload, side)
+    hit = str((payload.get("ladder") or {}).get("hit") or (payload.get("flow") or {}).get("stepping") or "")
+    agrees = (side == "BUY" and hit == "BUYERS") or (side == "SELL" and hit == "SELLERS")
+    pays = either_pays(side, live, stop, _switch_targets(row))
+    button = row.get("button") is True
+    if chart == "SWEEP":
+        return ("LIMIT", entry) if button and str(row.get("sweep_live") or "") == "ready" else None
+    if chart == "PULLBACK":
+        sweep = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SWEEP"), None)
+        other = _switch_float(sweep.get("entry")) if isinstance(sweep, dict) else None
+        same = other is not None and abs(other - entry) <= 1e-6
+        return ("LIMIT", entry) if not same and button and str(row.get("pull_live") or "") == "ready" else None
+    if chart == "EXTREME":
+        if not button:
+            return None
+        if row.get("market_on") is True and agrees and state != "against" and pays:
+            return ("MARKET", None)
+        if row.get("market_on") is not True and state == "defend":
+            return ("LIMIT", entry)
+        return None
+    if chart == "UNFINISHED":
+        if state != "defend" or not (button or row.get("chase_early")):
+            return None
+        if row.get("chase_early"):
+            return ("LIMIT", entry) if where == "at" else None
+        return None if where == "wrong" else ("LIMIT", entry)
+    if chart == "RESPONSIVE":
+        return ("LIMIT", entry) if button and where != "wrong" else None
+    if chart == "ICEBERG":
+        if not button:
+            return None
+        if str(row.get("ice_order") or "") == "market" and agrees and pays:
+            return ("MARKET", None)
+        if str(row.get("ice_order") or "") != "market":
+            return ("LIMIT", entry)
+        return None
+    if chart == "SCALP":
+        return ("LIMIT", entry) if button and where != "wrong" else None
+    return None
+
+
+def _shown_risk_file() -> Path:
+    return Path.cwd() / "signals_risk.json"
+
+
+def _shown_risk_store(body: dict[str, Any]) -> dict[str, str]:
+    """The boxes on the signal page. A filled dollar box wins. Nothing is invented."""
+    send = str(body.get("send") or "a").lower()
+    saved = {
+        "a_pct": str(body.get("a_pct") or "").strip(),
+        "a_cash": str(body.get("a_cash") or "").strip(),
+        "b_pct": str(body.get("b_pct") or "").strip(),
+        "b_cash": str(body.get("b_cash") or "").strip(),
+        "send": send if send in {"a", "b", "both"} else "a",
+    }
+    _shown_risk_file().write_text(json.dumps(saved), encoding="utf-8")
+    return saved
+
+
+def _shown_risk(host: Any) -> tuple[float, str] | None:
+    """The percent the signal page would use. None when the boxes are empty or the dollar cannot be sized."""
+    try:
+        saved = json.loads(_shown_risk_file().read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(saved, dict):
+        return None
+    which = "b" if str(saved.get("send") or "a") == "b" else "a"
+    cash = str(saved.get(which + "_cash") or "").strip()
+    percent = str(saved.get(which + "_pct") or "").strip()
+    if cash:
+        try:
+            dollars = float(cash)
+        except (TypeError, ValueError):
+            return None
+        account = _account(host)
+        try:
+            equity = float(account.get("equity") or account.get("balance") or 0)
+        except (TypeError, ValueError):
+            equity = 0.0
+        if dollars <= 0 or equity <= 0:
+            return None
+        return dollars / equity * 100.0, "$" + format(dollars, ".2f").rstrip("0").rstrip(".")
+    if not percent:
+        return None
+    try:
+        value = float(percent)
+    except (TypeError, ValueError):
+        return None
+    if value <= 0:
+        return None
+    return value, format(value, ".2f").rstrip("0").rstrip(".") + "%"
+
+
+async def signals_risk(host: Any, request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    return web.json_response({"ok": True, "risk": _shown_risk_store(body)})
+
+
+def _switch_send(
+    host: Any,
+    cfg: dict[str, Any],
+    payload: dict[str, Any],
+    symbol: str,
+    chart: str,
+    side: str,
+    mode: str,
+    entry: float | None,
+    stop: float,
+    target: float,
+    risk_pct: float,
+) -> int | None:
+    label = LABELS.get(symbol, symbol)
+    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
+    try:
+        result = host.runtime.execute_owner_order_clean(
+            symbol=str(payload.get("broker") or symbol),
+            timeframe=Timeframe.M1,
+            order_type=order_type,
+            requested_entry=entry,
+            stop=float(stop),
+            targets=(float(target),),
+            target_specs=(),
+            requested_risk_pct=float(risk_pct),
+            horizon_lane="INTRADAY",
+            owner_note="SIGNALS PAGE " + chart,
+        )
+    except Exception as exc:
+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
+        return None
+    if not isinstance(result, dict) or not result.get("submitted"):
+        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
+        return None
+    return _switch_ticket(result)
+
+
+def _switch_cancel(host: Any, ticket: int) -> bool:
+    from zeus3.v19.private_book import _cancel_pending
+
+    try:
+        return bool(_cancel_pending(host, int(ticket)))
+    except Exception:
+        return False
+
+
+def _switch_pass(host: Any, cfg: dict[str, Any]) -> None:
+    """The seven switches for every symbol the page is not showing. Off cancels the limit this pass placed."""
+    from zeus3.v19.private_book import _desk_has
+    from zeus3.v19.signals_engine import either_pays
+
+    rows_on = _symbol_rows()
+    jobs = cfg.get("switch_jobs")
+    if not isinstance(jobs, list):
+        jobs = []
+    cfg["switch_jobs"] = jobs
+    shown = _shown_risk(host)
+    risk_pct = shown[0] if shown else None
+    risk_label = shown[1] if shown else ""
+    for symbol in PAIRS:
+        if _desk_has(symbol):
+            continue
+        wanted = [name for name in (rows_on.get(symbol) or []) if name in _SWITCHES]
+        label = LABELS.get(symbol, symbol)
+        for job in list(jobs):
+            if job.get("symbol") != symbol or str(job.get("chart") or "") in wanted:
+                continue
+            ticket = int(job.get("ticket") or 0)
+            if ticket > 0 and str(job.get("mode") or "") == "LIMIT" and not _switch_cancel(host, ticket):
+                _auto_say(cfg, label + " " + str(job.get("chart") or "").lower() + " is off. The limit is still working.")
+                continue
+            if ticket > 0 and str(job.get("mode") or "") == "LIMIT":
+                _auto_say(cfg, label + " " + str(job.get("chart") or "").lower() + " is off. The limit is cancelled.")
+            jobs.remove(job)
+        if not wanted:
+            continue
+        try:
+            payload = _payload(symbol, "M1", host, True)
+        except Exception as exc:
+            _auto_say(cfg, label + " could not be read. " + str(exc))
+            continue
+        feed = payload.get("feed") if isinstance(payload.get("feed"), dict) else {}
+        if feed.get("market") != "OPEN":
+            _auto_say(cfg, label + " feed is " + str(feed.get("market") or "not open") + ".")
+            continue
+        quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+        bid = _switch_float(quote.get("bid"))
+        ask = _switch_float(quote.get("ask"))
+        if bid is None or ask is None:
+            _auto_say(cfg, label + " has no live price.")
+            continue
+        spread = abs(ask - bid)
+        by_chart = {str(row.get("chart") or ""): row for row in (payload.get("rows") or []) if isinstance(row, dict)}
+        for chart in wanted:
+            row = by_chart.get(chart)
+            job = next((item for item in jobs if item.get("symbol") == symbol and item.get("chart") == chart), None)
+            if not isinstance(row, dict):
+                continue
+            side = str(row.get("side") or "")
+            state = _switch_state(payload, side) if side in {"BUY", "SELL"} else "quiet"
+            if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
+                pull = (chart in _SWITCH_DEFEND and state != "defend") or (chart == "RESPONSIVE" and state == "against")
+                if pull:
+                    ticket = int(job.get("ticket") or 0)
+                    if ticket > 0 and not _switch_cancel(host, ticket):
+                        _auto_say(cfg, label + " " + chart.lower() + " is not being defended. The limit is still working.")
+                        continue
+                    jobs.remove(job)
+                    _auto_say(cfg, label + " " + chart.lower() + " is not being defended. The limit is off.")
+                    job = None
+            if (
+                job
+                and side in {"BUY", "SELL"}
+                and str(job.get("mode") or "") == "LIMIT"
+                and chart in _SWITCH_CHASE
+                and not job.get("chased")
+                and state == "defend"
+            ):
+                entry = _switch_float(job.get("entry"))
+                live = bid if side == "SELL" else ask
+                stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+                targets = _switch_targets(row)
+                if entry is not None and stop is not None and targets and _switch_place(side, live, entry, spread) == "toward" and either_pays(side, live, stop, targets):
+                    if risk_pct is None:
+                        _auto_say(cfg, "No risk is set on the signal page. Nothing sent.")
+                        continue
+                    ticket = int(job.get("ticket") or 0)
+                    if ticket > 0 and not _switch_cancel(host, ticket):
+                        _auto_say(cfg, label + " " + chart.lower() + " limit is still working. No market.")
+                        continue
+                    sent = _switch_send(host, cfg, payload, symbol, chart, side, "MARKET", None, stop, targets[0], risk_pct)
+                    if sent is None:
+                        jobs.remove(job)
+                        continue
+                    job["mode"] = "MARKET"
+                    job["chased"] = True
+                    job["ticket"] = sent
+                    _auto_say(cfg, label + " " + chart.lower() + " limit was missed. One market.")
+                    continue
+            plan = _switch_plan(symbol, payload, chart, row)
+            if job:
+                if plan and plan[0] == "LIMIT" and plan[1] is not None and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
+                    old = _switch_float(job.get("entry"))
+                    if old is not None and abs(old - plan[1]) > max(spread, abs(plan[1]) * 1e-5, 1e-6):
+                        ticket = int(job.get("ticket") or 0)
+                        if ticket > 0 and not _switch_cancel(host, ticket):
+                            continue
+                        jobs.remove(job)
+                        job = None
+                    else:
+                        continue
+                else:
+                    continue
+            if plan is None or side not in {"BUY", "SELL"}:
+                continue
+            if risk_pct is None:
+                _auto_say(cfg, "No risk is set on the signal page. Nothing sent.")
+                continue
+            entry = plan[1]
+            stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+            target = _switch_targets(row)
+            target_px = target[0] if target else None
+            if stop is None or target_px is None:
+                continue
+            if plan[0] == "LIMIT":
+                if entry is None:
+                    continue
+                if side == "BUY" and not (stop < entry < target_px):
+                    continue
+                if side == "SELL" and not (target_px < entry < stop):
+                    continue
+                if _switch_busy(payload, jobs, symbol, side, entry, spread):
+                    continue
+            elif side == "BUY" and not (stop < bid and target_px > ask):
+                continue
+            elif side == "SELL" and not (stop > ask and target_px < bid):
+                continue
+            sent = _switch_send(host, cfg, payload, symbol, chart, side, plan[0], entry, stop, target_px, risk_pct)
+            if sent is None:
+                continue
+            if sent <= 0 and plan[0] == "LIMIT" and entry is not None:
+                sent = _switch_match(host, symbol, side, entry)
+            jobs.append({"symbol": symbol, "chart": chart, "side": side, "mode": plan[0], "entry": entry, "ticket": sent, "chased": plan[0] == "MARKET"})
+            try:
+                mark_taken({"symbol": symbol, "chart": chart, "side": side, "reason": row.get("reason") or chart, "entry": entry, "stop": stop, "target": target_px, "time": row.get("time") or ""})
+            except Exception:
+                pass
+            _auto_say(cfg, "SENT " + label + " " + chart.lower() + " " + side + " " + plan[0].lower() + ". Risk " + risk_label + ".")
+
+
 def _auto_choose(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The old background pass does not market the seven autos. Those run from their own switch."""
     return None
@@ -6537,16 +6970,19 @@ def _auto_loop() -> None:
 
     while True:
         host = _AUTO_HOST
-        cfg = _auto_load()
-        if host is not None and cfg.get("armed"):
+        if host is not None:
             with _AUTO_GUARD:
                 fresh = _auto_load()
+                try:
+                    _switch_pass(host, fresh)
+                except Exception as exc:
+                    _auto_say(fresh, "Switches stopped this pass. " + str(exc))
                 if fresh.get("armed"):
                     try:
                         _auto_pass(host, fresh)
                     except Exception as exc:
                         _auto_say(fresh, "Auto stopped this pass. " + str(exc))
-                    _auto_store(fresh)
+                _auto_store(fresh)
         time.sleep(20)
 
 
