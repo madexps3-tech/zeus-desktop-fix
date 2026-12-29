@@ -31,12 +31,12 @@ cd /d "%ROOT%"
 echo ZEUS folder: %CD%
 if not exist "%CD%\src\zeus3\v19" mkdir "%CD%\src\zeus3\v19"
 if not exist "%CD%\src\gold_shadow" mkdir "%CD%\src\gold_shadow"
-set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/b59d62c2b5d1afe9784669dd98ce5c6b6b844e67/latest"
-set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@b59d62c2b5d1afe9784669dd98ce5c6b6b844e67/latest"
+set "BASE=https://raw.githubusercontent.com/madexps3-tech/zeus-desktop-fix/0077dd58a83ce490812ee490974442890accf092/latest"
+set "ALT=https://cdn.jsdelivr.net/gh/madexps3-tech/zeus-desktop-fix@0077dd58a83ce490812ee490974442890accf092/latest"
 set "PY=%CD%\runtime\python\python.exe"
 set "PYTHONPATH=%CD%\src"
 set "ZEUS_URL=http://127.0.0.1:8783/v19/private"
-echo Copying the desk. The chart draws, then the rows.
+echo Copying the desk. The rows follow the candles.
 call :get desk_rules.py "%CD%\src\zeus3\v19\desk_rules.py"
 if errorlevel 1 goto downfail
 call :get book_amend.py "%CD%\src\zeus3\v19\book_amend.py"
