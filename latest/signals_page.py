@@ -2831,7 +2831,7 @@ cv.addEventListener("dblclick",e=>{if(!lineAt(e))fit()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 window.addEventListener("pagehide",()=>{clearInterval(timer);if(control)control.abort()});
 paintSaved();
-buttons();brokers();loadRisk();load();timer=setInterval(load,2000);
+buttons();brokers();loadRisk();load(true, true);timer=setInterval(load,2000);
 let fastBid=null,fastAsk=null,drawnAt=0;
 async function fastQuote(){
   if(document.visibilityState==="hidden"||!data||data.symbol!==symbol)return;
@@ -6332,6 +6332,40 @@ def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
     return quick
 
 
+def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
+    """The candles and the quote only. The rows fill in on the next read."""
+    core = host.runtime.projection.market_data
+    quote = None
+    try:
+        quote = core.quote(symbol)
+    except Exception:
+        quote = None
+    if quote is None:
+        try:
+            quote = core.refresh_quote(symbol)
+        except Exception:
+            quote = None
+    candles = _bars(host, symbol, chart, 0.0, 200)
+    if not candles:
+        return None
+    bid = float(getattr(quote, "bid", 0) or 0) if quote is not None else 0.0
+    ask = float(getattr(quote, "ask", 0) or 0) if quote is not None else 0.0
+    return {
+        "ok": True,
+        "symbol": symbol,
+        "chart": chart,
+        "candles": candles,
+        "quote": {"bid": bid, "ask": ask},
+        "rows": [],
+        "flow": {},
+        "positions": [],
+        "pools": [],
+        "broker": symbol,
+        "server_time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+        "partial": True,
+    }
+
+
 async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     _auto_ensure(host)
     symbol = str(request.query.get("symbol") or "XAUUSD").upper()
@@ -6350,6 +6384,13 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     quick = _quick_view(symbol, chart) if view and not scan else None
     if quick is not None:
         return web.json_response(quick)
+    if view and not scan:
+        try:
+            fast = await asyncio.to_thread(_fast_view, host, symbol, chart)
+        except Exception:
+            fast = None
+        if fast is not None:
+            return web.json_response(fast)
     if view and not scan and isinstance(_VIEW.get(symbol), dict):
         locked = _LOCK.acquire(timeout=2)
         if locked:
