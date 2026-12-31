@@ -1,0 +1,3380 @@
+--- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_engine.py	2026-12-10 20:19:06.090000000 +0000
++++ /tmp/zeus_stage0/src/zeus3/v19/signals_engine.py	2026-12-31 06:57:19.806128726 +0000
+@@ -28,20 +28,149 @@
+     "NG-C": 0.01,
+     "GER40": 1.0,
+ }
+-# A ladder scalp. The near and far distance are that market's own. Not gold's dollars on oil.
++# A ladder scalp. Bitcoin is the only one still written, and only as a limit in front of
++# the wall. Gold, oil and Nasdaq stay in the map so an open log can finish. They do not open a new one.
+ DOM_RANGE = {
+     "XAUUSD": (1.0, 3.0),
+     "WTI": (0.10, 0.30),
+     "NAS100": (10.0, 30.0),
++    "BTCUSD": (100.0, 300.0),
+ }
++# The touch into the wall is finished on these. The loss was the same on all three.
++DOM_RETIRED = {"XAUUSD", "WTI", "NAS100"}
+ # After a stop, the same side is not written again inside this distance for 5 minutes.
+ DOM_COOL = {
+     "XAUUSD": 2.0,
+     "WTI": 0.30,
+     "NAS100": 30.0,
++    "BTCUSD": 200.0,
+ }
+ DOM_COOL_SECONDS = 300
+ GOLD_MIN_STOP = 2.0
++GOLD_WICK_FLOOR = 1.70
++
++
++def structure_stop(
++    symbol: str,
++    side: str,
++    entry: float,
++    wick: float,
++    neighbors: list[float],
++    floor: float | None = None,
++) -> tuple[float, bool]:
++    """The further of the minimum and the candle next to the entry. It is not pulled back inside that wick."""
++    band = AUTO_STOP.get(symbol) or (0.0, 0.0)
++    minimum = float(band[0] or 0.0)
++    if floor is not None and float(floor) > minimum:
++        minimum = float(floor)
++    if symbol == "XAUUSD":
++        minimum = max(minimum, GOLD_MIN_STOP)
++    pad = float(PIP.get(symbol, 0.0) or 0.0)
++    if pad <= 0:
++        pad = minimum * 0.01 if minimum else 0.0
++    far = float(wick)
++    for raw in neighbors:
++        try:
++            price = float(raw)
++        except (TypeError, ValueError):
++            continue
++        if price <= 0:
++            continue
++        if side == "SELL":
++            far = max(far, price)
++        elif side == "BUY":
++            far = price if far <= 0 else min(far, price)
++    widened = False
++    if side == "SELL":
++        stop = max(float(entry) + minimum, float(far) + pad)
++        widened = stop > float(entry) + minimum + 1e-9
++        return float(stop), widened
++    if side == "BUY":
++        stop = min(float(entry) - minimum, float(far) - pad)
++        widened = stop < float(entry) - minimum - 1e-9
++        return float(stop), widened
++    return float(wick), False
++
++
++def stop_floor(symbol: str, chart: str = "") -> float:
++    """The minimum for this row. Bitcoin is $50 on every row."""
++    band = float((AUTO_STOP.get(symbol) or (0.0, 0.0))[0] or 0.0)
++    if symbol == "XAUUSD":
++        band = max(band, GOLD_MIN_STOP)
++    if symbol == "BTCUSD":
++        band = max(band, 50.0)
++    return band
++
++
++def stop_kind_of(symbol: str, chart: str, entry: float, stop: float) -> str:
++    """floor when the stop is the minimum. wick when the candle next to it is further."""
++    try:
++        risk = abs(float(entry) - float(stop))
++    except (TypeError, ValueError):
++        return ""
++    floor = stop_floor(symbol, chart)
++    pad = float(PIP.get(symbol, 0.0) or 0.0)
++    if risk <= 0 or floor <= 0:
++        return ""
++    return "floor" if risk <= floor + pad + 1e-9 else "wick"
++
++
++def scalp_stop_allowed(symbol: str, entry: float, stop: float) -> bool:
++    """A scalp whose real stop is wider than the band is not a scalp. It is not forced back to the minimum."""
++    band = AUTO_STOP.get(symbol) or (0.0, 0.0)
++    cap = float(band[1] or 0.0)
++    if cap <= 0:
++        return True
++    return abs(float(entry) - float(stop)) <= cap + 1e-9
++
++
++def who_hitting(book: dict[str, Any] | None) -> str:
++    """Buyers or sellers when a clock is at least 10. Under 10 the word is QUIET. A missing book stays blank."""
++    if not isinstance(book, dict):
++        return ""
++
++    def _clock(value: Any) -> float | None:
++        if isinstance(value, bool) or not isinstance(value, (int, float)):
++            return None
++        return float(value)
++
++    longer = _clock(book.get("delta_60s"))
++    short = _clock(book.get("delta_5s"))
++    if longer is None and short is None:
++        return ""
++    if longer is not None and abs(longer) >= 10:
++        return "BUYERS" if longer > 0 else "SELLERS"
++    if short is not None and abs(short) >= 10:
++        return "BUYERS" if short > 0 else "SELLERS"
++    return "QUIET"
++
++
++def _beside(bars: list[dict[str, Any]], side: str) -> list[float]:
++    """The candle next to the entry, including the one still forming. The stop is not put inside it."""
++    field = "low" if side == "BUY" else "high"
++    found: list[float] = []
++    for bar in (bars or [])[-2:]:
++        try:
++            price = float(_num(bar, field))
++        except (TypeError, ValueError):
++            continue
++        if price > 0:
++            found.append(price)
++    return found
++
++
++def _gold_stop(side: str, entry: float, stop: float) -> float:
++    """Gold's order stop is never inside $2. A tighter wick is moved out to $2."""
++    if side not in {"BUY", "SELL"}:
++        return float(stop)
++    risk = abs(float(entry) - float(stop))
++    if risk + 1e-9 >= GOLD_MIN_STOP:
++        return float(stop)
++    if side == "BUY" and float(stop) < float(entry):
++        return round(float(entry) - GOLD_MIN_STOP, 5)
++    if side == "SELL" and float(stop) > float(entry):
++        return round(float(entry) + GOLD_MIN_STOP, 5)
++    return float(stop)
+ # The gold bank is a separate rule. It is not armed, so it never sends an order.
+ BANK_ARMED = False
+ BANK_MIN = 2.0
+@@ -60,7 +189,9 @@
+ }
+ # Gold and oil stop just past the iceberg. Nasdaq is wider because one tick is run through.
+ ICE_ONLY = {"XAUUSD", "WTI", "NAS100", "NG-C"}
+-ICE_STOP = {"XAUUSD": 3.0, "WTI": 0.30, "NAS100": 20.0, "NG-C": 0.05}
++# These four send. A limit while the iceberg is still there. One market when it is eaten.
++ICE_AUTO = {"NAS100", "WTI", "XAGUSD", "BTCUSD"}
++ICE_STOP = {"XAUUSD": 3.0, "WTI": 0.30, "NAS100": 20.0, "NG-C": 0.05, "XAGUSD": 0.05, "BTCUSD": 50.0}
+ # A broken iceberg is only a trade while the price is still at the break.
+ ICE_BREAK_SECONDS = 180.0
+ _LAST_ICE: dict[str, dict[str, Any]] = {}
+@@ -77,6 +208,8 @@
+ }
+ WING = 2
+ LOG = Path("signal_research_v2.jsonl")
++CHECK_LOG = Path("signal_check.jsonl")
++LEVEL_LOG = Path("signal_levels.jsonl")
+ BANK_LOG = Path("gold_bank.log")
+ SCAN_LOG = Path("scan_bank.log")
+ SCAN_PAIRS = ("WTI", "EURUSD", "USDJPY")
+@@ -105,14 +238,14 @@
+     "WTI": 0.20,
+     "EURUSD": 0.0020,
+     "USDJPY": 0.20,
+-    "BTCUSD": 20.0,
++    "BTCUSD": 50.0,
+     "NG-C": 0.05,
+     "GER40": 20.0,
+ }
+ # A responsive stop inside one fast minute is not a trade. Gold stays on its own $2.
+ # The stop is not pushed out to this distance.
+ RESPONSIVE_ROOM = {
+-    "BTCUSD": 80.0,
++    "BTCUSD": 50.0,
+     "NAS100": 80.0,
+     "GER40": 80.0,
+ }
+@@ -128,6 +261,18 @@
+     "NG-C": 0.005,
+     "GER40": 2.0,
+ }
++# A map inside this width is balance. Wider, with the point of control at one end, is a trend.
++DAY_WIDTH = {
++    "XAUUSD": 15.0,
++    "XAGUSD": 0.40,
++    "NAS100": 40.0,
++    "WTI": 0.40,
++    "EURUSD": 0.0015,
++    "USDJPY": 0.15,
++    "BTCUSD": 400.0,
++    "NG-C": 0.10,
++    "GER40": 40.0,
++}
+ # Scalp auto only. A manual row is not removed for being outside this band.
+ AUTO_STOP = {
+     "XAUUSD": (2.0, 8.0),
+@@ -135,7 +280,7 @@
+     "WTI": (0.20, 0.80),
+     "NAS100": (20.0, 80.0),
+     "GER40": (20.0, 80.0),
+-    "BTCUSD": (20.0, 80.0),
++    "BTCUSD": (50.0, 0.0),
+     "EURUSD": (0.0020, 0.0080),
+     "USDJPY": (0.20, 0.80),
+     "NG-C": (0.05, 0.20),
+@@ -144,7 +289,7 @@
+ MAX_BASIS = {
+     "XAUUSD": 80.0,
+     "XAGUSD": 2.0,
+-    "NAS100": 80.0,
++    "NAS100": 400.0,
+     "WTI": 5.0,
+     "EURUSD": 0.02,
+     "USDJPY": 2.0,
+@@ -660,11 +805,7 @@
+         and abs(float(delta)) >= 10
+         and float(short) * float(delta) < 0
+     )
+-    hit = ""
+-    if split:
+-        hit = ""
+-    elif isinstance(delta, (int, float)) and not isinstance(delta, bool) and abs(float(delta)) >= 10:
+-        hit = "BUYERS" if float(delta) > 0 else "SELLERS"
++    hit = who_hitting(book if isinstance(book, dict) else None)
+     hit_price = None
+     if hit == "BUYERS":
+         offers = [row for row in rows if row[0] >= mid and row[2] > 0]
+@@ -1090,9 +1231,31 @@
+     return price + shift
+ 
+ 
++def _ice_stop(symbol: str, spread: float) -> float:
++    """Just through the iceberg. Ten times the spread is not the stop."""
++    stop = float(ICE_STOP.get(symbol, 0.0) or 0.0)
++    if symbol not in ICE_AUTO:
++        return max(stop, spread * 10.0 if spread > 0 else 0.0)
++    if spread > 0 and spread >= stop:
++        return 0.0
++    return stop
++
++
++def _ice_here(side: str, price: float, stop: float, bid: float | None, ask: float | None) -> bool:
++    """The live price is still at the iceberg. Further than the stop is gone."""
++    if side == "BUY":
++        if not isinstance(bid, (int, float)) or isinstance(bid, bool):
++            return False
++        return price - stop <= float(bid) <= price + stop
++    if not isinstance(ask, (int, float)) or isinstance(ask, bool):
++        return False
++    return price - stop <= float(ask) <= price + stop
++
++
+ def _iceberg(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], book: dict[str, Any] | None, spread: float, bid: float | None = None, ask: float | None = None) -> dict[str, Any] | None:
+-    if symbol not in ICE_ONLY:
++    if symbol not in ICE_ONLY and symbol not in ICE_AUTO:
+         return None
++    auto = symbol in ICE_AUTO
+     ice = (book or {}).get("iceberg")
+     fresh = bool((book or {}).get("fresh"))
+     if isinstance(ice, dict) and ice.get("price") is not None and str(ice.get("side") or "").lower() in ("bid", "ask"):
+@@ -1104,9 +1267,15 @@
+             raw_price = 0.0
+         price = _on_cfd(symbol, raw_price, book or {}, bid, ask) if raw_price > 0 else None
+         if price is not None:
+-            stop_dist = max(float(ICE_STOP.get(symbol, 0.0)), spread * 10.0 if spread > 0 else 0.0)
++            stop_dist = _ice_stop(symbol, spread)
+             if stop_dist <= 0:
+                 return None
++            if auto and not fresh:
++                return None
++            if fresh:
++                _LAST_ICE[symbol] = {"price": float(price), "side": side, "at": datetime.now(timezone.utc).timestamp()}
++            if auto and not _ice_here(side, float(price), stop_dist, bid, ask):
++                return None
+             stop = price - stop_dist if side == "BUY" else price + stop_dist
+             other = (book or {}).get("other") if isinstance((book or {}).get("other"), dict) else None
+             target = None
+@@ -1127,8 +1296,6 @@
+                 when = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
+             except (TypeError, ValueError, OSError):
+                 when = datetime.now(timezone.utc).isoformat()
+-            if fresh:
+-                _LAST_ICE[symbol] = {"price": float(price), "side": side, "at": datetime.now(timezone.utc).timestamp()}
+             row = _offer("M1", side, "ICEBERG", price, stop, target, when, spread, symbol, wick_limit=False)
+             shifted = abs(float(raw_price) - float(price)) > max(float(spread or 0.0), 1e-9)
+             where = (
+@@ -1137,7 +1304,10 @@
+                 else ""
+             )
+             row["note"] = where + bank + " " + str(row.get("note") or "")
+-            if not fresh:
++            if auto:
++                row["ice_order"] = "limit"
++                row["note"] = (str(row["note"]) + " Auto limit on the iceberg. If price leaves, the limit comes off.").strip()
++            elif not fresh:
+                 row["tradeable"] = False
+                 row["state"] = "SHOWN"
+                 row["note"] = "The iceberg file is stale. " + str(row.get("note") or "")
+@@ -1155,7 +1325,7 @@
+     except (TypeError, ValueError, KeyError):
+         _LAST_ICE.pop(symbol, None)
+         return None
+-    stop_dist = max(float(ICE_STOP.get(symbol, 0.0)), spread * 10.0 if spread > 0 else 0.0)
++    stop_dist = _ice_stop(symbol, spread)
+     if stop_dist <= 0 or level <= 0:
+         return None
+     room = max(spread, 0.0)
+@@ -1175,12 +1345,17 @@
+             return None
+         side, entry, stop, target = "BUY", float(ask), level - stop_dist, float(ask) + stop_dist
+         which = "offer"
++    if auto and abs(float(target) - float(entry)) + 1e-9 < stop_dist:
++        return None
+     when = datetime.now(timezone.utc).isoformat()
+     row = _offer("M1", side, "ICEBERG_BREAK", entry, stop, target, when, spread, symbol, wick_limit=False)
+     row["note"] = (
+         f"The {which} iceberg at {round(level, 5)} was eaten. This is the break, the other way. "
+         + str(row.get("note") or "")
+     )
++    if auto:
++        row["ice_order"] = "market"
++        row["note"] = (str(row["note"]) + " Auto market. One order. If 1R has already printed, it does not send.").strip()
+     return row
+ 
+ 
+@@ -1631,6 +1806,26 @@
+     return low - 1e-9 <= dist <= high + 1e-9
+ 
+ 
++def day_read(symbol: str, vah: float, poc: float, val: float) -> str:
++    """BALANCE, TREND UP, or TREND DOWN. A wide map is a trend only when value sits at one end."""
++    try:
++        high, mid, low = float(vah), float(poc), float(val)
++    except (TypeError, ValueError):
++        return ""
++    if not (low <= mid <= high) or high <= low:
++        return ""
++    cut = float(DAY_WIDTH.get(symbol, 0.0) or 0.0)
++    if cut <= 0:
++        return ""
++    width = high - low
++    pos = (mid - low) / width
++    if width > cut and pos >= (2.0 / 3.0):
++        return "TREND UP"
++    if width > cut and pos <= (1.0 / 3.0):
++        return "TREND DOWN"
++    return "BALANCE"
++
++
+ def break_even_price(
+     symbol: str,
+     side: str,
+@@ -1680,7 +1875,7 @@
+     open_trade: bool = False,
+ ) -> str:
+     """An open trade does not say hold until 90% of its own first R is made."""
+-    if not row.get("side") or row.get("entry") is None:
++    if not row.get("side") or row.get("entry") is None or row.get("book_scalp"):
+         return ""
+     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
+     if not targets and row.get("target") is not None:
+@@ -1948,8 +2143,13 @@
+         return None
+     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
+         return None
++    natural_stop = stop
+     if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
+-        return None
++        stop = _gold_stop(side, entry, stop)
++        risk = abs(entry - stop)
++    if symbol == "BTCUSD" and risk + 1e-9 < 50.0:
++        stop = round(entry - 50.0, 5) if side == "BUY" else round(entry + 50.0, 5)
++        risk = abs(entry - stop)
+     ahead: list[float] = []
+     for level in zones:
+         level_price = float(level["price"])
+@@ -1980,6 +2180,7 @@
+             "button": False,
+             "entry": round(entry, 5),
+             "stop": round(stop, 5),
++            "natural_stop": round(natural_stop, 5),
+             "risk_stop": round(stop, 5),
+             "target": round(nearest, 5),
+             "targets": [round(price, 5) for price in ordered[:4]],
+@@ -2014,6 +2215,7 @@
+                 "button": False,
+                 "entry": round(entry, 5),
+                 "stop": round(stop, 5),
++                "natural_stop": round(natural_stop, 5),
+                 "risk_stop": round(stop, 5),
+                 "target": round(nearest, 5),
+                 "targets": [round(price, 5) for price in ordered[:4]],
+@@ -2039,6 +2241,7 @@
+             "button": True,
+             "entry": round(entry, 5),
+             "stop": round(stop, 5),
++            "natural_stop": round(natural_stop, 5),
+             "risk_stop": round(stop, 5),
+             "target": round(nearest, 5),
+             "targets": [round(price, 5) for price in ordered[:4]],
+@@ -2066,6 +2269,7 @@
+             "button": False,
+             "entry": round(entry, 5),
+             "stop": round(stop, 5),
++            "natural_stop": round(natural_stop, 5),
+             "risk_stop": round(stop, 5),
+             "target": round(nearest, 5),
+             "targets": [round(price, 5) for price in ordered[:4]],
+@@ -2090,6 +2294,7 @@
+         "button": True,
+         "entry": round(entry, 5),
+         "stop": round(stop, 5),
++        "natural_stop": round(natural_stop, 5),
+         "risk_stop": round(stop, 5),
+         "target": round(nearest, 5),
+         "targets": [round(price, 5) for price in ordered[:4]],
+@@ -2149,6 +2354,10 @@
+     stop = _stop_price(side, close, wick, spread, [float(item["price"]) for item in zones])
+     if stop is None:
+         return None
++    neighbor = _num(closed[-2], "low" if side == "BUY" else "high") if len(closed) >= 2 else wick
++    stop, _widened = structure_stop(symbol, side, close, float(stop), [float(neighbor)] if neighbor else [])
++    if not scalp_stop_allowed(symbol, close, stop):
++        return None
+     targets = _targets_ahead(side, close, stop, zones)
+     if not targets:
+         other = vah if side == "BUY" else val
+@@ -2253,6 +2462,154 @@
+     return None, ""
+ 
+ 
++def _chart_swings(book: dict[str, Any] | None, side: str) -> list[float]:
++    """Every swing high above, or swing low below, already stored for this chart."""
++    key = "swing_highs" if side == "BUY" else "swing_lows"
++    raw = (book or {}).get(key)
++    prices: list[float] = []
++    if isinstance(raw, list):
++        for item in raw:
++            try:
++                price = float(item)
++            except (TypeError, ValueError):
++                continue
++            if price > 0:
++                prices.append(price)
++    if prices:
++        return prices
++    one = _listed(book, "chart_high" if side == "BUY" else "chart_low")
++    return [] if one is None else [float(one)]
++
++
++def next_past(
++    side: str,
++    price: float,
++    book: dict[str, Any] | None,
++    symbol: str = "",
++) -> tuple[float | None, str]:
++    """The nearest high or low strictly past price. The first target itself is not the remainder."""
++    if side not in {"BUY", "SELL"}:
++        return None, ""
++    mark = float(price)
++    best: tuple[float, str] | None = None
++
++    def _keep(level: float | None, kind: str) -> None:
++        nonlocal best
++        if level is None or _is_yesterday(float(level), book):
++            return
++        level = float(level)
++        if side == "BUY" and not level > mark:
++            return
++        if side == "SELL" and not (0 < level < mark):
++            return
++        if best is None:
++            best = (level, kind)
++            return
++        closer = level < best[0] if side == "BUY" else level > best[0]
++        if closer:
++            best = (level, kind)
++
++    unfinished = _listed(book, "unfinished_high" if side == "BUY" else "unfinished_low")
++    _keep(unfinished, "unfinished")
++    for level in _chart_swings(book, side):
++        _keep(level, "swing")
++    if best is None:
++        return None, ""
++    return best
++
++
++def _ahead_target(
++    symbol: str,
++    side: str,
++    entry: float,
++    risk: float,
++    book: dict[str, Any] | None,
++) -> tuple[float | None, float | None, str]:
++    """The unfinished price when it is at least 1.5R. Otherwise the next swing that is.
++
++    The second value is the nearest price in front, even when that is under 1.5R.
++    A swing on this chart is not thrown out for being far. An unfinished price is not thrown out for being far. Yesterday is not used.
++    """
++    if side not in {"BUY", "SELL"} or risk <= 0:
++        return None, None, ""
++    nearest: float | None = None
++    nearest_kind = ""
++
++    def _nearer(level: float, kind: str) -> None:
++        nonlocal nearest, nearest_kind
++        if nearest is None:
++            nearest, nearest_kind = level, kind
++            return
++        closer = level < nearest if side == "BUY" else level > nearest
++        if closer:
++            nearest, nearest_kind = level, kind
++
++    unfinished = _listed(book, "unfinished_high" if side == "BUY" else "unfinished_low")
++    if (
++        unfinished is not None
++        and not _is_yesterday(float(unfinished), book)
++        and ((side == "BUY" and float(unfinished) > float(entry)) or (side == "SELL" and 0 < float(unfinished) < float(entry)))
++    ):
++        _nearer(float(unfinished), "unfinished")
++        if abs(float(unfinished) - float(entry)) / risk + 1e-9 >= BUTTON_R:
++            return float(unfinished), float(unfinished), "unfinished"
++    chosen: float | None = None
++    ordered = sorted(_chart_swings(book, side), reverse=(side == "SELL"))
++    seen = 1 if nearest is not None else 0
++    for level in ordered:
++        if seen >= 2:
++            break
++        if _is_yesterday(level, book):
++            continue
++        if side == "BUY" and not level > float(entry):
++            continue
++        if side == "SELL" and not (0 < level < float(entry)):
++            continue
++        _nearer(level, "swing")
++        seen += 1
++        if chosen is None and abs(level - float(entry)) / risk + 1e-9 >= BUTTON_R:
++            chosen = level
++    if chosen is not None:
++        return chosen, chosen, "swing"
++    return None, nearest, nearest_kind
++
++
++def daily_range_factor(d1: list[dict[str, Any]]) -> dict[str, Any]:
++    """Today's high minus low, divided by the last 14 completed days. Today is not in the average.
++
++    Over 1 means the day is already spent, so a leave banks its first target and does not trail.
++    The factor never moves the stop. A missing file leaves the trail on.
++    """
++    bars = [bar for bar in d1 if isinstance(bar, dict)]
++    empty = {"factor": None, "today": None, "average": None, "days": 0, "trail": True}
++    if len(bars) < 6:
++        return empty
++    ranges: list[float] = []
++    for bar in bars[:-1][-14:]:
++        try:
++            span = float(bar["high"]) - float(bar["low"])
++        except (KeyError, TypeError, ValueError):
++            continue
++        if span > 0:
++            ranges.append(span)
++    try:
++        today = float(bars[-1]["high"]) - float(bars[-1]["low"])
++    except (KeyError, TypeError, ValueError):
++        today = 0.0
++    if len(ranges) < 5 or today <= 0:
++        empty["days"] = len(ranges)
++        return empty
++    average = sum(ranges) / len(ranges)
++    factor = today / average
++    return {
++        "factor": round(factor, 2),
++        "today": round(today, 5),
++        "average": round(average, 5),
++        "days": len(ranges),
++        "trail": factor <= 1.0,
++    }
++
++
+ def _left_value(
+     symbol: str,
+     m1: list[dict[str, Any]],
+@@ -2262,69 +2619,48 @@
+     ask: float | None,
+     state: str,
+ ) -> dict[str, Any]:
+-    """The bar that left value. The one before it was still inside. Not a chase of every later bar."""
+-    mid = None
+-    if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):
+-        mid = (float(bid) + float(ask)) / 2.0
+-    area = _value_area(book, mid if mid is not None else bid, symbol)
+-    closed = _closed(m1)
+-    if area is None or len(closed) < 2:
+-        raw_val = _price_field(book, "val")
+-        raw_poc = _price_field(book, "poc")
+-        raw_vah = _price_field(book, "vah")
+-        if (
+-            area is None
+-            and raw_val is not None
+-            and raw_poc is not None
+-            and raw_vah is not None
+-            and raw_val <= raw_poc <= raw_vah
+-        ):
+-            return _wait(
+-                "LEAVE",
+-                "The value area is on the chart. The point of control is "
+-                + format(float(raw_poc), ".5f")
+-                + ". It is too far from this price. Not a trade.",
+-                state,
+-            )
+-        return _wait("LEAVE", "Price has not left the value area. Not a trade.", state)
+-    val, _poc, vah = area
+-    prev = _num(closed[-2], "close")
+-    last = _num(closed[-1], "close")
+-    if val <= prev <= vah and last > vah:
+-        side, edge = "BUY", float(vah)
+-    elif val <= prev <= vah and last < val:
+-        side, edge = "SELL", float(val)
++    """The wall gave way and trades are going through it. One minute outside the value file is not this."""
++    view = depth_state(symbol, book, bid, ask)
++    if not view.get("have"):
++        return _wait("LEAVE", "The book is not on this price. Not a trade.", state)
++    kind = str(view.get("kind") or "")
++    hit = str(view.get("hit") or "")
++    if kind == "flip_up" and hit == "BUYERS":
++        side = "BUY"
++        wall = view.get("thick_ask")
++    elif kind == "flip_down" and hit == "SELLERS":
++        side = "SELL"
++        wall = view.get("thick_bid")
+     else:
+-        return _wait("LEAVE", "Price has not left the value area. Not a trade.", state)
+-    entry = float(last)
+-    pad = max(float(spread) * 10.0, float(PIP.get(symbol, 0.0) or 0.0))
+-    stop = (edge - pad) if side == "BUY" else (edge + pad)
+-    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+-    if floor > 0:
+-        stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
++        return _wait("LEAVE", "The wall is still there, or trades have not gone through it. Not a trade.", state)
++    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
++        return _wait("LEAVE", "No live price. Not a trade.", state)
++    entry = float(ask) if side == "BUY" else float(bid)
++    if not isinstance(wall, (int, float)) or isinstance(wall, bool):
++        wall = entry
++    stop, _widened = structure_stop(symbol, side, entry, float(wall), [])
+     risk = abs(entry - stop)
+     if risk <= 0:
+-        return _wait("LEAVE", "The stop is not back inside value. Not a trade.", state)
++        return _wait("LEAVE", "The stop is not back through the price that gave way. Not a trade.", state)
+     if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
+-        return _wait("LEAVE", "The stop is inside $2. Not a trade.", state)
+-    room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
+-    if room > 0 and risk + 1e-9 < room:
+-        unit = "$80" if symbol == "BTCUSD" else "80 points"
+-        return _wait("LEAVE", "The stop is inside " + unit + ". Not a trade.", state)
+-    target, kind = next_level(side, entry, book)
++        stop = _gold_stop(side, entry, stop)
++        risk = abs(entry - stop)
++    chosen, nearest, target_kind = _ahead_target(symbol, side, entry, risk, book)
++    target = chosen if chosen is not None else nearest
+     which = "high" if side == "BUY" else "low"
+     if target is None:
+-        return _wait("LEAVE", "The last closed minute left the value area. No next " + which + " ahead. Not a trade.", state)
+-    multiple = abs(target - entry) / risk
+-    trade = multiple + 1e-9 >= BUTTON_R
+-    named = ("unfinished " if kind == "unfinished" else "next swing ") + which
++        return _wait("LEAVE", "The wall gave way. No next " + which + " is ahead. Not a trade.", state)
++    multiple = abs(float(target) - entry) / risk
++    trade = chosen is not None
++    named = ("unfinished " if target_kind == "unfinished" else "next swing ") + which
+     note = (
+-        "The last closed minute left the value area. The one before it was still inside. "
+-        "The stop is back inside value. The target is the " + named + " "
+-        + format(round(target, 5), ".5f") + " " + format(round(multiple, 2), ".2f") + "R."
++        "The wall gave way and trades are going through it. "
++        "The stop is back through " + format(round(float(wall), 5), ".5f") + ". The target is the " + named + " "
++        + format(round(float(target), 5), ".5f") + " " + format(round(multiple, 2), ".2f") + "R."
+     )
+     if not trade:
+         note += " The first target is under 1.5R. Not a trade."
++    closed = _closed(m1)
+     return {
+         "chart": "LEAVE",
+         "side": side,
+@@ -2332,10 +2668,10 @@
+         "entry": round(entry, 5),
+         "stop": round(stop, 5),
+         "risk_stop": round(stop, 5),
+-        "target": round(target, 5),
+-        "targets": [round(target, 5)],
++        "target": round(float(target), 5),
++        "targets": [round(float(target), 5)] if trade else [],
+         "r": round(multiple, 2),
+-        "time": _time(closed[-1]),
++        "time": _time(closed[-1]) if closed else "",
+         "tradeable": trade,
+         "button": trade,
+         "state": "READY" if trade else "SHOWN",
+@@ -2609,8 +2945,58 @@
+     if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
+         _silence(row, "The stop is about one pip. Not a trade.")
+         return
++    if symbol == "XAUUSD" and str(row.get("chart") or "") in {"INTERDAY", "RESPONSIVE"} and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
++        _silence(row, "The stop is under $2. Not a trade.")
++        return
+     if symbol == "XAUUSD" and row.get("chart") != "SCALP" and not row.get("accepted") and risk + 1e-9 < GOLD_MIN_STOP:
+-        _silence(row, "The stop is inside $2. Not a trade unless it is the point-of-control scalp.")
++        if str(row.get("chart") or "") == "UNFINISHED" and risk + 1e-9 < GOLD_WICK_FLOOR:
++            _silence(row, "The unfinished wick is under $1.70. Not a trade.")
++            return
++        side = str(row.get("side") or "")
++        entry = float(row["entry"])
++        row["stop"] = _gold_stop(side, entry, float(row["stop"]))
++        if row.get("risk_stop") is not None:
++            row["risk_stop"] = row["stop"]
++        target = row.get("target")
++        if target is None and row.get("targets"):
++            target = row["targets"][0]
++        try:
++            new_risk = abs(entry - float(row["stop"]))
++            if target is not None and new_risk > 0:
++                row["r"] = round(abs(float(target) - entry) / new_risk, 2)
++        except (TypeError, ValueError):
++            pass
++        if str(row.get("chart") or "") == "UNFINISHED":
++            row["wick_half"] = True
++            text = "The wick stop was at least $1.70 and inside $2. The stop is $2."
++        else:
++            text = "The wick stop was inside $2. The stop is $2."
++        note = str(row.get("note") or "")
++        if text not in note:
++            row["note"] = (note + " " + text).strip()
++        return
++    if symbol == "BTCUSD" and row.get("chart") != "SCALP" and risk + 1e-9 < 50.0:
++        side = str(row.get("side") or "")
++        entry = float(row["entry"])
++        row["stop"] = round(entry - 50.0, 5) if side == "BUY" else round(entry + 50.0, 5)
++        if row.get("risk_stop") is not None:
++            row["risk_stop"] = row["stop"]
++        target = row.get("target")
++        if target is None and row.get("targets"):
++            target = row["targets"][0]
++        try:
++            new_risk = abs(entry - float(row["stop"]))
++            if target is not None and new_risk > 0:
++                row["r"] = round(abs(float(target) - entry) / new_risk, 2)
++                if row["r"] + 1e-9 < BUTTON_R:
++                    _silence(row, "The stop is $50 and the target is under 1.5R. Not a trade.")
++        except (TypeError, ValueError):
++            pass
++        note = str(row.get("note") or "")
++        text = "The wick was inside $50. The stop is $50."
++        if text not in note:
++            row["note"] = (note + " " + text).strip()
++        return
+ 
+ 
+ TEST_STATE = Path("failed_break_state.json")
+@@ -2686,7 +3072,7 @@
+ 
+ 
+ def _range_gold_targets(entry: float, stop: float, targets: list[float]) -> list[float] | None:
+-    """The first target has to be within $8 and at least 1R. A farther level can stay behind it."""
++    """A target at least 1R. One inside $8 is preferred. A farther one still counts."""
+     risk = abs(entry - stop)
+     if risk <= 0:
+         return None
+@@ -2700,9 +3086,9 @@
+             near.append(float(price))
+         else:
+             far.append(float(price))
+-    if not near:
+-        return None
+-    return near + far
++    if near:
++        return near + far
++    return far or None
+ 
+ 
+ def _range_level_open(symbol: str, side: str, extreme: float, entry: float, band: float = 8.0) -> bool:
+@@ -2850,22 +3236,39 @@
+     if symbol == "XAGUSD" and _range_level_open(symbol, side, extreme, entry, float(BE_MOVE["XAGUSD"])):
+         return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
+     stop = natural
+-    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
+-    if floor > 0:
+-        stop = min(stop, entry - floor) if side == "BUY" else max(stop, entry + floor)
+     risk = abs(entry - stop)
+     if risk <= 0:
+         return _wait("RESPONSIVE", "The stop is not beyond the extreme. Not a trade.", "")
++    floor = float(BE_MOVE.get(symbol, 0.0) or 0.0)
++    if floor > 0 and risk + 1e-9 < floor:
++        if symbol == "XAUUSD":
++            return {
++                "chart": "RESPONSIVE",
++                "side": side,
++                "reason": "RESPONSIVE",
++                "entry": round(float(entry), 5),
++                "stop": round(float(stop), 5),
++                "risk_stop": round(float(stop), 5),
++                "target": None,
++                "targets": [],
++                "tradeable": False,
++                "button": False,
++                "state": "SHOWN",
++                "market": market,
++                "note": "The stop is under $2. Not a trade.",
++            }
++        elif symbol == "XAGUSD":
++            return _wait("RESPONSIVE", "The stop is inside 0.20. Not a trade.", "")
++        else:
++            return _wait("RESPONSIVE", "The stop is under the minimum. Not a trade.", "")
+     room = float(RESPONSIVE_ROOM.get(symbol, 0.0) or 0.0)
+     if room > 0 and risk + 1e-9 < room:
+         if symbol == "BTCUSD":
+-            why = "The stop is inside $80. Not a trade."
++            why = "The stop is inside $50. Not a trade."
+         else:
+             why = "The stop is inside 80 points. Not a trade."
+         return _wait("RESPONSIVE", why, "")
+     ranging = str(market).upper() == "RANGE"
+-    if ranging and symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
+-        return _wait("RESPONSIVE", "The stop is inside $2. Not a trade.", "")
+     if ranging and symbol == "XAUUSD" and _range_level_open(symbol, side, extreme, entry):
+         return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
+     ladder = [val, poc, vah] if side == "BUY" else [vah, poc, val]
+@@ -2890,7 +3293,7 @@
+             far_price = vah if side == "BUY" else val
+             if not ((side == "BUY" and far_price > entry) or (side == "SELL" and far_price < entry)):
+                 far_price = targets[-1]
+-            refused = _wait("RESPONSIVE", "The first target is more than $8 away, or it is under 1R. Not a trade.", "")
++            refused = _wait("RESPONSIVE", "The first target is under 1R. Not a trade.", "")
+             refused["old_range"] = {
+                 "side": side,
+                 "entry": entry,
+@@ -2992,23 +3395,26 @@
+     if printed:
+         return _wait("RESPONSIVE", "The first target is already reached. Not a new order.", "")
+     if symbol == "USDJPY" and float(ratios[0]) + 1e-9 < BUTTON_R:
+-        row["tradeable"] = False
+-        row["button"] = False
+-        row["state"] = "SHOWN"
+-        row["late"] = False
++        later = [price for price, ratio in zip(targets, ratios) if float(ratio) + 1e-9 >= BUTTON_R]
++        if not later:
++            row["tradeable"] = False
++            row["button"] = False
++            row["state"] = "SHOWN"
++            row["late"] = False
++            row["note"] = (
++                f"From {round(entry, 5)} the stop stays {round(stop, 5)}. "
++                f"{round(float(targets[0]), 5)} is {ratios[0]}R. The first target is under 1.5R. Not a trade."
++            )
++            return row
++        targets = later
++        ratios = [round(abs(float(price) - entry) / risk, 2) for price in targets]
++        row["target"] = targets[0]
++        row["targets"] = targets
++        row["r"] = ratios[0]
+         row["note"] = (
+-            f"From {round(entry, 5)} the stop stays {round(stop, 5)}. "
+-            f"{round(float(targets[0]), 5)} is {ratios[0]}R. The first target is under 1.5R. Not a trade."
+-        )
+-        return row
+-    room = late_room(entry, stop, spread)
+-    left = isinstance(live_px, (int, float)) and not isinstance(live_px, bool) and abs(float(live_px) - entry) > room
+-    if (not show) or left:
+-        row["tradeable"] = False
+-        row["state"] = "LATE"
+-        row["late"] = True
+-        row["note"] = "Entry is late. Not an order."
+-        return row
++            str(row.get("note") or "")
++            + f" The nearest level is under 1.5R. The target is the next one, {round(float(targets[0]), 5)} {ratios[0]}R."
++        ).strip()
+     if side == "SELL" and str(market).upper() == "BULLISH":
+         row["high_risk"] = True
+         row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still rising. The stop is the exit.").strip()
+@@ -3225,7 +3631,7 @@
+ 
+ def _remember_prior(symbol: str, area: tuple[float, float, float] | None) -> None:
+     """One snapshot per New York date, taken at or after 16:00. Today's snapshot is not yesterday."""
+-    if symbol not in PROFILE_PAIRS or area is None:
++    if symbol not in PAIRS or area is None:
+         return
+     now = _ny()
+     if (now.hour, now.minute) < (16, 0) or now.weekday() >= 5:
+@@ -3466,13 +3872,54 @@
+     return _auction_order("BALANCE", side, str(frozen.get("reason") or kind), float(frozen["entry"]), float(frozen["stop"]), list(frozen["targets"]), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
+ 
+ 
++def _floor_note(symbol: str) -> str:
++    """The stop is the minimum because the wick was inside it. It is not a fixed wider number."""
++    if symbol == "XAUUSD":
++        return " The stop is the $2 minimum. The wick was inside that."
++    return " The stop is the minimum. The wick was inside that."
++
++
++def _blank_unfinished(book: dict[str, Any] | None) -> str:
++    """Why the file has no unfinished price. The session high is not used as one."""
++    book = book or {}
++    if book.get("unfinished_basis"):
++        return "The futures price is too far from this quote. Not a trade."
++    lines: list[str] = []
++    if book.get("unfinished_was_yesterday"):
++        lines.append("That price is yesterday's high or low.")
++
++    def one(which: str) -> str:
++        bid = book.get("session_" + which + "_bid")
++        ask = book.get("session_" + which + "_ask")
++        if isinstance(bid, bool) or isinstance(ask, bool):
++            return ""
++        if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)):
++            return ""
++        name = "high" if which == "high" else "low"
++        if float(bid) > 0 and float(ask) > 0:
++            return "The " + name + " has both sides."
++        if which == "high" and float(bid) > 0 and float(ask) == 0:
++            return "The high was only sold."
++        if which == "low" and float(ask) > 0 and float(bid) == 0:
++            return "The low was only bought."
++        if float(bid) == 0 and float(ask) == 0:
++            return "The " + name + " has no closed volume."
++        return ""
++
++    for which in ("high", "low"):
++        line = one(which)
++        if line and line not in lines:
++            lines.append(line)
++    if not lines:
++        return "No unfinished price in the file. Not a trade."
++    return " ".join(lines) + " Not unfinished."
++
++
+ def _unfinished_row(symbol: str, bars: list[dict[str, Any]], book: dict[str, Any] | None, spread: float, area: tuple[float, float, float] | None, trend: str) -> dict[str, Any]:
+-    if symbol not in LADDER_PAIRS:
+-        return _wait("UNFINISHED", "No unfinished price in the file. Not a trade.", trend)
+     low = _price_field(book, "unfinished_low")
+     high = _price_field(book, "unfinished_high")
+     if low is None and high is None:
+-        return _wait("UNFINISHED", "No unfinished price in the file. Not a trade.", trend)
++        return _wait("UNFINISHED", _blank_unfinished(book), trend)
+     hits = []
+     start = _cash_start(_ny())
+     for level, side in ((low, "BUY"), (high, "SELL")):
+@@ -3500,28 +3947,193 @@
+                 hits.append((side, float(level), extreme, bar))
+                 break
+     if not hits:
+-        shown = []
+-        if low is not None:
+-            shown.append(f"low {round(low, 5)}")
+-        if high is not None:
+-            shown.append(f"high {round(high, 5)}")
+-        return _wait("UNFINISHED", "Unfinished " + " and ".join(shown) + ". No close back through it.", trend)
++        return _early_unfinished(symbol, bars, book, spread, area, trend, low, high)
+     side, level, extreme, bar = max(hits, key=lambda item: str(_time(item[3])))
+     pad = max(float(spread or 0.0), float(PIP.get(symbol, 0.0) or 0.0))
+-    entry = _num(bar, "close")
+-    stop = extreme - pad if side == "BUY" else extreme + pad
++    entry = float(level)
++    neighbors = _beside(bars, side)
++    extra = (book or {}).get("_beside_low" if side == "BUY" else "_beside_high") if isinstance(book, dict) else None
++    if isinstance(extra, list):
++        for raw in extra:
++            try:
++                price = float(raw)
++            except (TypeError, ValueError):
++                continue
++            if price > 0:
++                neighbors.append(price)
++    stop, widened = structure_stop(symbol, side, float(entry), float(extreme), neighbors)
++    if side == "BUY" and stop > float(extreme) - pad:
++        stop = float(extreme) - pad
++    if side == "SELL" and stop < float(extreme) + pad:
++        stop = float(extreme) + pad
++    raw = abs(float(entry) - float(extreme))
++    wick_half = False
++    wick_refuse = False
++    if symbol == "XAUUSD" and raw + 1e-9 < GOLD_WICK_FLOOR:
++        wick_refuse = True
++    elif symbol == "XAUUSD" and not widened and raw + 1e-9 < GOLD_MIN_STOP:
++        wick_half = True
+     targets: list[float] = []
+-    if area is not None:
+-        val, poc, vah = area
+-        targets = [poc, vah] if side == "BUY" else [poc, val]
+-    text = f"Unfinished {'low' if side == 'BUY' else 'high'} {round(level, 5)}. Price traded it and closed back through."
++    risk = abs(float(entry) - float(stop))
++    chosen, _nearest, _kind = _ahead_target(symbol, side, float(entry), risk, book)
++    if chosen is not None:
++        targets = [float(chosen)]
++    text = f"Unfinished {'low' if side == 'BUY' else 'high'} {round(level, 5)}. Price traded it and closed back through. The limit is that price."
+     if not targets:
+-        text += " Nothing in value is ahead."
++        text += " No next unfinished price or swing is ahead."
++    if wick_half:
++        text += " The wick stop was at least $1.70 and inside $2. The stop is $2."
++    elif wick_refuse:
++        text += " The unfinished wick is under $1.70. Not a trade."
++    elif widened:
++        text += " The stop is beyond the candle next to the entry."
++    elif symbol == "XAUUSD":
++        text += _floor_note(symbol)
+     day = _cash_start(_ny()).date().isoformat()
+     frozen = _freeze(symbol, "UNFINISHED", side, level, day, {
+         "entry": entry, "stop": stop, "targets": targets, "time": _time(bar), "note": text, "reason": "REVISIT",
++        "wick_half": wick_half, "wick_refuse": wick_refuse,
+     })
+-    return _auction_order("UNFINISHED", side, "REVISIT", float(frozen["entry"]), float(frozen["stop"]), list(frozen.get("targets") or []), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
++    row = _auction_order("UNFINISHED", side, "REVISIT", float(frozen["entry"]), float(frozen["stop"]), list(frozen.get("targets") or []), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
++    row["limit_entry"] = round(float(level), 5)
++    if frozen.get("wick_half"):
++        row["wick_half"] = True
++    if frozen.get("wick_refuse"):
++        row["tradeable"] = False
++        row["button"] = False
++        row["state"] = "SHOWN"
++    return row
++
++
++def _unfinished_wick(bars: list[dict[str, Any]], level: float, side: str) -> float:
++    """The furthest traded price beyond the unfinished line today. The line itself if none."""
++    extreme = float(level)
++    start = _cash_start(_ny())
++    for bar in _closed(bars):
++        stamp = _bar_ny(bar)
++        if stamp is None or stamp < start:
++            continue
++        if side == "BUY":
++            price = _num(bar, "low")
++            if price is not None and price <= float(level):
++                extreme = min(extreme, price)
++        else:
++            price = _num(bar, "high")
++            if price is not None and price >= float(level):
++                extreme = max(extreme, price)
++    return extreme
++
++
++def _early_unfinished(
++    symbol: str,
++    bars: list[dict[str, Any]],
++    book: dict[str, Any] | None,
++    spread: float,
++    area: tuple[float, float, float] | None,
++    trend: str,
++    low: float | None,
++    high: float | None,
++) -> dict[str, Any]:
++    """The chase button as soon as the line exists. Nothing is an order until price trades back through it."""
++    ref = None
++    if isinstance(book, dict):
++        for name in ("bid", "last"):
++            price = _price_field(book, name)
++            if price is not None:
++                ref = price
++                break
++    if ref is None:
++        closed = _closed(bars)
++        if closed:
++            ref = _num(closed[-1], "close")
++    choices: list[tuple[str, float]] = []
++    if high is not None:
++        choices.append(("SELL", float(high)))
++    if low is not None:
++        choices.append(("BUY", float(low)))
++    if ref is not None and len(choices) == 2:
++        choices.sort(key=lambda item: abs(item[1] - float(ref)))
++    why = ""
++    shown = []
++    if low is not None:
++        shown.append(f"low {round(low, 5)}")
++    if high is not None:
++        shown.append(f"high {round(high, 5)}")
++    for side, level in choices:
++        extreme = _unfinished_wick(bars, level, side)
++        pad = max(float(spread or 0.0), float(PIP.get(symbol, 0.0) or 0.0))
++        neighbors = _beside(bars, side)
++        extra = (book or {}).get("_beside_low" if side == "BUY" else "_beside_high") if isinstance(book, dict) else None
++        if isinstance(extra, list):
++            for raw in extra:
++                try:
++                    price = float(raw)
++                except (TypeError, ValueError):
++                    continue
++                if price > 0:
++                    neighbors.append(price)
++        stop, widened = structure_stop(symbol, side, float(level), float(extreme), neighbors)
++        stop = extreme - pad if side == "BUY" and stop > extreme - pad else stop
++        stop = extreme + pad if side == "SELL" and stop < extreme + pad else stop
++        wick = abs(float(level) - float(stop))
++        placed_floor = False
++        if symbol == "XAUUSD":
++            raw = abs(float(extreme) - float(level))
++            if raw > 1e-8 and raw + 1e-9 < GOLD_WICK_FLOOR:
++                why = "The unfinished wick is under $1.70."
++                continue
++            placed_floor = not widened
++        else:
++            placed_floor = not widened
++        targets: list[float] = []
++        risk_now = abs(float(level) - float(stop))
++        chosen, _nearest, _kind = _ahead_target(symbol, side, float(level), risk_now, book)
++        if chosen is not None:
++            targets = [float(chosen)]
++        name = "low" if side == "BUY" else "high"
++        text = (
++            f"Unfinished {name} {round(level, 5)}. The limit is on it and it moves with it. "
++            f"If that limit is missed and the stop has not printed, it chases once. The stop is {round(stop, 5)}."
++        )
++        if placed_floor:
++            text += _floor_note(symbol)
++        row = _auction_order("UNFINISHED", side, "EARLY", float(level), float(stop), targets, "", text, trend)
++        if not row.get("side"):
++            why = "No next unfinished price or swing is ahead."
++            continue
++        ahead: list[float] = []
++        for raw in list(row.get("targets") or []):
++            try:
++                price = float(raw)
++            except (TypeError, ValueError):
++                continue
++            if side == "BUY" and price > float(level):
++                ahead.append(price)
++            elif side == "SELL" and 0 < price < float(level):
++                ahead.append(price)
++        if side == "BUY":
++            ahead.sort()
++        else:
++            ahead.sort(reverse=True)
++        risk = abs(float(level) - float(stop))
++        pays = risk > 0 and any(abs(price - float(level)) / risk + 1e-9 >= BUTTON_R for price in ahead[:2])
++        if not pays:
++            why = "Nothing ahead pays 1.5R." if ahead else "No next unfinished price or swing is ahead."
++            continue
++        if ahead and abs(ahead[0] - float(level)) / risk + 1e-9 < BUTTON_R:
++            text += " The nearest level is under 1.5R. The next one keeps the row."
++        row["chase_early"] = True
++        row["limit_entry"] = round(float(level), 5)
++        row["button"] = False
++        row["tradeable"] = False
++        row["auto_order"] = False
++        row["state"] = "SHOWN"
++        row["note"] = text
++        return row
++    note = "Unfinished " + " and ".join(shown) + ". No close back through it."
++    if why:
++        note += " " + why
++    return _wait("UNFINISHED", note, trend)
+ 
+ 
+ def _px(value: float) -> str:
+@@ -3846,6 +4458,356 @@
+     return base
+ 
+ 
++def _pullback_distances(symbol: str, spread: float) -> tuple[float, float]:
++    """The window, then the stop. Bitcoin is 20 and 50. A spread that eats the minimum widens the stop, and it does not pass the maximum."""
++    band = AUTO_STOP.get(symbol) or (0.0, 0.0)
++    window = float(band[0] or 0.0)
++    cap = float(band[1] or 0.0)
++    if window <= 0:
++        window = max(abs(float(spread or 0.0)), _band(symbol))
++    if symbol == "BTCUSD":
++        return 20.0, 50.0
++    stop = window
++    width = abs(float(spread or 0.0))
++    if width > 0 and stop + 1e-9 < width * 3.0:
++        stop = width * 3.0
++    if cap > 0 and stop > cap:
++        stop = cap
++    if stop < window:
++        stop = window
++    return window, stop
++
++
++def _sweep_extreme(
++    m15: list[dict[str, Any]],
++    side: str,
++    bid: float | None,
++    ask: float | None,
++) -> float | None:
++    """The low or high of the bar still forming. An older bar is not reused."""
++    if not m15 or side not in {"BUY", "SELL"}:
++        return None
++    field = "low" if side == "BUY" else "high"
++    prices: list[float] = []
++    try:
++        prices.append(float(_num(m15[-1], field)))
++    except (KeyError, TypeError, ValueError):
++        pass
++    live = bid if side == "BUY" else ask
++    if isinstance(live, (int, float)) and not isinstance(live, bool) and float(live) > 0:
++        prices.append(float(live))
++    prices = [price for price in prices if price > 0]
++    if not prices:
++        return None
++    return min(prices) if side == "BUY" else max(prices)
++
++
++def _forming_extreme(
++    m15: list[dict[str, Any]],
++    points: list[dict[str, Any]],
++    side: str,
++    bid: float | None,
++    ask: float | None,
++) -> float | None:
++    """The low since the last 15-minute high, or the high since the last 15-minute low. The current bar counts."""
++    kind = "HIGH" if side == "BUY" else "LOW"
++    marks = [point for point in points if point.get("kind") == kind]
++    if not marks:
++        return None
++    start = int(marks[-1]["index"])
++    field = "low" if side == "BUY" else "high"
++    prices: list[float] = []
++    for bar in m15[start:]:
++        try:
++            prices.append(float(_num(bar, field)))
++        except (TypeError, ValueError, KeyError):
++            continue
++    live = bid if side == "BUY" else ask
++    if isinstance(live, (int, float)) and not isinstance(live, bool) and float(live) > 0:
++        prices.append(float(live))
++    if not prices:
++        return None
++    return min(prices) if side == "BUY" else max(prices)
++
++
++def _pullback_held(
++    symbol: str,
++    side: str,
++    level: float,
++    book: dict[str, Any] | None,
++    bid: float | None,
++    ask: float | None,
++    spread: float,
++) -> tuple[bool, str]:
++    """True only while the resting size is still at the extreme and both clocks are hitting that way."""
++    which = "low" if side == "BUY" else "high"
++    resting = "bid" if side == "BUY" else "offer"
++    prev = dict(_DEPTH_PREV.get(symbol) or {})
++    view = depth_state(symbol, book, bid, ask)
++    rows = view.get("rows") or []
++    if not view.get("have") or not rows:
++        return False, f"No {resting} at that {which}. Not a trade."
++    band = max(abs(float(spread or 0.0)), float(PIP.get(symbol, 0.0) or 0.0), 1e-9)
++    slot = 0 if side == "BUY" else 1
++    size = 0.0
++    old = 0.0
++    for row in rows:
++        try:
++            price, bid_size, ask_size = float(row[0]), float(row[1]), float(row[2])
++        except (TypeError, ValueError, IndexError):
++            continue
++        if abs(price - float(level)) > band + 1e-9:
++            continue
++        size += bid_size if side == "BUY" else ask_size
++        remembered = prev.get(round(price, 5))
++        if remembered:
++            old += float(remembered[slot])
++    if size <= 0:
++        return False, f"The {resting} at that {which} is not there. Not a trade."
++    if old > 0 and size + 1e-9 < old * 0.7:
++        return False, f"The {resting} at that {which} has pulled. Not a trade."
++    return True, ""
++
++
++def _trend_day(symbol: str, book: dict[str, Any] | None, bid: float | None) -> str:
++    """The value map. Balance is not a pullback day."""
++    area = _value_area(book, bid, symbol)
++    if area is not None:
++        return day_read(symbol, area[2], area[1], area[0])
++    found = str((book or {}).get("day") or "")
++    if found in {"TREND UP", "TREND DOWN", "BALANCE"}:
++        return found
++    return ""
++
++
++def _return_swing(
++    symbol: str,
++    m15: list[dict[str, Any]],
++    book: dict[str, Any] | None,
++    spread: float,
++    bid: float | None,
++    ask: float | None,
++    market: str,
++) -> dict[str, Any]:
++    """One limit with the swings. A rising pair buys the low and does not sell it. A falling pair sells the high. No market."""
++    points = swings(m15)
++    highs = [point for point in points if point.get("kind") == "HIGH"][-2:]
++    lows = [point for point in points if point.get("kind") == "LOW"][-2:]
++    if len(highs) < 2 or len(lows) < 2:
++        return _wait("PULLBACK", "The 15-minute swings are not both there. Not a trade.", market)
++    older_high, last_high = float(highs[0]["price"]), float(highs[1]["price"])
++    older_low, last_low = float(lows[0]["price"]), float(lows[1]["price"])
++    falling = last_high < older_high and last_low < older_low
++    rising = last_high > older_high and last_low > older_low
++    if rising:
++        side = "BUY"
++    elif falling:
++        side = "SELL"
++    else:
++        return _wait("PULLBACK", "The 15-minute highs and lows are not both rising or both falling. Not a trade.", market)
++    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
++        return _wait("PULLBACK", "No live price. Not a trade.", market)
++    entry = _sweep_extreme(m15, side, float(bid), float(ask))
++    if entry is None or entry <= 0:
++        return _wait("PULLBACK", "The pullback low is not there yet. Not a trade." if side == "BUY" else "The pullback high is not there yet. Not a trade.", market)
++    window, legacy = _pullback_distances(symbol, spread)
++    which = "low" if side == "BUY" else "high"
++    way = "rising" if side == "BUY" else "falling"
++    old = last_low if side == "BUY" else last_high
++    dead = entry < old - 1e-9 if side == "BUY" else entry > old + 1e-9
++    field = "low" if side == "BUY" else "high"
++    neighbors: list[float] = []
++    if len(m15) >= 1:
++        for bar in m15[-2:]:
++            try:
++                neighbors.append(float(_num(bar, field)))
++            except (TypeError, ValueError):
++                pass
++    stop, _widened = structure_stop(symbol, side, entry, entry, neighbors, legacy if symbol == "BTCUSD" else None)
++    stop_dist = abs(float(entry) - float(stop))
++    live = float(bid) if side == "BUY" else float(ask)
++    away = live - entry if side == "BUY" else entry - live
++    fill = entry + window if side == "BUY" else entry - window
++    risk = abs(fill - stop)
++    text = "Rising swings. " if side == "BUY" else "Falling swings. "
++    text += "Both 15-minute highs and both 15-minute lows are " + way + ". "
++    text += "The pullback " + ("buys the low " if side == "BUY" else "sells the high ") + format(round(entry, 5), ".5f") + ". "
++    text += "It does not " + ("sell that low. " if side == "BUY" else "buy that high. ")
++    if dead:
++        text += (
++            "The old 15-minute "
++            + which
++            + " "
++            + format(round(old, 5), ".5f")
++            + " has been traded through. The sweep has it. Not a pullback."
++        )
++    else:
++        text += (
++            "The limit sits on that "
++            + which
++            + ". The stop is "
++            + format(round(stop_dist, 5), ".5f")
++            + " beyond the further of the minimum and the candle next to it. No market and no chase."
++        )
++
++    def _shown(note: str, live_state: str, button: bool = False, target: float | None = None, multiple: float | None = None) -> dict[str, Any]:
++        return {
++            "chart": "PULLBACK",
++            "side": side,
++            "reason": "PULLBACK",
++            "r": None if multiple is None else round(multiple, 2),
++            "decision": "—",
++            "note": note,
++            "state": "READY" if button else "SHOWN",
++            "tradeable": button,
++            "button": button,
++            "auto_order": False,
++            "pull_limit": True,
++            "pull_live": live_state,
++            "pull_window": round(window, 5),
++            "pull_stop": round(stop_dist, 5),
++            "entry": round(entry, 5),
++            "limit_entry": round(entry, 5),
++            "stop": round(stop, 5),
++            "risk_stop": round(stop, 5),
++            "target": None if target is None else round(float(target), 5),
++            "targets": [] if target is None or not button else [round(float(target), 5)],
++            "market": market,
++            "score_on": "M15",
++            "zone": round(entry, 5),
++        }
++
++    if dead:
++        return _shown(text, "off")
++    if abs(float(spread or 0.0)) + 1e-9 >= stop_dist:
++        return _shown(text + " The spread is wider than the stop. Not a button.", "off")
++    if away > window + 1e-9:
++        return _wait("PULLBACK", "Price has left that " + which + ". Not a pullback.", market)
++    if away < -1e-9:
++        return _shown(text + " Price has traded through that " + which + ". Not a trade.", "off")
++    held, held_note = _pullback_held(symbol, side, entry, book, float(bid), float(ask), spread)
++    if not held:
++        return _shown(text + " " + held_note, "fake")
++    chosen, nearest, kind = _ahead_target(symbol, side, fill, risk, book)
++    shown = chosen if chosen is not None else nearest
++    if shown is None:
++        return _shown(text + " No next level is on this chart. Not a trade.", "off")
++    multiple = abs(float(shown) - fill) / risk if risk > 0 else 0.0
++    if chosen is None:
++        return _shown(
++            text
++            + " From the fill "
++            + format(round(fill, 5), ".5f")
++            + " the nearest level is "
++            + format(round(float(shown), 5), ".5f")
++            + " "
++            + format(round(multiple, 2), ".2f")
++            + "R. Under 1.5R. Not an order.",
++            "off",
++            target=float(shown),
++            multiple=multiple,
++        )
++    named = "unfinished " if kind == "unfinished" else "next "
++    named += "high." if side == "BUY" else "low."
++    return _shown(
++        text + " The target is the " + named + " Press limit once.",
++        "ready",
++        button=True,
++        target=float(chosen),
++        multiple=abs(float(chosen) - fill) / risk if risk > 0 else None,
++    )
++
++
++def _candle_loc(side: str, bar: dict[str, Any] | None) -> float | None:
++    """How far the close finished through its own candle. 1 is a close at the far side."""
++    if not isinstance(bar, dict):
++        return None
++    try:
++        high = _num(bar, "high")
++        low = _num(bar, "low")
++        close = _num(bar, "close")
++    except (KeyError, TypeError, ValueError):
++        return None
++    span = high - low
++    if span <= 0:
++        return None
++    if side == "SELL":
++        return (high - close) / span
++    if side == "BUY":
++        return (close - low) / span
++    return None
++
++
++def _entry_bar(closed: list[dict[str, Any]], entry: float) -> dict[str, Any] | None:
++    if not closed:
++        return None
++    for bar in reversed(closed):
++        try:
++            if abs(_num(bar, "close") - entry) <= max(abs(entry) * 1e-8, 1e-4):
++                return bar
++        except (KeyError, TypeError, ValueError):
++            continue
++    return closed[-1]
++
++
++def _still_open(row: dict[str, Any], bars: list[dict[str, Any]]) -> bool:
++    """The signal bar does not count. A later bar that hits the stop or the target ends it."""
++    started = str(row.get("time") or "")
++    side = str(row.get("side") or "")
++    if side not in {"BUY", "SELL"} or not started:
++        return False
++    try:
++        stop = float(row["stop"])
++        target = float(row["target"])
++    except (KeyError, TypeError, ValueError):
++        return False
++    for bar in bars:
++        if _time(bar) <= started:
++            continue
++        try:
++            if side == "BUY":
++                hit = _num(bar, "low") <= stop or _num(bar, "high") >= target
++            else:
++                hit = _num(bar, "high") >= stop or _num(bar, "low") <= target
++        except (KeyError, TypeError, ValueError):
++            continue
++        if hit:
++            return False
++    return True
++
++
++def _keep_first(symbol: str, row: dict[str, Any], bars: list[dict[str, Any]]) -> None:
++    """The first close that qualified stays. A later close does not move the entry, the stop, or the side."""
++    state = _load_state()
++    held_all = state.setdefault("first_close", {})
++    key = symbol + "|INTERDAY"
++    held = held_all.get(key)
++    fields = ("side", "entry", "stop", "risk_stop", "target", "targets", "r", "time", "reason", "harvest", "candle_loc", "note", "guide")
++    if isinstance(held, dict) and held.get("side") in {"BUY", "SELL"} and held.get("entry") is not None:
++        if _still_open(held, bars):
++            for field in fields:
++                if held.get(field) is not None:
++                    row[field] = held[field]
++            row["chart"] = "INTERDAY"
++            row["tradeable"] = True
++            row["button"] = True
++            row["state"] = "READY"
++            text = "The first close is still the order."
++            note = str(row.get("note") or "")
++            if text not in note:
++                row["note"] = (note + " " + text).strip()
++            return
++        held_all.pop(key, None)
++        _save_state(state)
++    try:
++        loc = float(row.get("candle_loc"))
++    except (TypeError, ValueError):
++        loc = None
++    if row.get("button") and row.get("tradeable") and row.get("entry") is not None and loc is not None and loc + 1e-9 >= 0.5:
++        held_all[key] = {field: row.get(field) for field in fields}
++        _save_state(state)
++
++
+ def build_rows(
+     symbol: str,
+     bars_by_chart: dict[str, list[dict[str, Any]]],
+@@ -3903,14 +4865,26 @@
+             return banned is not None and abs(price - banned) <= max(abs(price) * 1e-4, 1e-8)
+ 
+         if isinstance(anchor, (int, float)) and float(anchor) > 0:
+-            above = [price for price in swing_highs if price > float(anchor) and not _blocked(price, book["yesterday_high"])]
+-            below = [price for price in swing_lows if 0 < price < float(anchor) and not _blocked(price, book["yesterday_low"])]
+-            book["chart_high"] = round(min(above), 5) if above else None
+-            book["chart_low"] = round(max(below), 5) if below else None
++            def _unique(prices: list[float], banned: float | None) -> list[float]:
++                out: list[float] = []
++                for price in sorted(price for price in prices if price > 0 and not _blocked(price, banned)):
++                    if out and abs(price - out[-1]) <= max(abs(price) * 1e-6, 1e-8):
++                        continue
++                    out.append(round(price, 5))
++                return out
++
++            book["swing_highs"] = _unique(swing_highs, book["yesterday_high"])
++            book["swing_lows"] = _unique(swing_lows, book["yesterday_low"])
++            above = [price for price in book["swing_highs"] if price > float(anchor)]
++            below = [price for price in book["swing_lows"] if price < float(anchor)]
++            book["chart_high"] = above[0] if above else None
++            book["chart_low"] = below[-1] if below else None
+         else:
++            book["swing_highs"] = []
++            book["swing_lows"] = []
+             book["chart_high"] = None
+             book["chart_low"] = None
+-        _fill_chart_extreme(book, m15)
++        _fill_chart_extreme(book, m15, symbol)
+     _remember_prior(symbol, area)
+     intraday = _choose(symbol, "INTRADAY", state, closed, intraday_zones, spread, beyond)
+     intraday_note = "No close back from the value low or the value high."
+@@ -3926,7 +4900,18 @@
+             if outside
+             else "Price is in the middle of the value area. Not a trade."
+         )
+-    scalp = _scalp(symbol, closed, intraday_zones, spread, area, state)
++    if symbol == "XAUUSD":
++        from zeus3.v19.book_amend import wall_scalp
++
++        made = wall_scalp(symbol, book, bid, ask, spread)
++        notes_scalp = str(made.get("note") or "No ladder on this price. Not a trade.")
++        scalp = made if made.get("side") else None
++    else:
++        from zeus3.v19.book_amend import wall_scalp
++
++        made = wall_scalp(symbol, book, bid, ask, spread)
++        notes_scalp = str(made.get("note") or "No thick price on this book. Not a trade.")
++        scalp = made if made.get("side") else None
+     swing_levels = {
+         "levels": [level for level in (day_levels.get("levels") or []) if str(level.get("name")) == "YESTERDAY"]
+     }
+@@ -3955,15 +4940,15 @@
+             swing = None
+     swing_miss = "No confirmed turn at the value low or the value high."
+     iceberg = _iceberg(symbol, bars_by_chart, book, spread, bid, ask)
+-    if symbol not in ICE_ONLY:
+-        iceberg_note = "Iceberg is only gold, oil, Nasdaq, and natural gas."
++    if symbol not in ICE_ONLY and symbol not in ICE_AUTO:
++        iceberg_note = "Iceberg auto is Nasdaq, oil, silver, and bitcoin. Gold and natural gas stay on the old row."
+     else:
+         iceberg_note = "No iceberg price in the file."
+     notes = {
+         "ICEBERG": iceberg_note,
+         "INTRADAY": intraday_note,
+-        "INTERDAY": "No intraday trade is still open.",
+-        "SCALP": "The close is not on the point of control.",
++        "INTERDAY": "Nothing. No intraday signal is open.",
++        "SCALP": notes_scalp,
+         "SWING": swing_miss,
+     }
+     chosen = {"ICEBERG": iceberg, "INTRADAY": intraday, "SCALP": scalp, "SWING": swing}
+@@ -4037,47 +5022,73 @@
+         inter["signal_note"] = str(opposite.get("note") or "")
+         inter["closes"] = held_side
+     elif not intra.get("side"):
+-        inter.update(_wait("INTERDAY", "No intraday trade is still open.", state))
++        inter.update(_wait("INTERDAY", "Nothing. No intraday signal is open.", state))
+         inter["tradeable"] = False
+     elif "Do not aim further" in guide or "against the trade" in guide:
+         inter.update(_wait("INTERDAY", "Not a new order. " + guide, state))
+         inter["side"] = intra.get("side")
+         inter["state"] = "SHOWN"
+         inter["tradeable"] = False
+-    elif len(targets) < 2:
+-        inter.update(_wait("INTERDAY", "Not a new order. Nothing beyond the first zone.", state))
++    elif not targets:
++        inter.update(_wait("INTERDAY", "Not a new order. No level ahead of this close.", state))
+         inter["tradeable"] = False
+     else:
+         entry = float(intra["entry"])
+-        original = float(intra["stop"])
++        raw_stop = intra.get("stop") if symbol == "BTCUSD" else intra.get("natural_stop")
++        original = float(raw_stop) if raw_stop not in (None, "") else float(intra["stop"])
+         risk = abs(entry - original)
+-        rest = targets[1:]
++        side = str(intra.get("side") or "")
++        paying = [price for price in targets if risk > 0 and abs(price - entry) / risk + 1e-9 >= BUTTON_R]
++        bar = _entry_bar(closed, entry)
++        loc = _candle_loc(side, bar)
++        through = loc is not None and loc + 1e-9 >= 0.5
++        if symbol == "XAUUSD" and risk + 1e-9 < GOLD_MIN_STOP:
++            trade = False
++            why = "The stop is under $2. Not a trade."
++        elif not paying:
++            trade = False
++            why = "The nearest level is under 1.5R. Not a trade."
++        elif not through:
++            trade = False
++            why = (
++                "The close is still on the high. Not a trade."
++                if side == "SELL"
++                else "The close is still on the low. Not a trade."
++            )
++        else:
++            trade = True
++            why = ""
++        chosen = paying[0] if paying else targets[0]
+         listed = " · ".join(
+-            f"T{index + 2} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
+-            if risk > 0 else f"T{index + 2} {round(price, 5)}"
+-            for index, price in enumerate(rest)
++            f"T{index + 1} {round(price, 5)} {abs(price - entry) / risk:.2f}R"
++            if risk > 0 else f"T{index + 1} {round(price, 5)}"
++            for index, price in enumerate(targets)
+         )
+         inter.update({
+             "chart": "INTERDAY",
+-            "side": intra.get("side"),
++            "side": side,
+             "reason": "RUNNER",
+             "entry": entry,
+-            "stop": original,
+-            "risk_stop": original,
+-            "target": rest[0],
+-            "targets": [round(price, 5) for price in rest],
+-            "r": None,
++            "stop": round(original, 5),
++            "risk_stop": round(original, 5),
++            "target": round(float(chosen), 5),
++            "targets": [round(float(price), 5) for price in targets],
++            "r": round(abs(float(chosen) - entry) / risk, 2) if risk > 0 else None,
+             "harvest": listed,
+-            "tradeable": False,
+-            "state": "SHOWN",
++            "tradeable": trade,
++            "button": trade,
++            "state": "READY" if trade else "SHOWN",
+             "market": state,
+             "score_on": "M1",
++            "time": intra.get("time") or (_time(bar) if bar is not None else ""),
++            "candle_loc": None if loc is None else round(loc, 2),
+             "decision": "—",
+             "higher": "—",
+             "next_vote": "NONE",
+             "guide": guide,
+-            "note": f"Not a new order. {listed}. {guide}",
++            "note": why or f"{listed}. {guide}".strip(),
+         })
++    _keep_first(symbol, inter, closed)
+     inter["market"] = state
+     live = m1[-1] if m1 else None
+     for row in rows:
+@@ -4115,6 +5126,42 @@
+     for row in rows:
+         if row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
+             _guide(row, book, closed, symbol, bid, ask)
++    span = daily_range_factor(d1)
++    for row in rows:
++        if str(row.get("chart") or "") != "LEAVE":
++            continue
++        row["range_factor"] = span["factor"]
++        row["range_today"] = span["today"]
++        row["range_average"] = span["average"]
++        row["trail"] = bool(span["trail"])
++        if span["factor"] is None:
++            _say(row, "The daily range factor is not in the file. The first target is banked. The rest trails.")
++        elif span["trail"]:
++            _say(
++                row,
++                "The daily range factor is "
++                + format(float(span["factor"]), ".2f")
++                + ". The first target is banked. The rest trails behind the swing outside value.",
++            )
++        else:
++            _say(
++                row,
++                "The daily range factor is "
++                + format(float(span["factor"]), ".2f")
++                + ". The day is already spent. The first target is banked. There is no trail.",
++            )
++        break
++    if isinstance(book, dict) and m15:
++        highs: list[float] = []
++        lows: list[float] = []
++        for bar in m15[-2:]:
++            try:
++                highs.append(float(_num(bar, "high")))
++                lows.append(float(_num(bar, "low")))
++            except (TypeError, ValueError):
++                continue
++        book["_beside_high"] = highs
++        book["_beside_low"] = lows
+     for maker in (_prior_row(symbol, m1, spread, state), _balance_row(symbol, m1, spread, state), _unfinished_row(symbol, m1, book, spread, area, state)):
+         if maker.get("tradeable"):
+             _limits(maker, symbol, spread)
+@@ -4125,10 +5172,34 @@
+         extra = _book_lines(symbol, row, book, bid, ask, spread)
+         if extra:
+             row["note"] = (str(row.get("note") or "") + " " + extra).strip()
+-    sweep = _sweep_row(symbol, m1, area, book, spread, highs15, lows15)
+-    if sweep is not None:
+-        rows.append(sweep)
++    sweep = _sweep_row(symbol, m15, area, book, spread, bid, ask, state)
++    rows.append(sweep)
++    pull = _return_swing(symbol, m15, book, spread, bid, ask, state)
++    if sweep.get("entry") is not None and pull.get("entry") is not None:
++        try:
++            same_wick = abs(float(sweep["entry"]) - float(pull["entry"])) <= max(float(PIP.get(symbol, 0.0) or 0.0), 1e-9)
++        except (TypeError, ValueError):
++            same_wick = False
++        if same_wick:
++            pull["button"] = False
++            pull["tradeable"] = False
++            pull["auto_order"] = False
++            pull["pull_live"] = "off"
++            pull["state"] = "SHOWN"
++            taken = "The sweep has this price. Not a pullback."
++            if taken not in str(pull.get("note") or ""):
++                pull["note"] = (str(pull.get("note") or "") + " " + taken).strip()
++    rows.append(pull)
+     _quiet_wrong_side(rows)
++    if isinstance(book, dict):
++        if closed:
++            try:
++                book["_loud_bar"] = abs(float(closed[-1]["high"]) - float(closed[-1]["low"]))
++            except (KeyError, TypeError, ValueError):
++                book["_loud_bar"] = None
++        else:
++            book["_loud_bar"] = None
++        book["day"] = day_read(symbol, area[2], area[1], area[0]) if area is not None else ""
+     try:
+         from zeus3.v19.desk_rules import enforce_desk
+ 
+@@ -4140,87 +5211,291 @@
+ 
+ def _sweep_row(
+     symbol: str,
+-    bars: list[dict[str, Any]],
++    m15: list[dict[str, Any]],
+     area: tuple[float, float, float] | None,
+     book: dict[str, Any] | None,
+     spread: float,
+-    highs: list[dict[str, Any]],
+-    lows: list[dict[str, Any]],
+-) -> dict[str, Any] | None:
+-    """A sweep through a level already used. Shown and logged. Not an order."""
+-    if not (book or {}).get("sweep_consumed") or not bars:
+-        return None
+-    levels: list[tuple[str, float]] = []
+-    if area is not None:
+-        val, poc, vah = area
+-        levels.extend([("VALUE LOW", float(val)), ("POC", float(poc)), ("VALUE HIGH", float(vah))])
+-    for point in list(highs)[-4:]:
+-        levels.append(("SWING HIGH", float(point["price"])))
+-    for point in list(lows)[-4:]:
+-        levels.append(("SWING LOW", float(point["price"])))
+-    if not levels:
+-        return None
+-    found: tuple[str, str, float, dict[str, Any]] | None = None
+-    for bar in bars[-2:]:
+-        close = _num(bar, "close")
+-        low = _num(bar, "low")
+-        high = _num(bar, "high")
+-        for name, price in levels:
+-            side = ""
+-            if low < price < close:
+-                side = "BUY"
+-            elif high > price > close:
+-                side = "SELL"
+-            if not side:
+-                continue
+-            if found is None or abs(price - close) < abs(found[2] - _num(found[3], "close")):
+-                found = (side, name, price, bar)
+-    if found is None:
+-        return None
+-    side, name, price, bar = found
+-    close = _num(bar, "close")
+-    wick = _num(bar, "low") if side == "BUY" else _num(bar, "high")
+-    pad = float(spread or 0.0)
+-    stop = wick - pad if side == "BUY" else wick + pad
+-    if (side == "BUY" and stop >= close) or (side == "SELL" and stop <= close):
+-        return None
+-    ahead = [level for _label, level in levels if (level > close if side == "BUY" else level < close)]
+-    target = min(ahead) if side == "BUY" and ahead else (max(ahead) if ahead else None)
+-    risk = abs(close - stop)
+-    ratio = None if target is None or risk <= 0 else round(abs(target - close) / risk, 2)
+-    under = ratio is None or ratio < BUTTON_R
+-    if ratio is None:
+-        note = f"Sweep of {name}. No next level. Not an order."
+-    elif under:
+-        note = f"Sweep of {name}. {ratio:.2f}R. Under 1.5R. Not an order."
++    bid: float | None,
++    ask: float | None,
++    market: str,
++) -> dict[str, Any]:
++    """The limit sits on the 15-minute swing before that bar closes. A close back keeps a fill and puts the stop past the wick. A close outside is not a trade. Nothing new is sent at the close."""
++    del area, book
++    closed = _closed(m15)
++    if len(closed) < 5:
++        return _wait("SWEEP", "The 15-minute bars are not in yet. Not a trade.", market)
++    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
++        return _wait("SWEEP", "No live price. Not a trade.", market)
++    floor = stop_floor(symbol)
++    touch = max(float(PIP.get(symbol, 0.0) or 0.0), floor * 0.05, 1e-9)
++    highs: list[tuple[int, float]] = []
++    lows: list[tuple[int, float]] = []
++    for i in range(1, len(closed) - 1):
++        try:
++            high = float(_num(closed[i], "high"))
++            low = float(_num(closed[i], "low"))
++            prev_high = float(_num(closed[i - 1], "high"))
++            prev_low = float(_num(closed[i - 1], "low"))
++            next_high = float(_num(closed[i + 1], "high"))
++            next_low = float(_num(closed[i + 1], "low"))
++        except (KeyError, TypeError, ValueError):
++            continue
++        if high > prev_high and high > next_high:
++            highs.append((i + 2, high))
++        if low < prev_low and low < next_low:
++            lows.append((i + 2, low))
++    active_high = None
++    active_low = None
++    pierced_high = False
++    pierced_low = False
++    high_at = 0
++    low_at = 0
++    latest = None
++    failed = None
++    last_closed = len(closed) - 1
++    for i, bar in enumerate(closed):
++        while high_at < len(highs) and highs[high_at][0] <= i:
++            active_high = highs[high_at][1]
++            pierced_high = False
++            high_at += 1
++        while low_at < len(lows) and lows[low_at][0] <= i:
++            active_low = lows[low_at][1]
++            pierced_low = False
++            low_at += 1
++        try:
++            high = float(_num(bar, "high"))
++            low = float(_num(bar, "low"))
++            close = float(_num(bar, "close"))
++        except (KeyError, TypeError, ValueError):
++            continue
++        if active_high is not None and not pierced_high and high > active_high + touch:
++            pierced_high = True
++            if close < active_high:
++                latest = ("SELL", float(active_high), high, i)
++            elif i == last_closed:
++                failed = ("SELL", float(active_high), high, i)
++        if active_low is not None and not pierced_low and low < active_low - touch:
++            pierced_low = True
++            if close > active_low:
++                latest = ("BUY", float(active_low), low, i)
++            elif i == last_closed:
++                failed = ("BUY", float(active_low), low, i)
++    forming_bar = m15[-1] if len(m15) > len(closed) else None
++    live = None
++    if isinstance(forming_bar, dict):
++        try:
++            form_high = float(_num(forming_bar, "high"))
++            form_low = float(_num(forming_bar, "low"))
++        except (KeyError, TypeError, ValueError):
++            form_high = None
++            form_low = None
++        if form_high is not None and active_high is not None and not pierced_high and form_high > active_high + touch:
++            live = ("SELL", float(active_high), form_high, len(closed))
++        if form_low is not None and active_low is not None and not pierced_low and form_low < active_low - touch:
++            live = ("BUY", float(active_low), form_low, len(closed))
++    scratch_from = None
++    if failed is not None and (latest is None or int(failed[3]) >= int(latest[3])):
++        scratch_from = failed
++
++    def limit_ok(side_name: str, level: float) -> bool:
++        if side_name == "BUY":
++            return float(level) < float(ask)
++        return float(level) > float(bid)
++
++    chosen = None
++    if live is not None:
++        side, entry, extreme, born = live
++        chosen = (side, float(entry), float(extreme), born, True, False, limit_ok(side, float(entry)))
+     else:
+-        note = f"Sweep of {name}. {ratio:.2f}R. Not an order."
+-    return {
++        mid = (float(bid) + float(ask)) / 2.0
++        options: list[tuple[float, str, float]] = []
++        if active_high is not None and not pierced_high:
++            blocked = scratch_from is not None and scratch_from[0] == "SELL" and abs(float(scratch_from[1]) - float(active_high)) <= touch
++            if not blocked and limit_ok("SELL", float(active_high)):
++                options.append((abs(float(active_high) - mid), "SELL", float(active_high)))
++        if active_low is not None and not pierced_low:
++            blocked = scratch_from is not None and scratch_from[0] == "BUY" and abs(float(scratch_from[1]) - float(active_low)) <= touch
++            if not blocked and limit_ok("BUY", float(active_low)):
++                options.append((abs(float(active_low) - mid), "BUY", float(active_low)))
++        if options:
++            options.sort(key=lambda item: item[0])
++            _distance, side, entry = options[0]
++            chosen = (side, entry, entry, len(closed), True, False, True)
++        elif scratch_from is not None:
++            side, entry, _extreme, born = scratch_from
++            which = "high" if side == "SELL" else "low"
++            return {
++                "chart": "SWEEP",
++                "side": side,
++                "reason": "SWEEP",
++                "r": None,
++                "decision": "—",
++                "note": "The 15-minute bar closed outside the " + which + " " + format(round(entry, 5), ".5f") + ". The limit is off. A fill is closed. It is not held.",
++                "state": "WAIT",
++                "tradeable": False,
++                "button": False,
++                "auto_order": False,
++                "sweep_limit": False,
++                "sweep_arm": False,
++                "sweep_live": "scratch",
++                "sweep_off": "outside",
++                "sweep_forming": False,
++                "sweep_closed": False,
++                "sweep_place": False,
++                "level": "15-MINUTE " + which.upper(),
++                "entry": round(float(entry), 5),
++                "limit_entry": round(float(entry), 5),
++                "stop": None,
++                "target": None,
++                "targets": [],
++                "zone": round(float(entry), 5),
++                "market": market,
++                "score_on": "M15",
++                "time": _time(closed[born]) if isinstance(born, int) and born < len(closed) else "",
++            }
++        elif latest is not None:
++            side, entry, extreme, born = latest
++            chosen = (side, float(entry), float(extreme), born, False, True, False)
++        else:
++            return _wait("SWEEP", "No 15-minute swing is waiting, and none has closed back. Not a trade.", market)
++    side, entry, extreme, born, forming, closed_back, place = chosen
++    which = "high" if side == "SELL" else "low"
++    if forming:
++        floor = stop_floor(symbol)
++        stop = max(float(entry) + floor, float(extreme) + floor) if side == "SELL" else min(float(entry) - floor, float(extreme) - floor)
++    else:
++        stop, _widened = structure_stop(symbol, side, float(entry), float(extreme), [])
++    risk = abs(float(entry) - float(stop))
++    first = float(entry) - risk if side == "SELL" else float(entry) + risk
++    second = float(entry) - (risk * 2.0) if side == "SELL" else float(entry) + (risk * 2.0)
++
++    def stopped(high: float, low: float) -> bool:
++        if side == "SELL":
++            return high >= stop
++        return low <= stop
++
++    def reached(high: float, low: float) -> bool:
++        if side == "SELL":
++            return low <= second
++        return high >= second
++
++    done = ""
++    if not forming:
++        later = list(closed[born + 1 :]) if isinstance(born, int) else []
++        if len(m15) > len(closed):
++            later.append(m15[-1])
++        for bar in later:
++            try:
++                high = float(_num(bar, "high"))
++                low = float(_num(bar, "low"))
++            except (KeyError, TypeError, ValueError):
++                continue
++            if stopped(high, low):
++                done = "The wick stop has printed. Not a trade."
++                break
++            if reached(high, low):
++                done = "The second target has printed. Not a trade."
++                break
++        if not done:
++            if side == "SELL" and float(ask) >= stop:
++                done = "The wick stop has printed. Not a trade."
++            elif side == "BUY" and float(bid) <= stop:
++                done = "The wick stop has printed. Not a trade."
++            elif side == "SELL" and float(bid) <= second:
++                done = "The second target has printed. Not a trade."
++            elif side == "BUY" and float(ask) >= second:
++                done = "The second target has printed. Not a trade."
++    if forming and abs(float(extreme) - float(entry)) <= touch:
++        text = (
++            "The 15-minute "
++            + which
++            + " "
++            + format(round(entry, 5), ".5f")
++            + " is not traded yet. The limit sits on it before the bar closes. The stop is one minimum past it, at "
++            + format(round(stop, 5), ".5f")
++            + ". The first target is "
++            + format(round(first, 5), ".5f")
++            + ". The second target is "
++            + format(round(second, 5), ".5f")
++            + ". The close is not chased."
++        )
++    elif forming:
++        text = (
++            "The 15-minute "
++            + which
++            + " "
++            + format(round(entry, 5), ".5f")
++            + " is being traded. The limit is on it before the bar closes. The stop is one minimum past the wick so far, at "
++            + format(round(stop, 5), ".5f")
++            + ". The close is not chased."
++        )
++    else:
++        text = (
++            "The 15-minute "
++            + which
++            + " "
++            + format(round(entry, 5), ".5f")
++            + " was traded through and closed back. The limit is that "
++            + which
++            + ". The stop is past the wick at "
++            + format(round(stop, 5), ".5f")
++            + ". The first target is "
++            + format(round(first, 5), ".5f")
++            + ". The second target is "
++            + format(round(second, 5), ".5f")
++            + ". The close is not chased. Nothing new is sent at the close."
++        )
++    if done:
++        return _wait("SWEEP", text + " " + done, market)
++    if abs(float(spread or 0.0)) + 1e-9 >= risk:
++        return _wait("SWEEP", text + " The spread is wider than the stop. Not a trade.", market)
++    row = {
+         "chart": "SWEEP",
+         "side": side,
+         "reason": "SWEEP",
+-        "state": "WATCH",
+-        "entry": round(close, 5),
++        "r": 2.0,
++        "decision": "—",
++        "note": text,
++        "state": "READY",
++        "tradeable": True,
++        "button": True,
++        "auto_order": True,
++        "sweep_limit": True,
++        "sweep_arm": True,
++        "sweep_live": "ready",
++        "sweep_off": "",
++        "sweep_forming": forming,
++        "sweep_closed": closed_back,
++        "sweep_place": bool(place) and not closed_back,
++        "sweep_window": round(touch, 5),
++        "sweep_stop": round(risk, 5),
++        "level": "15-MINUTE " + which.upper(),
++        "entry": round(entry, 5),
++        "limit_entry": round(entry, 5),
+         "stop": round(stop, 5),
+         "risk_stop": round(stop, 5),
+-        "target": None if target is None else round(target, 5),
+-        "targets": [] if target is None else [round(target, 5)],
+-        "r": ratio,
+-        "zone": round(price, 5),
+-        "level": name,
+-        "time": _time(bar),
+-        "tradeable": False,
+-        "button": False,
+-        "note": note,
++        "target": round(second, 5),
++        "targets": [round(first, 5), round(second, 5)],
++        "zone": round(entry, 5),
++        "market": market,
++        "score_on": "M15",
++        "time": _time(closed[born]) if born < len(closed) else "",
+     }
++    if scratch_from is not None and (scratch_from[0] != side or abs(float(scratch_from[1]) - float(entry)) > touch):
++        row["sweep_scratch_side"] = scratch_from[0]
++        row["sweep_scratch_entry"] = round(float(scratch_from[1]), 5)
++    return row
+ 
+ 
+ def gold_dom_setup(symbol: str, book: dict[str, Any] | None, bid: Any, ask: Any, spread: Any, reason: dict[str, str] | None = None) -> dict[str, Any] | None:
+-    """A ladder scalp on gold, oil, or Nasdaq. The distance is that market's own, and only at 1R. Not an order."""
++    """Bitcoin only. A limit one step in front of a thick price, after price has come off it. Not an order."""
+     def idle(text: str) -> None:
+         if reason is not None:
+             reason["text"] = text
+ 
++    if symbol in DOM_RETIRED:
++        idle("The old touch is off. It was taken while the wall was being hit. Not logged.")
++        return None
+     band = DOM_RANGE.get(symbol)
+     if band is None or not isinstance(book, dict):
+         return None
+@@ -4260,8 +5535,11 @@
+     if not levels:
+         idle("The ladder file has no prices.")
+         return None
+-    buy = _dom_side("BUY", ask_f, pad, levels, near, far)
+-    sell = _dom_side("SELL", bid_f, pad, levels, near, far)
++    front = float(PIP.get(symbol, 0.0) or 0.0)
++    if front <= 0:
++        return None
++    buy = _dom_side("BUY", ask_f, pad, levels, near, far, front=front)
++    sell = _dom_side("SELL", bid_f, pad, levels, near, far, front=front)
+     if buy and sell:
+         buy_size = float(buy.get("size") or 0)
+         sell_size = float(sell.get("size") or 0)
+@@ -4275,7 +5553,7 @@
+     else:
+         chosen = buy or sell
+     if chosen is None:
+-        idle("No size inside this market's own distance.")
++        idle("Price has not come off a thick wall, or the next thick price does not pay 1.5R. Not logged.")
+         return None
+     longer = book.get("delta_60s")
+     short = book.get("delta_5s")
+@@ -4290,6 +5568,25 @@
+     return chosen
+ 
+ 
++def _next_thick(levels: list[tuple[float, float, float]], side: str, lo: float, hi: float) -> tuple[float, float] | None:
++    """The nearest price in the band that still holds at least half of the largest size on its side."""
++    if side == "BUY":
++        pool = [row for row in levels if lo <= row[0] <= hi and row[2] > 0]
++        if not pool:
++            return None
++        biggest = max(row[2] for row in pool)
++        thick = [row for row in pool if row[2] + 1e-9 >= biggest * 0.5]
++        price, _bid, size = min(thick, key=lambda row: row[0])
++        return price, size
++    pool = [row for row in levels if lo <= row[0] <= hi and row[1] > 0]
++    if not pool:
++        return None
++    biggest = max(row[1] for row in pool)
++    thick = [row for row in pool if row[1] + 1e-9 >= biggest * 0.5]
++    price, size, _ask = max(thick, key=lambda row: row[0])
++    return price, size
++
++
+ def _dom_side(
+     side: str,
+     entry: float,
+@@ -4297,43 +5594,69 @@
+     levels: list[tuple[float, float, float]],
+     near: float,
+     far: float,
++    *,
++    front: float = 0.0,
+ ) -> dict[str, Any] | None:
+-    """The holding size, a thin book in front, and a target inside this market's own distance."""
++    """Limit one step in front of the thick price, and only after price has come off it.
++
++    The touch is not a trade. The size has to still be there. The target is the next
++    thick price, and it has to pay 1.5R after the spread. Nothing here is sent.
++    """
++    if front <= 0:
++        return None
+     hold = near * 2.0
++    live = entry
+     if side == "BUY":
+-        holding = [row for row in levels if entry - hold <= row[0] < entry and row[1] > 0]
++        holding = [row for row in levels if live - hold <= row[0] < live and row[1] > 0]
+         if not holding:
+             return None
+         price, size, _ask = max(holding, key=lambda row: (row[1], row[0]))
++        book_max = max(row[1] for row in levels)
++        if book_max <= 0 or size + 1e-9 < book_max * 0.5:
++            return None
++        if not (price + 2.0 * front <= live <= price + near):
++            return None
++        entry = price + front
++        if not (price < entry < live):
++            return None
+         stop = price - pad
+         if stop >= entry:
+             return None
+-        ahead = [row for row in levels if entry + near <= row[0] <= entry + far and row[2] > 0]
+-        if not ahead:
++        found = _next_thick(levels, side, entry + near, entry + far)
++        if found is None:
+             return None
+-        target, _bid, target_size = min(ahead, key=lambda row: row[0])
++        target, target_size = found
+         between = [row for row in levels if entry < row[0] < target and row[2] >= size / 3.0]
+         reward = target - entry
+         risk = entry - stop
+     else:
+-        holding = [row for row in levels if entry < row[0] <= entry + hold and row[2] > 0]
++        holding = [row for row in levels if live < row[0] <= live + hold and row[2] > 0]
+         if not holding:
+             return None
+         price, _bid, size = max(holding, key=lambda row: (row[2], -row[0]))
++        book_max = max(row[2] for row in levels)
++        if book_max <= 0 or size + 1e-9 < book_max * 0.5:
++            return None
++        if not (price - near <= live <= price - 2.0 * front):
++            return None
++        entry = price - front
++        if not (live < entry < price):
++            return None
+         stop = price + pad
+         if stop <= entry:
+             return None
+-        ahead = [row for row in levels if entry - far <= row[0] <= entry - near and row[1] > 0]
+-        if not ahead:
++        found = _next_thick(levels, side, entry - far, entry - near)
++        if found is None:
+             return None
+-        target, target_size, _ask = max(ahead, key=lambda row: row[0])
++        target, target_size = found
+         between = [row for row in levels if target < row[0] < entry and row[1] >= size / 3.0]
+         reward = entry - target
+         risk = stop - entry
+-    if between or risk <= 0 or reward + 1e-9 < risk:
++    needed = risk * 1.5 + pad
++    if between or risk <= 0 or reward + 1e-9 < needed:
+         return None
+-    ratio = round(reward / risk, 2)
+-    return {
++    ratio = round((reward - pad) / risk, 2)
++    row = {
+         "chart": "DOM",
+         "side": side,
+         "reason": "DOM",
+@@ -4349,8 +5672,12 @@
+         "target_size": target_size,
+         "tradeable": False,
+         "button": False,
+-        "note": f"Ladder. Stop {stop:.10g}. Target {target:.10g} is {ratio:.2f}R. Logged. Not an order.",
++        "placement": "front",
++        "wall": round(price, 5),
++        "wall_size": size,
++        "note": f"Test. Limit {entry:.10g} is in front of the wall. Not sent. Stop {stop:.10g}. Target {target:.10g} is {ratio:.2f}R.",
+     }
++    return row
+ 
+ 
+ def _dom_book(side: str, market: str) -> str:
+@@ -4407,16 +5734,61 @@
+             return "Logged. The stop printed. The target did not."
+         if result == "both":
+             return "Logged. The target and the stop both printed. Not counted as a win."
++        if result == "cancelled":
++            return "Test. The wall dropped. The limit was cancelled. Not sent."
++        if result == "missed":
++            return "Test. Price left before the limit. Not a fill."
+         return "Logged. Neither printed. It expired."
+     for saved in open_rows.values():
+         if _dom_same(symbol, row, saved, step):
++            if saved.get("placement") == "front" and not saved.get("filled"):
++                return "Test. The limit is working in front of the wall. Not sent."
+             return "Logged. Open. Neither the target nor the stop has printed."
+     if not allow:
+         return idle or "Not logged."
+     return "Logged. Open. Neither the target nor the stop has printed."
+ 
+ 
+-def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market: str = "") -> dict[str, Any] | None:
++def _dom_wall_size(book: dict[str, Any] | None, bid: float, ask: float, wall: float, side: str) -> float | None:
++    """Size still resting at the wall. No ladder is not the same as a wall that has gone."""
++    if not isinstance(book, dict):
++        return None
++    levels = book.get("levels")
++    if not isinstance(levels, list) or not levels:
++        return None
++    futures = None
++    try:
++        futures = (float(book.get("futures_bid")) + float(book.get("futures_ask"))) / 2.0
++    except (TypeError, ValueError):
++        last = book.get("last")
++        if isinstance(last, (int, float)) and not isinstance(last, bool) and float(last) > 0:
++            futures = float(last)
++    shift = 0.0
++    if futures and bid > 0 and ask > 0:
++        shift = ((bid + ask) / 2.0) - futures
++    found = False
++    best = 0.0
++    for level in levels:
++        if not isinstance(level, dict):
++            continue
++        try:
++            price = float(level.get("price")) + shift
++            bid_size = float(level.get("bid_contracts") or 0)
++            ask_size = float(level.get("ask_contracts") or 0)
++        except (TypeError, ValueError):
++            continue
++        if abs(price - wall) > 15:
++            continue
++        found = True
++        size = bid_size if side == "BUY" else ask_size
++        if size > best:
++            best = size
++    if not found:
++        return 0.0
++    return best
++
++
++def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market: str = "", book: dict[str, Any] | None = None) -> dict[str, Any] | None:
+     """Keep each ladder scalp until a price prints. Both in one check is not called a win."""
+     if symbol not in DOM_RANGE:
+         return None
+@@ -4499,6 +5871,11 @@
+                 "iceberg": bool(row.get("iceberg")),
+                 "market": market or str(row.get("market") or ""),
+                 "book": book_name,
++                "placement": row.get("placement") or "market",
++                "wall": row.get("wall"),
++                "wall_size": row.get("wall_size"),
++                "limit": row.get("entry") if row.get("placement") == "front" else None,
++                "filled": row.get("placement") != "front",
+                 "opened": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                 "mfe": 0.0,
+                 "target_hit": False,
+@@ -4526,6 +5903,35 @@
+         except (TypeError, ValueError):
+             continue
+         side = str(saved.get("side") or "")
++        if str(saved.get("placement") or "") == "front" and not saved.get("filled"):
++            try:
++                seen = float(saved.get("wall_size"))
++                wall = float(saved.get("wall"))
++            except (TypeError, ValueError):
++                seen = wall = 0.0
++            size_now = _dom_wall_size(book, bid_f, ask_f, wall, side) if seen > 0 else None
++            early = None
++            if size_now is not None and size_now < seen * 0.70:
++                early = "cancelled"
++            elif side == "BUY" and bid_f > 0 and bid_f <= entry:
++                saved["filled"] = True
++            elif side == "SELL" and ask_f > 0 and ask_f >= entry:
++                saved["filled"] = True
++            elif side == "BUY" and bid_f >= target:
++                early = "missed"
++            elif side == "SELL" and ask_f > 0 and ask_f <= target:
++                early = "missed"
++            elif (now - opened).total_seconds() >= 1800:
++                early = "expired"
++            else:
++                continue
++            if early:
++                saved["result"] = early
++                saved["closed"] = now.strftime("%Y-%m-%d %H:%M:%S")
++                summary[early] = int(summary.get(early) or 0) + 1
++                _append({"event": "DOM_DONE", **saved})
++                done.append(saved)
++                continue
+         if side == "BUY" and bid_f > 0:
+             saved["mfe"] = round(max(float(saved.get("mfe") or 0.0), bid_f - entry), 5)
+             if bid_f >= target:
+@@ -4583,6 +5989,8 @@
+         "stop": int(summary.get("stop") or 0),
+         "both": int(summary.get("both") or 0),
+         "open": int(summary.get("open") or 0),
++        "cancelled": int(summary.get("cancelled") or 0),
++        "missed": int(summary.get("missed") or 0),
+         "with": _dom_bucket(summary, "with"),
+         "against": _dom_bucket(summary, "against"),
+         "range": _dom_bucket(summary, "range"),
+@@ -4591,22 +5999,42 @@
+ 
+ 
+ def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
+-    """Remember the sweep, then how far the price went and whether the target or the stop printed."""
++    """One line per wick. Not a line on every tick. The result is written when the target or the stop prints."""
+     if symbol not in PAIRS:
+         return
+     state = _load_state()
+     open_rows: dict[str, dict[str, Any]] = state.setdefault("sweep_open", {})
++    armed = False
+     if isinstance(row, dict) and row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
+-        key = "|".join((symbol, str(row.get("side")), str(row.get("time")), str(row.get("zone"))))
++        try:
++            step = float(PIP.get(symbol, 0.0) or 0.0) or 1e-8
++            wick_key = round(round(float(row["entry"]) / step) * step, 8)
++        except (TypeError, ValueError):
++            wick_key = row.get("entry")
++        for taken in (state.get("taken_open") or {}).values():
++            if (
++                isinstance(taken, dict)
++                and taken.get("symbol") == symbol
++                and str(taken.get("chart") or "") == "SWEEP"
++                and str(taken.get("side") or "") == str(row.get("side") or "")
++            ):
++                armed = True
++                break
++        key = "|".join((symbol, str(row.get("side")), str(row.get("zone")), str(wick_key)))
+         if key not in open_rows:
+             open_rows[key] = {
+                 "symbol": symbol,
+                 "side": row.get("side"),
+                 "level": row.get("level"),
++                "zone": row.get("zone"),
+                 "entry": row.get("entry"),
+                 "stop": row.get("stop"),
+                 "target": row.get("target"),
+                 "r": row.get("r"),
++                "window": row.get("sweep_window"),
++                "button": bool(row.get("button")),
++                "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
++                "armed": armed,
+                 "time": row.get("time"),
+                 "mfe": 0.0,
+                 "target_hit": False,
+@@ -4617,6 +6045,14 @@
+                 oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("time") or ""))[:20]
+                 for item in oldest:
+                     open_rows.pop(item, None)
++        else:
++            saved_now = open_rows[key]
++            saved_now["button"] = bool(row.get("button"))
++            saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
++            saved_now["armed"] = bool(saved_now.get("armed") or armed)
++            saved_now["target"] = row.get("target")
++            saved_now["r"] = row.get("r")
++            saved_now["stop"] = row.get("stop")
+     done = []
+     for key, saved in open_rows.items():
+         if saved.get("symbol") != symbol:
+@@ -4650,6 +6086,65 @@
+     _save_state(state)
+ 
+ 
++def note_sweep_log(row: dict[str, Any]) -> dict[str, Any]:
++    """The press, the cancel, and a limit that moved. One line each. Not a line on every tick."""
++    symbol = str(row.get("symbol") or "").upper()
++    event = str(row.get("event") or "").upper()
++    if symbol not in PAIRS or event not in {"SWEEP_ARM", "SWEEP_CANCEL", "SWEEP_MOVE"}:
++        raise ValueError("not a sweep note")
++    state = _load_state()
++    notes = state.setdefault("sweep_notes", {})
++    why = str(row.get("why") or "").strip()
++    key = "|".join((
++        event,
++        symbol,
++        str(row.get("side") or ""),
++        str(row.get("entry")),
++        str(row.get("stop")),
++        str(row.get("from")),
++        why,
++    ))
++    if notes.get(symbol) == key:
++        return {"ok": True, "written": False}
++    notes[symbol] = key
++    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
++    _append({
++        "event": event,
++        "symbol": symbol,
++        "at": now,
++        "chart": "SWEEP",
++        "side": row.get("side") or "",
++        "entry": row.get("entry"),
++        "stop": row.get("stop"),
++        "target": row.get("target"),
++        "from": row.get("from"),
++        "zone": row.get("zone"),
++        "why": why,
++    })
++    try:
++        from zeus3.v19.desk_rules import _live_write
++
++        _live_write({
++            "event": event,
++            "order": "working" if event != "SWEEP_CANCEL" else "cancelled",
++            "fill": False,
++            "symbol": symbol,
++            "at": now,
++            "chart": "SWEEP",
++            "side": row.get("side") or "",
++            "entry": row.get("entry"),
++            "stop": row.get("stop"),
++            "target": row.get("target"),
++            "from": row.get("from"),
++            "why": why,
++            "note": "The sweep order changed. This is not a fill.",
++        })
++    except Exception:
++        pass
++    _save_state(state)
++    return {"ok": True, "written": True}
++
++
+ def _yen_spot(price: float) -> float:
+     """6J is quoted as dollars per 100 yen. The chart is yen per dollar."""
+     if 0.3 < price < 1.5:
+@@ -4698,16 +6193,20 @@
+         return
+     mid = (float(bid) + float(ask)) / 2.0
+     if abs(poc - mid) <= _band(symbol):
++        book["value_on_quote"] = True
+         return
+     last = book.get("last")
+     if isinstance(last, bool) or not isinstance(last, (int, float)) or float(last) <= 0:
+         return
+-    shift = mid - float(last)
+-    if abs(shift) > float(MAX_BASIS.get(symbol, 0.0) or 0.0):
++    last_f = float(last)
++    # The profile and the futures last come from the same study. A number on neither scale is not moved onto the quote.
++    if abs(poc - last_f) > max(abs(last_f) * 0.05, float(MAX_BASIS.get(symbol, 0.0) or 0.0)):
+         return
++    shift = mid - last_f
+     book["val"] = round(val + shift, 5)
+     book["poc"] = round(poc + shift, 5)
+     book["vah"] = round(vah + shift, 5)
++    book["value_on_quote"] = True
+ 
+ 
+ def _hold_full(side: str, book: dict[str, Any] | None) -> bool:
+@@ -4745,7 +6244,7 @@
+     return average * 2.0
+ 
+ 
+-LADDER_PAIRS = {"XAUUSD", "WTI", "NAS100"}
++LADDER_PAIRS = {"XAUUSD", "WTI", "NAS100", "BTCUSD"}
+ 
+ 
+ def _untouched_swing(bars: list[dict[str, Any]], kind: str, banned: float | None) -> float | None:
+@@ -4767,8 +6266,9 @@
+     return None
+ 
+ 
+-def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
+-    """A file unfinished price stays unless it is yesterday. Every other symbol uses the untouched swing."""
++def _fill_chart_extreme(book: dict[str, Any] | None, bars: list[dict[str, Any]], symbol: str = "") -> None:
++    """A file unfinished price stays unless it is yesterday. A swing is not used."""
++    del bars, symbol
+     if not isinstance(book, dict):
+         return
+     y_high = _price_field(book, "yesterday_high")
+@@ -4777,16 +6277,17 @@
+     low = _price_field(book, "unfinished_low")
+     if high is not None and y_high is not None and abs(high - y_high) <= max(abs(high) * 1e-4, 1e-8):
+         book["unfinished_high"] = None
++        book["unfinished_was_yesterday"] = True
+     if low is not None and y_low is not None and abs(low - y_low) <= max(abs(low) * 1e-4, 1e-8):
+         book["unfinished_low"] = None
+-    if _price_field(book, "unfinished_high") is None:
+-        found = _untouched_swing(bars, "HIGH", y_high)
+-        if found is not None:
+-            book["unfinished_high"] = found
+-    if _price_field(book, "unfinished_low") is None:
+-        found = _untouched_swing(bars, "LOW", y_low)
+-        if found is not None:
+-            book["unfinished_low"] = found
++        book["unfinished_was_yesterday"] = True
++
++
++def chart_unfinished(book: dict[str, Any] | None, bars: list[dict[str, Any]]) -> tuple[float | None, float | None]:
++    """The unfinished lines for every chart. Sierra writes them into the MBO file. A swing is not used."""
++    del bars
++    book = book if isinstance(book, dict) else {}
++    return _price_field(book, "unfinished_high"), _price_field(book, "unfinished_low")
+ 
+ 
+ def _basis_shift(book: dict[str, Any], symbol: str, bid: float, ask: float) -> float | None:
+@@ -4801,22 +6302,28 @@
+ 
+ 
+ def place_marks(book: dict[str, Any] | None, symbol: str, bid: float | None, ask: float | None) -> None:
+-    """Shift a stack and an unfinished high or low onto the CFD. Other pairs get neither."""
++    """Shift the Sierra unfinished high and low onto the CFD. Every pair. The stack stays on the ladder pairs."""
+     if not isinstance(book, dict):
+         return
+-    if symbol not in LADDER_PAIRS or not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)):
++    if not isinstance(bid, (int, float)) or not isinstance(ask, (int, float)) or isinstance(bid, bool) or isinstance(ask, bool):
+         book["stack"] = None
+         book["unfinished_high"] = None
+         book["unfinished_low"] = None
+         return
+     shift = _basis_shift(book, symbol, float(bid), float(ask))
+     if shift is None:
++        had = False
++        for name in ("unfinished_high", "unfinished_low"):
++            value = book.get(name)
++            if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) > 0:
++                had = True
++            book[name] = None
+         book["stack"] = None
+-        book["unfinished_high"] = None
+-        book["unfinished_low"] = None
++        if had:
++            book["unfinished_basis"] = True
+         return
+     stack = book.get("stack") if isinstance(book.get("stack"), dict) else None
+-    if stack and isinstance(stack.get("price"), (int, float)) and not isinstance(stack.get("price"), bool):
++    if symbol in LADDER_PAIRS and stack and isinstance(stack.get("price"), (int, float)) and not isinstance(stack.get("price"), bool):
+         stack["price"] = round(float(stack["price"]) + shift, 5)
+         book["stack"] = stack
+     else:
+@@ -5092,6 +6599,42 @@
+     return room
+ 
+ 
++def live_pays(side: str, live: float, stop: float, target: float, floor: float = 1.5) -> bool:
++    """True when this target still pays from the live price back to the original stop."""
++    try:
++        live_f = float(live)
++        stop_f = float(stop)
++        target_f = float(target)
++    except (TypeError, ValueError):
++        return False
++    if side == "BUY" and stop_f < live_f < target_f:
++        risk = live_f - stop_f
++    elif side == "SELL" and target_f < live_f < stop_f:
++        risk = stop_f - live_f
++    else:
++        return False
++    return risk > 0 and abs(target_f - live_f) / risk + 1e-9 >= floor
++
++
++def either_pays(side: str, live: float, stop: float, targets: list[float], floor: float = 1.5) -> bool:
++    """The first target or the next one. A first target just under the floor does not block."""
++    ahead: list[float] = []
++    for raw in targets:
++        try:
++            price = float(raw)
++        except (TypeError, ValueError):
++            continue
++        if side == "BUY" and price > float(live):
++            ahead.append(price)
++        elif side == "SELL" and 0 < price < float(live):
++            ahead.append(price)
++    if side == "BUY":
++        ahead.sort()
++    else:
++        ahead.sort(reverse=True)
++    return any(live_pays(side, live, stop, price, floor) for price in ahead[:2])
++
++
+ def _left_entry(side: str, entry: float, stop: float, bid: float | None, ask: float | None, spread: float) -> bool:
+     """True once the live price has left the entry by more than a quarter of the stop."""
+     live = bid if side == "BUY" else ask
+@@ -5121,6 +6664,8 @@
+     vah = _price_field(book, "vah")
+     if val is None or poc is None or vah is None or not (val <= poc <= vah) or vah <= val:
+         return None
++    if isinstance(book, dict) and book.get("value_on_quote") is True:
++        return val, poc, vah
+     if isinstance(bid, (int, float)) and not isinstance(bid, bool):
+         limit = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
+         if limit and abs(float(poc) - float(bid)) > limit:
+@@ -5130,7 +6675,7 @@
+ 
+ def _use_value_target(row: dict[str, Any], area: tuple[float, float, float] | None) -> None:
+     """The other side of value is the first target only when it is closer than the next old level."""
+-    if area is None or not row.get("side") or row.get("entry") is None or row.get("stop") is None:
++    if area is None or not row.get("side") or row.get("entry") is None or row.get("stop") is None or row.get("book_scalp"):
+         return
+     val, _poc, vah = area
+     side = str(row["side"])
+@@ -5235,6 +6780,11 @@
+             continue
+         key = symbol + "|" + chart
+         held = active.get(key)
++        if chart == "SCALP" and symbol == "XAUUSD" and held and not held.get("book_scalp"):
++            # gold wall scalp only. A point-of-control scalp is not kept.
++            active.pop(key, None)
++            changed = True
++            held = None
+         if chart == "SWING":
+             if held:
+                 active.pop(key, None)
+@@ -5451,42 +7001,298 @@
+     STATE.write_text(json.dumps(state), encoding="utf-8")
+ 
+ 
++LIVE_LOG = Path("signal_live.jsonl")
++_LIVE_SEEN: set[str] = set()
++_RECEIPT: dict[str, dict[str, Any]] = {}
++
++
++def remember_receipt(symbol: str, ticket: Any, lot: Any, order: Any) -> None:
++    """The broker answer, kept a few seconds so the signal line can carry the ticket and the lot."""
++    try:
++        number = int(ticket or 0)
++    except (TypeError, ValueError):
++        number = 0
++    if number <= 0:
++        return
++    _RECEIPT[str(symbol or "").upper()] = {
++        "ticket": number,
++        "lot": lot,
++        "order": order,
++        "at": datetime.now(timezone.utc).timestamp(),
++    }
++
++
++def take_receipt(symbol: str) -> dict[str, Any]:
++    row = _RECEIPT.pop(str(symbol or "").upper(), None)
++    if not isinstance(row, dict):
++        return {}
++    try:
++        age = datetime.now(timezone.utc).timestamp() - float(row.get("at") or 0)
++    except (TypeError, ValueError):
++        return {}
++    if age > 20:
++        return {}
++    return row
++
++
++def note_live(row: dict[str, Any]) -> None:
++    """One real broker event. A shown row is not written. The same ticket and event are not written twice."""
++    if not isinstance(row, dict):
++        return
++    event = str(row.get("event") or "SENT")
++    ticket = str(row.get("ticket") or "")
++    if event == "SENT" and ticket not in {"", "0", "None"}:
++        key = "SENT|" + ticket
++    else:
++        key = "|".join(
++            [
++                event,
++                ticket,
++                str(row.get("symbol") or ""),
++                str(row.get("chart") or ""),
++                str(row.get("side") or ""),
++                str(row.get("entry") or ""),
++                str(row.get("stop") or ""),
++            ]
++        )
++    if key in _LIVE_SEEN:
++        return
++    line = dict(row)
++    line["event"] = event
++    line.setdefault("at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
++    try:
++        with LIVE_LOG.open("a", encoding="utf-8") as handle:
++            handle.write(json.dumps(line, default=str) + "\n")
++    except OSError as exc:
++        raise OSError("The send line was not written. " + str(exc)) from exc
++    _LIVE_SEEN.add(key)
++    if len(_LIVE_SEEN) > 4000:
++        _LIVE_SEEN.clear()
++        _LIVE_SEEN.add(key)
++
++
+ def note_placed(row: dict[str, Any]) -> None:
+     """A real send. who is manual when a person clicked, machine when Zeus sent it."""
+     who = str(row.get("who") or "")
+     if who not in {"manual", "machine"}:
+         return
++    symbol = str(row.get("symbol") or "").upper()
++    receipt = take_receipt(symbol)
++    ticket = row.get("ticket") or receipt.get("ticket")
++    lot = row.get("lot")
++    if lot in (None, ""):
++        lot = receipt.get("lot")
++    order = row.get("order") or receipt.get("order")
++    text = str(order or "").upper()
++    if "LIMIT" in text:
++        order = "LIMIT"
++    elif "MARKET" in text:
++        order = "MARKET"
+     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+-    _append({
+-        "event": "PLACED",
++    chart = row.get("chart")
++    note = str(row.get("note") or "")
++    market = row.get("market") or row.get("trend") or ""
++    trend = row.get("trend") or row.get("market") or ""
++    original_stop = row.get("original_stop") if row.get("original_stop") is not None else row.get("stop")
++    targets = list(row.get("targets") or [])
++    if not targets and row.get("target") not in (None, ""):
++        targets = [row.get("target")]
++    when = str(row.get("time") or "").strip() or now
++    from zeus3.v19.desk_rules import _ticket_owner
++
++    owner = _ticket_owner({"owner": row.get("owner"), "note": note, "chart": chart})
++    try:
++        ticket_id = int(ticket or 0)
++    except (TypeError, ValueError):
++        ticket_id = 0
++    sent = {
++        "event": "SENT",
+         "who": who,
+-        "symbol": str(row.get("symbol") or "").upper(),
+-        "at": now,
+-        "chart": row.get("chart"),
++        "symbol": symbol,
++        "chart": chart,
+         "side": row.get("side"),
+-        "reason": row.get("reason"),
+         "entry": row.get("entry"),
+         "stop": row.get("stop"),
+         "target": row.get("target"),
+-        "note": str(row.get("note") or ""),
+-    })
+-    _append({
+-        "event": "SENT",
+-        "book": "sent",
+-        "who": who,
+-        "symbol": str(row.get("symbol") or "").upper(),
+-        "at": now,
++        "targets": targets,
++        "reason": row.get("reason"),
++        "market": market,
++        "trend": trend,
++        "time": when,
++        "owner": owner,
++        "original_stop": original_stop,
++        "r": row.get("r"),
++        "ticket": ticket_id,
++        "lot": lot,
++        "order": order,
++        "switch": row.get("switch"),
++        "hit": row.get("hit"),
++        "stop_kind": row.get("stop_kind"),
++        "delta_5s": row.get("delta_5s"),
++        "delta_60s": row.get("delta_60s"),
++        "note": note,
++    }
++    if ticket_id <= 0:
++        note_live(dict(sent, event="ZERO", why="The send came back with ticket 0. It was not stored."))
++        try:
++            from zeus3.v19.telegram_alert import announce
++
++            announce({"text": "ZEUS ALERT. Ticket 0. " + symbol + " " + str(chart or "") + " was not stored."})
++        except Exception:
++            pass
++        return
++    note_live(sent)
++    from zeus3.v19.desk_rules import remember_ticket
++
++    try:
++        remember_ticket(dict(sent, at=now))
++    except OSError as exc:
++        raise OSError("The send line was written. The row was not stored on the ticket. " + str(exc)) from exc
++
++
++_CHECK_SEEN: set[str] = set()
++_CHECK_EVENTS = {"SHOWN", "SIGNAL", "IF_TAKEN", "AUTO", "TAKEN", "SENT", "PLACED", "WIN", "LOSS", "BOTH", "DOM_SCALP", "DOM_DONE", "REFUSED", "LEVEL"}
++_CHECK_DAYS = {"", "BALANCE", "TREND UP", "TREND DOWN"}
++
++
++def _check_price(value: Any) -> float | None:
++    if isinstance(value, bool) or value is None:
++        return None
++    try:
++        return float(value)
++    except (TypeError, ValueError):
++        return None
++
++
++def check_signal(row: dict[str, Any]) -> list[str]:
++    """What is wrong with one logged signal. Empty means the line can be trusted."""
++    if not isinstance(row, dict):
++        return ["not a signal"]
++    event = str(row.get("event") or "")
++    if event not in _CHECK_EVENTS:
++        return []
++    problems: list[str] = []
++    symbol = str(row.get("symbol") or "")
++    if symbol not in PAIRS:
++        problems.append("symbol")
++    side = str(row.get("side") or "")
++    if event != "REFUSED" and side not in {"BUY", "SELL"}:
++        problems.append("side")
++    entry = _check_price(row.get("entry"))
++    stop = _check_price(row.get("stop"))
++    target = _check_price(row.get("target"))
++    if event != "REFUSED":
++        if entry is None or entry <= 0:
++            problems.append("entry")
++        if stop is None or stop <= 0:
++            problems.append("stop")
++    if entry is not None and stop is not None and side == "BUY" and stop >= entry:
++        problems.append("stop side")
++    if entry is not None and stop is not None and side == "SELL" and stop <= entry:
++        problems.append("stop side")
++    if entry is not None and target is not None and side == "BUY" and target <= entry:
++        problems.append("target side")
++    if entry is not None and target is not None and side == "SELL" and target >= entry:
++        problems.append("target side")
++    if entry is not None and stop is not None and target is not None and entry != stop:
++        risk = abs(entry - stop)
++        reward = abs(target - entry)
++        written = _check_price(row.get("r"))
++        if written is not None and risk > 0:
++            spread = _check_price(row.get("spread")) or 0.0
++            raw = reward / risk
++            net = (reward - spread) / risk
++            if min(abs(written - raw), abs(written - net)) > 0.25:
++                problems.append("r")
++    if event == "DOM_SCALP" and symbol in DOM_RETIRED:
++        problems.append("retired touch")
++    if event == "DOM_SCALP" and symbol == "BTCUSD":
++        if row.get("placement") != "front" or _check_price(row.get("wall")) is None or _check_price(row.get("wall_size")) is None:
++            problems.append("not a front limit")
++        if row.get("button") or row.get("tradeable"):
++            problems.append("sent")
++    if event == "DOM_DONE" and str(row.get("result") or "") not in {"target", "stop", "both", "expired", "cancelled", "missed"}:
++        problems.append("result")
++    if event == "REFUSED" and not str(row.get("why") or row.get("note") or "").strip():
++        problems.append("why")
++    if event == "LEVEL":
++        level = str(row.get("level") or "")
++        if level != "SL" and level != "LATE" and not (level.startswith("TP") and level[2:].isdigit() and int(level[2:]) >= 1):
++            problems.append("level")
++        if row.get("filled") is not False:
++            problems.append("filled")
++        if row.get("order") != "not sent":
++            problems.append("order")
++    if event in {"SHOWN", "SIGNAL", "IF_TAKEN", "AUTO"}:
++        if "day" not in row or str(row.get("day") or "") not in _CHECK_DAYS:
++            problems.append("day")
++        if "spread" not in row:
++            problems.append("spread")
++        if not isinstance(row.get("depth_rows"), int) or isinstance(row.get("depth_rows"), bool):
++            problems.append("depth")
++        if "delta_5s" not in row or "delta_60s" not in row:
++            problems.append("book clocks")
++        if not isinstance(row.get("button"), bool):
++            problems.append("button")
++        if row.get("button") is False and not str(row.get("note") or row.get("why") or "").strip():
++            problems.append("why")
++        chart = str(row.get("chart") or "")
++        if chart in {"SCALP", "DOM"} and row.get("depth_rows") == 0:
++            problems.append("book")
++    return problems
++
++
++def _write_check(row: dict[str, Any], problems: list[str]) -> None:
++    key = "|".join((
++        str(row.get("event") or ""),
++        str(row.get("symbol") or ""),
++        str(row.get("chart") or ""),
++        str(row.get("side") or ""),
++        str(row.get("entry") or ""),
++        str(row.get("stop") or ""),
++        ",".join(problems),
++    ))
++    if key in _CHECK_SEEN:
++        return
++    _CHECK_SEEN.add(key)
++    if len(_CHECK_SEEN) > 5000:
++        _CHECK_SEEN.clear()
++    line = {
++        "event": "CHECK",
++        "at": row.get("at") or row.get("opened") or row.get("closed") or "",
++        "of": row.get("event"),
++        "symbol": row.get("symbol"),
+         "chart": row.get("chart"),
+         "side": row.get("side"),
+         "entry": row.get("entry"),
+         "stop": row.get("stop"),
+-        "target": row.get("target"),
+-    })
++        "problems": problems,
++    }
++    with CHECK_LOG.open("a", encoding="utf-8") as handle:
++        handle.write(json.dumps(line) + "\n")
+ 
+ 
+ def _append(row: dict[str, Any]) -> None:
+-    with LOG.open("a", encoding="utf-8") as handle:
++    _write_log(LOG, row)
++
++
++def _append_level(row: dict[str, Any]) -> None:
++    """The live level log only. A shown signal, then each target or the stop. Not a fill."""
++    _write_log(LEVEL_LOG, row)
++
++
++def _write_log(path: Path, row: dict[str, Any]) -> None:
++    try:
++        problems = check_signal(row)
++    except Exception:
++        problems = []
++    with path.open("a", encoding="utf-8") as handle:
+         handle.write(json.dumps(row) + "\n")
++    if problems:
++        try:
++            _write_check(row, problems)
++        except Exception:
++            pass
+ 
+ 
+ def _empty_bucket() -> dict[str, int]:
+@@ -5685,6 +7491,9 @@
+         if not result:
+             row["mfe"] = mfe
+             continue
++        if summary_name != "taken":
++            done.append(key)
++            continue
+         chart = str(row.get("chart"))
+         bucket = summary.setdefault(chart, _empty_bucket())
+         _apply(bucket, result, be_result)
+@@ -6330,12 +8139,13 @@
+             "zone": zone,
+             "text": coming.get("text") or "",
+         })
++    log_error = ""
+     try:
+         from zeus3.v19.desk_rules import log_desk
+ 
+         log_desk(state, symbol, rows, book, bid, ask, now)
+-    except Exception:
+-        pass
++    except Exception as exc:
++        log_error = str(exc)
+     for row in rows:
+         if not row.get("legacy_if_taken"):
+             continue
+@@ -6376,6 +8186,20 @@
+             continue
+         market = str(row.get("market") or "").strip() or "not read"
+         flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
++        try:
++            from zeus3.v19.desk_rules import book_fact
++
++            fact = book_fact(symbol, book, bid, ask, str(row.get("side") or ""), entry, row.get("target"))
++        except Exception:
++            fact = {}
++        targets: list[float] = []
++        for price in list(row.get("targets") or [])[:2]:
++            try:
++                targets.append(round(float(price), 5))
++            except (TypeError, ValueError):
++                continue
++        risk = abs(entry - stop)
++        second = round(abs(targets[1] - entry) / risk, 2) if len(targets) >= 2 and risk > 0 else None
+         stored = {**row, "symbol": symbol, "opened": now, "market": market}
+         if_open[key] = stored
+         if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
+@@ -6389,7 +8213,7 @@
+         bucket = if_summary.setdefault(row["chart"], _empty_bucket())
+         bucket["open"] = int(bucket.get("open") or 0) + 1
+         _append({
+-            **{k: row[k] for k in row if k not in ("note", "market")},
++            **{k: row[k] for k in row if k not in ("note", "market", "levels", "rows", "ladder", "depth", "depth_view")},
+             "event": "IF_TAKEN",
+             "order": "no",
+             "symbol": symbol,
+@@ -6398,6 +8222,12 @@
+             "flow": flow,
+             "delta_5s": delta_5s,
+             "delta_60s": delta_60s,
++            "targets": targets or row.get("targets") or [],
++            "r2": second,
++            "chase": bool(row.get("chase_early") or row.get("chase")),
++            "button": bool(row.get("button")),
++            "note": row.get("note") or "",
++            **fact,
+         })
+         plan = gold_bank(symbol, row, book)
+         if plan is not None and key not in state.setdefault("bank_open", {}):
+@@ -6438,6 +8268,7 @@
+         "if_taken": state.get("if_taken") or {},
+         "alignment": state.get("alignment") or {},
+         "open": open_detail,
++        "log_error": log_error,
+     }
+ 
+ 
+@@ -6446,11 +8277,54 @@
+     symbol = str(row.get("symbol") or "").upper()
+     if symbol not in PAIRS or row.get("side") not in ("BUY", "SELL"):
+         raise ValueError("unknown pair or side")
+-    if row.get("entry") is None or row.get("stop") is None or row.get("target") is None:
++    who = "machine" if str(row.get("who") or "") == "machine" else "manual"
++    if row.get("stop") is None or row.get("target") is None or (row.get("entry") is None and not row.get("ticket")):
+         raise ValueError("missing prices")
+-    from zeus3.v19.desk_rules import remember_send
++    if row.get("entry") is None:
++        note_placed({
++            "who": who,
++            "symbol": symbol,
++            "chart": row.get("chart"),
++            "side": row.get("side"),
++            "reason": row.get("reason"),
++            "entry": None,
++            "stop": row.get("stop"),
++            "target": row.get("target"),
++            "targets": row.get("targets"),
++            "ticket": row.get("ticket"),
++            "lot": row.get("lot") if row.get("lot") not in (None, "") else row.get("volume"),
++            "order": row.get("order"),
++            "market": row.get("market"),
++            "time": row.get("time"),
++            "note": "PAGE",
++        })
++        return {"ok": True, "logged": True}
++    from zeus3.v19.desk_rules import forget_send, remember_send
+ 
+     entry = float(row["entry"])
++    placed = {
++        "who": who,
++        "symbol": symbol,
++        "chart": row.get("chart"),
++        "side": row.get("side"),
++        "reason": row.get("reason"),
++        "entry": row.get("entry"),
++        "stop": row.get("stop"),
++        "target": row.get("target"),
++        "targets": row.get("targets"),
++        "ticket": row.get("ticket"),
++        "lot": row.get("lot") if row.get("lot") not in (None, "") else row.get("volume"),
++        "order": row.get("order"),
++        "market": row.get("market"),
++        "time": row.get("time"),
++        "note": "PAGE",
++        "r": row.get("r"),
++        "switch": row.get("switch"),
++        "hit": row.get("hit"),
++        "stop_kind": row.get("stop_kind"),
++        "delta_5s": row.get("delta_5s"),
++        "delta_60s": row.get("delta_60s"),
++    }
+     if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
+         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+         _append({
+@@ -6466,6 +8340,14 @@
+             "why": "The same signal was already sent.",
+         })
+         return {"ok": False, "refused": True, "why": "The same signal was already sent."}
++    try:
++        note_placed(placed)
++    except Exception:
++        try:
++            forget_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry)
++        except Exception:
++            pass
++        raise
+     state = _load_state()
+     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+     key = "|".join((symbol, str(row.get("chart")), str(row.get("reason")), str(row.get("side")), str(row.get("entry")), str(row.get("time")), now))
+@@ -6484,32 +8366,10 @@
+     }
+     bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
+     bucket["open"] = int(bucket.get("open") or 0) + 1
+-    _append({
+-        "event": "TAKEN",
+-        "order": "yes",
+-        "who": "manual",
+-        "symbol": symbol,
+-        "at": now,
+-        "chart": row.get("chart"),
+-        "side": row.get("side"),
+-        "reason": row.get("reason"),
+-        "entry": row.get("entry"),
+-        "stop": row.get("stop"),
+-        "target": row.get("target"),
+-        "market": str(row.get("market") or "").strip() or "not read",
+-    })
+-    note_placed({
+-        "who": "manual",
+-        "symbol": symbol,
+-        "chart": row.get("chart"),
+-        "side": row.get("side"),
+-        "reason": row.get("reason"),
+-        "entry": row.get("entry"),
+-        "stop": row.get("stop"),
+-        "target": row.get("target"),
+-        "note": "PAGE",
+-    })
+-    _save_state(state)
++    try:
++        _save_state(state)
++    except OSError as exc:
++        raise OSError("The send line was written. The open count was not saved. " + str(exc)) from exc
+     return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
+ 
+ 
+@@ -6565,7 +8425,7 @@
+     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+         row["button"] = False
+         return
+-    if str(row.get("chart") or "") in ("SWEEP", "DOM"):
++    if str(row.get("chart") or "") == "DOM":
+         row["button"] = False
+         return
+     if row.get("late") or str(row.get("state") or "") == "LATE":
+@@ -6712,6 +8572,8 @@
+             room = late_room(live_entry, live_stop, spread)
+             stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
+             away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
++            if chart_name in {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}:
++                continue
+             if chart_name == "SCALP":
+                 if not away:
+                     continue
+@@ -6848,6 +8710,71 @@
+         enforce_desk(symbol, rows, book, bid, ask, spread)
+     except Exception:
+         pass
++    _show_unfinished_chase(by_name.get("UNFINISHED"), bid, ask, spread)
++
++
++def _show_unfinished_chase(
++    row: dict[str, Any] | None,
++    bid: float | None,
++    ask: float | None,
++    spread: float,
++) -> None:
++    """A missed unfinished shows the live price while a target still pays 1.5R.
++
++    The stop stays. The limit stays on the original unfinished price. Under 1.5R
++    is not a new price. The first target printing is still a miss.
++    """
++    if not isinstance(row, dict):
++        return
++    if str(row.get("chart") or "") != "UNFINISHED":
++        return
++    if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
++        return
++    if row.get("button") is not True:
++        return
++    side = str(row.get("side") or "")
++    if side not in {"BUY", "SELL"} or row.get("entry") is None:
++        return
++    try:
++        original = float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
++        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
++    except (TypeError, ValueError):
++        return
++    if row.get("limit_entry") is None:
++        row["limit_entry"] = round(original, 5)
++    live = ask if side == "BUY" else bid
++    if not isinstance(live, (int, float)) or isinstance(live, bool) or float(live) <= 0:
++        return
++    live = float(live)
++    toward = (side == "BUY" and live > original) or (side == "SELL" and live < original)
++    if not toward or not _left_entry(side, original, stop, bid, ask, spread):
++        return
++    raw_targets = list(row.get("targets") or [])
++    if row.get("target") is not None:
++        raw_targets.insert(0, row.get("target"))
++    chosen = None
++    shown = None
++    for raw in raw_targets:
++        try:
++            price = float(raw)
++        except (TypeError, ValueError):
++            continue
++        if not live_pays(side, live, stop, price):
++            continue
++        chosen = price
++        shown = _r_multiple(live, stop, price)
++        break
++    if chosen is None or shown is None:
++        return
++    row["entry"] = round(live, 5)
++    row["r"] = shown
++    row["chase"] = True
++    note = (
++        f"Missed {round(original, 5)}. Chase {round(live, 5)}. "
++        f"The stop stays {round(stop, 5)}. {round(chosen, 5)} is still {shown}R."
++    )
++    if note not in str(row.get("note") or ""):
++        row["note"] = note
+ 
+ 
+ def _offer_missed(
+@@ -6856,7 +8783,11 @@
+     ask: float | None,
+     spread: float,
+ ) -> None:
+-    """Interday and swing stay an order while the first target is still 2R. Responsive stays while it is still 1R."""
++    """Swing stays an order while its first target is still 2R from the live price.
++
++    Responsive keeps the signal price. A live price that has run toward the target
++    does not replace the entry and does not cancel the row.
++    """
+     if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
+         return
+     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+@@ -6885,6 +8816,12 @@
+             targets = [float(row["target"])]
+         except (TypeError, ValueError):
+             targets = []
++    distinct: list[float] = []
++    for price in targets:
++        if any(abs(price - kept) <= 1e-8 for kept in distinct):
++            continue
++        distinct.append(price)
++    targets = distinct
+     row["stop"] = stop
+     row["risk_stop"] = stop
+     through = (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop)
+@@ -6900,6 +8837,16 @@
+         row["button"] = False
+         row["note"] = "No target is left. Not an order."
+         return
++    if str(row.get("chart")) == "RESPONSIVE":
++        try:
++            signal = float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
++        except (TypeError, ValueError):
++            return
++        row["entry"] = round(signal, 5)
++        first = float(targets[0])
++        reached = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
++        if not reached:
++            return
+     first = float(targets[0])
+     printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
+     if printed:
+@@ -6917,6 +8864,20 @@
+         row["hit"] = [round(price, 5) for price in hits]
+         row["target"] = round(later[0], 5) if later else round(targets[-1], 5)
+         row["next"] = round(later[0], 5) if later else None
++        if later and str(row.get("chart")) in {"RESPONSIVE", "INTERDAY"} and either_pays(side, live, stop, later[:2]):
++            nxt = float(later[0])
++            multiple = abs(nxt - live) / abs(live - stop) if abs(live - stop) > 0 else 0.0
++            row["late"] = False
++            row["state"] = "READY"
++            row["tradeable"] = True
++            row["button"] = True
++            row["missed"] = False
++            row["target_passed"] = False
++            row["note"] = (
++                f"Hit {round(hits[0], 5)}. Next {round(nxt, 5)} is still {round(multiple, 2)}R. "
++                "The first target is not the only one."
++            )
++            return
+         row["late"] = True
+         row["state"] = "LATE"
+         row["tradeable"] = False
+@@ -6926,9 +8887,31 @@
+         if later:
+             row["note"] = f"Hit {round(hits[0], 5)}. Next {round(later[0], 5)}. The price has left the entry."
+         else:
+-            row["note"] = "The targets are done."
++            row["note"] = "The targets are done. Printed " + ", ".join(format(round(price, 5), ".5f") for price in hits) + "."
+             row["target_passed"] = True
+         return
++    if str(row.get("chart")) in {"INTERDAY", "RESPONSIVE"}:
++        if not either_pays(side, live, stop, targets[:2]):
++            row["late"] = False
++            row["tradeable"] = False
++            row["button"] = False
++            row["note"] = (
++                f"From {round(live, 5)} the stop stays {round(stop, 5)}. "
++                "Neither target pays 1.5R."
++            )
++            return
++        row["late"] = False
++        row["left"] = False
++        row["state"] = "READY"
++        row["tradeable"] = True
++        row["button"] = True
++        row["missed"] = False
++        if not live_pays(side, live, stop, first):
++            extra = " The nearest level is under 1.5R. The next one keeps the button. The first target is still the exit."
++            note = str(row.get("note") or "")
++            if "keeps the button" not in note:
++                row["note"] = (note + extra).strip()
++        return
+     risk = abs(live - stop)
+     floor = row.get("min_stop")
+     if isinstance(floor, (int, float)) and not isinstance(floor, bool) and risk + 1e-9 < float(floor):
