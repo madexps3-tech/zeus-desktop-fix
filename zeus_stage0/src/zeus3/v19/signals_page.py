@@ -3576,43 +3576,19 @@ def _broker_deals(mt5: Any, ticket: int) -> Any:
 
 
 def _close_from_broker(host: Any, ticket: int) -> dict[str, Any] | None:
-    """The broker's close. No price here means the line does not invent one."""
+    """The broker's close. An entry deal is not an exit. No exit deal means the line waits."""
+    from zeus3.v19.desk_rules import exit_from_deals
+
+    blank = {"price": None, "dollars": None, "kind": None, "broker_read": False, "ready": False, "exit_count": 0, "fill_price": None, "fill_time": "", "exit_time": ""}
     mt5 = _execution_mt5(host)
     if mt5 is None or not hasattr(mt5, "history_deals_get"):
-        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
+        return blank
     deals = _broker_deals(mt5, ticket)
     if deals is None:
-        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
-    matched = []
-    for deal in deals:
-        try:
-            position_id = int(getattr(deal, "position_id", 0) or getattr(deal, "position", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if position_id == int(ticket):
-            matched.append(deal)
-    if not matched:
-        return {"price": None, "dollars": None, "kind": None, "broker_read": True}
-    out = [deal for deal in matched if int(getattr(deal, "entry", -1) or -1) == 1]
-    deal = (out or matched)[-1]
-    try:
-        price = float(getattr(deal, "price", 0) or 0)
-    except (TypeError, ValueError):
-        price = 0.0
-    try:
-        dollars = float(getattr(deal, "profit", 0) or 0) + float(getattr(deal, "swap", 0) or 0) + float(getattr(deal, "commission", 0) or 0)
-    except (TypeError, ValueError):
-        dollars = None
-    reason = int(getattr(deal, "reason", -1) or -1)
-    comment = str(getattr(deal, "comment", "") or "").lower()
-    kind = None
-    if reason == 4 or "sl" in comment:
-        kind = "stop"
-    elif reason == 5 or "[tp" in comment or comment.startswith("tp"):
-        kind = "target"
-    elif reason == 3:
-        kind = "banked"
-    return {"price": price if price > 0 else None, "dollars": dollars, "kind": kind, "broker_read": True}
+        return blank
+    found = exit_from_deals(deals, ticket)
+    found["broker_read"] = True
+    return found
 
 
 def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:

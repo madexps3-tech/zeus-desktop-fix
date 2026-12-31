@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_page.py	2026-12-10 20:19:06.399000000 +0000
-+++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 07:02:03.970128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 19:32:56.210735013 +0000
 @@ -31,16 +31,19 @@
      place_yen,
      place_value,
@@ -1827,7 +1827,7 @@
      try:
          from zeus3.v19.shadow_book_page import _sierra_flow
  
-@@ -2266,10 +3507,123 @@
+@@ -2266,10 +3507,99 @@
      return (0.0, 0.0)
  
  
@@ -1900,43 +1900,19 @@
 +
 +
 +def _close_from_broker(host: Any, ticket: int) -> dict[str, Any] | None:
-+    """The broker's close. No price here means the line does not invent one."""
++    """The broker's close. An entry deal is not an exit. No exit deal means the line waits."""
++    from zeus3.v19.desk_rules import exit_from_deals
++
++    blank = {"price": None, "dollars": None, "kind": None, "broker_read": False, "ready": False, "exit_count": 0, "fill_price": None, "fill_time": "", "exit_time": ""}
 +    mt5 = _execution_mt5(host)
 +    if mt5 is None or not hasattr(mt5, "history_deals_get"):
-+        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
++        return blank
 +    deals = _broker_deals(mt5, ticket)
 +    if deals is None:
-+        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
-+    matched = []
-+    for deal in deals:
-+        try:
-+            position_id = int(getattr(deal, "position_id", 0) or getattr(deal, "position", 0) or 0)
-+        except (TypeError, ValueError):
-+            continue
-+        if position_id == int(ticket):
-+            matched.append(deal)
-+    if not matched:
-+        return {"price": None, "dollars": None, "kind": None, "broker_read": True}
-+    out = [deal for deal in matched if int(getattr(deal, "entry", -1) or -1) == 1]
-+    deal = (out or matched)[-1]
-+    try:
-+        price = float(getattr(deal, "price", 0) or 0)
-+    except (TypeError, ValueError):
-+        price = 0.0
-+    try:
-+        dollars = float(getattr(deal, "profit", 0) or 0) + float(getattr(deal, "swap", 0) or 0) + float(getattr(deal, "commission", 0) or 0)
-+    except (TypeError, ValueError):
-+        dollars = None
-+    reason = int(getattr(deal, "reason", -1) or -1)
-+    comment = str(getattr(deal, "comment", "") or "").lower()
-+    kind = None
-+    if reason == 4 or "sl" in comment:
-+        kind = "stop"
-+    elif reason == 5 or "[tp" in comment or comment.startswith("tp"):
-+        kind = "target"
-+    elif reason == 3:
-+        kind = "banked"
-+    return {"price": price if price > 0 else None, "dollars": dollars, "kind": kind, "broker_read": True}
++        return blank
++    found = exit_from_deals(deals, ticket)
++    found["broker_read"] = True
++    return found
 +
 +
  def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
@@ -1952,7 +1928,7 @@
          return []
      found = []
      for row in getattr(truth, "positions", ()) or ():
-@@ -2290,10 +3644,38 @@
+@@ -2290,10 +3620,38 @@
                  "tick_value": tick_value,
                  "tick_size": tick_size,
                  "symbol": symbol,
@@ -1991,7 +1967,7 @@
      return found
  
  
-@@ -2521,33 +3903,32 @@
+@@ -2521,33 +3879,32 @@
      """Move the stop when manage is on. The close warning is sent either way."""
      if not positions:
          return
@@ -2036,7 +2012,7 @@
          targets = [price for price in (match.get("targets") or []) if price is not None]
          if not targets and match.get("target") is not None:
              targets = [match.get("target")]
-@@ -2572,9 +3953,9 @@
+@@ -2572,9 +3929,9 @@
              "tp": previous.get("tp"),
              "remainder": bool(previous.get("remainder")),
          }
@@ -2049,7 +2025,7 @@
  
          price = float(bid if side == "BUY" else ask)
          directed = []
-@@ -2596,17 +3977,22 @@
+@@ -2596,17 +3953,22 @@
          further = None
          thin = False
          if first is not None:
@@ -2077,7 +2053,7 @@
          if call.get("do") == "bank":
              saved["line"] = "Bank. The whole ticket is closed."
          elif call.get("do") == "keep":
-@@ -2615,42 +4001,8 @@
+@@ -2615,42 +3977,8 @@
              saved["line"] = "The rest stays for " + str(round(float(call.get("at")), 5)) + "."
          else:
              saved["line"] = "The stop stays. The first target is not at 90% yet."
@@ -2122,7 +2098,7 @@
          warn = str(saved["line"] or "")
          if warn and warn != saved["told"]:
              _announce_manage(symbol, warn, int(pos["ticket"]), entry)
-@@ -2701,16 +4053,21 @@
+@@ -2701,16 +4029,21 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -2145,7 +2121,7 @@
    <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk()"></label>
    <span id="riskread" style="color:#8ea3b8;font-size:12px"></span>
  </div>
-@@ -2735,7 +4092,7 @@
+@@ -2735,7 +4068,7 @@
  <div id="status">One symbol. Drag a stop or a target. Close does not ask again.</div>
  <script>
  const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
@@ -2154,7 +2130,7 @@
  const DEFAULTS={prior:true,asia:false,london:false,ny:false,late:false,h4:false,h1:false,d1:false,m15:false,m5:false,unfinished:true,value:false,next:false,wall:false};
  let symbol=localStorage.getItem("map_symbol")||"XAUUSD";
  let chart=localStorage.getItem("map_chart")||"H1";
-@@ -2745,6 +4102,13 @@
+@@ -2745,6 +4078,13 @@
  let data=null, positions=[], drag=null, cursor=null, busy=false;
  const held={};
  function $(id){return document.getElementById(id)}
@@ -2168,7 +2144,7 @@
  function px(v){
    const n=Number(v); if(!isFinite(n)) return "—";
    const a=Math.abs(n); return n.toFixed(a>=100?2:a>=10?3:5);
-@@ -2822,6 +4186,7 @@
+@@ -2822,6 +4162,7 @@
    return Math.abs(n-mid)<=reach*8;
  }
  function draw(){
@@ -2176,7 +2152,7 @@
    paintToggles();
    const cv=$("cv");
    const width=Math.max(900,(cv.parentElement.clientWidth||1400)-8);
-@@ -2876,10 +4241,12 @@
+@@ -2876,10 +4217,12 @@
    if(zones.d1) swingBands("D1 SWING");
    if(zones.m15) swingBands("M15 SWING");
    if(zones.m5) ((data&&data.m5)||[]).forEach(level=>add(level.price, level.name||"M5 SWING", level.kind==="LOW"?"#67d6a3":"#ef7f88", [2,3]));
@@ -2193,7 +2169,7 @@
    if(zones.value){
      add(flow.vah, "VALUE HIGH", "#8ea3b8", [2,4]);
      add(flow.poc, "POC", "#f0c956", [2,4]);
-@@ -2902,7 +4269,7 @@
+@@ -2902,7 +4245,7 @@
      if(own(entry, candleLo, candleHi)){lo=Math.min(lo, entry); hi=Math.max(hi, entry);}
      if(own(stop, candleLo, candleHi)){lo=Math.min(lo, stop); hi=Math.max(hi, stop);}
      if(own(target, candleLo, candleHi)){lo=Math.min(lo, target); hi=Math.max(hi, target);}
@@ -2202,7 +2178,7 @@
      if(stop>0) lines.push({ticket:p.ticket, kind:"stop", price:stop, color:"#ef7f88", name:"SL "+p.ticket});
      if(target>0) lines.push({ticket:p.ticket, kind:"target", price:target, color:"#e9c66b", name:"TP "+p.ticket});
    });
-@@ -2910,10 +4277,14 @@
+@@ -2910,10 +4253,14 @@
    const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
    const step=(plotR-plotL)/Math.max(1, rows.length);
    extras.forEach(level=>{
@@ -2220,7 +2196,7 @@
    });
    window.__lines=[];
    window.__closes=[];
-@@ -2944,7 +4315,7 @@
+@@ -2944,7 +4291,7 @@
    }
    window.__scale={lo:lo, hi:hi, plotT:plotT, plotB:plotB, plotL:plotL, plotR:plotR};
    ctx.fillStyle="#d5deea";
@@ -2229,7 +2205,7 @@
    paintSessions();
    paintRisk();
  }
-@@ -3061,7 +4432,9 @@
+@@ -3061,7 +4408,9 @@
  
  
  def render_signals_page() -> str:
@@ -2240,7 +2216,7 @@
  
  
  _NEWS: Any = None
-@@ -3285,7 +4658,7 @@
+@@ -3285,7 +4634,7 @@
  
  def _yesterday_line(symbol: str, bars: list[dict[str, Any]]) -> str:
      """Yesterday's value, from the same closes as the prior row. Today's value is not used."""
@@ -2249,7 +2225,7 @@
          return "This market has no saved prior value."
      session = _cash_start(_ny())
      area = _prior_area(symbol, session)
-@@ -3545,17 +4918,18 @@
+@@ -3545,17 +4894,18 @@
              gap = abs(float(poc) - bid)
          except (TypeError, ValueError):
              gap = None
@@ -2271,7 +2247,7 @@
          "daily_highs": _near_bands(charts, _band_anchor(book, bid, ask, True), True),
          "daily_lows": _near_bands(charts, _band_anchor(book, bid, ask, False), False),
      }
-@@ -3612,11 +4986,20 @@
+@@ -3612,11 +4962,20 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -2292,7 +2268,7 @@
  function paint(plans){
    const board=document.getElementById("board");
    board.replaceChildren();
-@@ -3625,7 +5008,7 @@
+@@ -3625,7 +4984,7 @@
      card.className="card";
      const title=document.createElement("div");
      title.className="k";
@@ -2301,7 +2277,7 @@
      const words=document.createElement("p");
      words.textContent=plan.text||"";
      const when=document.createElement("div");
-@@ -3889,6 +5272,8 @@
+@@ -3889,6 +5248,8 @@
      for row in rows:
          if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
              continue
@@ -2310,7 +2286,7 @@
          market = str(row.get("market") or "").upper()
          side = str(row.get("side") or "")
          against = (side == "SELL" and market == "BULLISH") or (side == "BUY" and market == "BEARISH")
-@@ -4112,7 +5497,73 @@
+@@ -4112,7 +5473,73 @@
      return [round(price, 5) for price in found[:2]]
  
  
@@ -2384,7 +2360,7 @@
      core = host.runtime.projection.market_data
      try:
          from zeus3.market_data.subscriptions import SubscriptionPriority
-@@ -4126,18 +5577,14 @@
+@@ -4126,18 +5553,14 @@
      except Exception:
          pass
      quote = None
@@ -2408,7 +2384,7 @@
              quote = None
      direct = None
      broker = symbol
-@@ -4164,7 +5611,24 @@
+@@ -4164,7 +5587,24 @@
      else:
          place_value(book, symbol, bid, ask)
      place_marks(book, symbol, bid, ask)
@@ -2433,7 +2409,7 @@
      pools = liquidity(levels, bars_by_chart)
      rows = build_rows(symbol, bars_by_chart, book, spread, levels, bid, ask)
      for row in rows:
-@@ -4177,17 +5641,25 @@
+@@ -4177,17 +5617,25 @@
      minute = _closed(bars_by_chart.get("M1") or [])
      latest = _time(minute[-1]) if minute else ""
      settle_rows(symbol, rows, positions, bid, ask, spread, book, latest)
@@ -2460,7 +2436,7 @@
      news = _news(symbol)
      spike = False
      for item in news.get("upcoming") or []:
-@@ -4233,41 +5705,29 @@
+@@ -4233,41 +5681,29 @@
      else:
          try:
              research = record(symbol, rows, bars_by_chart, bid, ask, book)
@@ -2518,7 +2494,7 @@
      daily_highs = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True)
      daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
      lane_book = book
-@@ -4292,10 +5752,17 @@
+@@ -4292,10 +5728,17 @@
          "pools": pools,
          "m5": m5_bands(symbol, bars_by_chart, bid),
          "reaction": reaction(bars_by_chart.get(chart) or [], pools),
@@ -2537,7 +2513,7 @@
          "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
          "range_book": _range_book(
              (rows[0].get("market") if rows else "RANGE"),
-@@ -4313,9 +5780,10 @@
+@@ -4313,9 +5756,10 @@
              "delta_5s": book.get("delta_5s"),
              "delta_60s": book.get("delta_60s"),
              "size_pulled": book.get("size_pulled"),
@@ -2550,7 +2526,7 @@
              "chart_high": book.get("chart_high"),
              "chart_low": book.get("chart_low"),
              "yesterday_high": book.get("yesterday_high"),
-@@ -4343,8 +5811,8 @@
+@@ -4343,8 +5787,8 @@
                  if show_poc is None and isinstance(book.get("poc"), (int, float)) and not isinstance(book.get("poc"), bool)
                  else ""
              ),
@@ -2561,7 +2537,7 @@
              "chart_high": book.get("chart_high"),
              "chart_low": book.get("chart_low"),
              "yesterday_high": book.get("yesterday_high"),
-@@ -4366,11 +5834,45 @@
+@@ -4366,11 +5810,45 @@
          "scalp_auto": scalp_enabled(),
          "account": _account(host),
          "research": research,
@@ -2607,7 +2583,7 @@
          try:
              from zeus3.v19.paper_books import update_paper
          except ImportError:
-@@ -4387,6 +5889,7 @@
+@@ -4387,6 +5865,7 @@
          )
      except Exception:
          pass
@@ -2615,7 +2591,7 @@
      return payload
  
  
-@@ -4402,6 +5905,108 @@
+@@ -4402,6 +5881,108 @@
      return web.json_response({"ok": True, "on": manage_enabled()})
  
  
@@ -2724,7 +2700,7 @@
  def ice_enabled() -> bool:
      try:
          from zeus3.v19.telegram_alert import ice_enabled as saved
-@@ -4489,7 +6094,7 @@
+@@ -4489,7 +6070,7 @@
          return
      side = str(row.get("side") or "")
      market = str(row.get("market") or payload.get("market") or "").upper()
@@ -2733,7 +2709,7 @@
          return
      try:
          multiple = float(row.get("r") or 0)
-@@ -4500,7 +6105,11 @@
+@@ -4500,7 +6081,11 @@
          return
      if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
          return
@@ -2746,7 +2722,7 @@
          return
      if symbol == "BTCUSD":
          quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
-@@ -4550,7 +6159,15 @@
+@@ -4550,7 +6135,15 @@
              "reason": row.get("reason"),
              "entry": entry,
              "stop": stop,
@@ -2762,7 +2738,7 @@
              "note": "ZEUS SCALP AUTO",
          })
      except Exception:
-@@ -4574,6 +6191,104 @@
+@@ -4574,6 +6167,104 @@
      return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
  
  
@@ -2867,7 +2843,7 @@
  async def signals_positions(host: Any, request: web.Request) -> web.Response:
      """Profit from the broker snapshot already in memory. No chart rebuild."""
      symbol = str(request.query.get("symbol") or "").upper()
-@@ -4583,10 +6298,19 @@
+@@ -4583,10 +6274,19 @@
              for row in _positions(host, name):
                  row["symbol"] = name
                  found.append(row)
@@ -2888,7 +2864,7 @@
  
  
  def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
-@@ -4608,17 +6332,66 @@
+@@ -4608,17 +6308,66 @@
      return quick
  
  
@@ -2957,7 +2933,7 @@
      if view and not scan and isinstance(_VIEW.get(symbol), dict):
          locked = _LOCK.acquire(timeout=2)
          if locked:
-@@ -4644,6 +6417,8 @@
+@@ -4644,6 +6393,8 @@
          cached = _LAST.get(symbol + "|" + chart)
          if cached and cached.get("candles"):
              return web.json_response(cached)
@@ -2966,7 +2942,7 @@
          return web.json_response({"ok": False, "message": "Still reading MetaTrader."}, status=503)
      try:
          payload = await asyncio.to_thread(_payload, symbol, chart, host, scan)
-@@ -4657,6 +6432,7 @@
+@@ -4657,6 +6408,7 @@
      if not scan and payload.get("candles"):
          _LAST[symbol + "|" + chart] = payload
          _VIEW[symbol] = payload
@@ -2974,7 +2950,7 @@
      try:
          from zeus3.v19.telegram_alert import announce, start
  
-@@ -4695,10 +6471,38 @@
+@@ -4695,10 +6447,38 @@
          return web.json_response({"ok": False, "message": "bad json"}, status=400)
      try:
          research = mark_taken(body if isinstance(body, dict) else {})
@@ -3013,7 +2989,7 @@
  _AUTO_HOST: Any = None
  _AUTO_THREAD: threading.Thread | None = None
  _AUTO_GUARD = threading.Lock()
-@@ -4795,22 +6599,1154 @@
+@@ -4795,22 +6575,1154 @@
      return False
  
  
@@ -3355,8 +3331,7 @@
 +            ticket = int(item.get("ticket") or 0)
 +            if ticket <= 0 or not _switch_cancel(host, ticket):
 +                return True
-             continue
--        return row
++            continue
 +        return True
 +    for item in removable:
 +        ticket = int(item.get("ticket") or 0)
@@ -3781,7 +3756,8 @@
 +        try:
 +            found = int(pos.get("ticket") or 0)
 +        except (TypeError, ValueError):
-+            continue
+             continue
+-        return row
 +        if found == int(ticket) and str(pos.get("working") or "") == "limit":
 +            return True
 +    return False
@@ -4177,7 +4153,7 @@
      return None
  
  
-@@ -4843,7 +7779,8 @@
+@@ -4843,7 +7755,8 @@
              continue
          remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
          open_risk += float(remembered.get("risk_usd") or risk_usd)
@@ -4187,7 +4163,7 @@
      if not chosen_symbols:
          _auto_say(cfg, "Auto is on. No symbol is selected.")
          return
-@@ -4905,22 +7842,72 @@
+@@ -4905,22 +7818,72 @@
          _auto_say(cfg, "Looking. Nothing new to send.")
  
  
@@ -4268,7 +4244,7 @@
  
  
  def _auto_view(host: Any) -> dict[str, Any]:
-@@ -5157,7 +8144,9 @@
+@@ -5157,7 +8120,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4278,7 +4254,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5248,7 +8237,9 @@
+@@ -5248,7 +8213,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4288,7 +4264,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5299,7 +8290,9 @@
+@@ -5299,7 +8266,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4298,7 +4274,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5355,7 +8348,7 @@
+@@ -5355,7 +8324,7 @@
    const acct=state.account||{};
    document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
    const rows=state.positions||[];
@@ -4307,7 +4283,7 @@
    document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
  }
  async function save(armed){
-@@ -5526,6 +8519,25 @@
+@@ -5526,6 +8495,25 @@
      return None, None
  
  
@@ -4333,7 +4309,7 @@
  def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
      """Close, break even, and the target go through the account that is logged in."""
      mt5 = _execution_mt5(host)
-@@ -5599,9 +8611,13 @@
+@@ -5599,9 +8587,13 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = float(getattr(info, "volume_step", 0) or 0)
@@ -4348,7 +4324,7 @@
          point = float(getattr(info, "point", 0) or 0)
          spread_points = int(round((ask - bid) / point)) if point > 0 else 0
          request = {
-@@ -5698,13 +8714,19 @@
+@@ -5698,13 +8690,19 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = 0.01
@@ -4370,7 +4346,7 @@
              if lot > volume:
                  lot = volume
          request = {
-@@ -5749,6 +8771,49 @@
+@@ -5749,6 +8747,49 @@
  
  def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
      """Close, partial, and stop edits go out on the account that is logged in."""
@@ -4420,7 +4396,7 @@
      live = _manage_live(host, ticket, action, partial, stop, targets)
      if live is not None:
          return live
-@@ -5931,7 +8996,16 @@
+@@ -5931,7 +8972,16 @@
      comment = str(getattr(result, "comment", "") or "")
      if ret not in done:
          return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
@@ -4438,7 +4414,7 @@
  
  
  async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
-@@ -5972,6 +9046,9 @@
+@@ -5972,6 +9022,9 @@
                  "entry": None,
                  "stop": None,
                  "target": None,

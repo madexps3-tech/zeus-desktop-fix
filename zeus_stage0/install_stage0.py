@@ -21,8 +21,9 @@ FILES = (
     "src/zeus3/v19/private_book.py",
     "src/zeus3/v19/part_owners.py",
     "src/zeus3/v19/web.py",
+    "src/zeus3/v19/backfill_closes.py",
 )
-VERSION = "2026.12.31-stage0b"
+VERSION = "2026.12.31-stage1"
 
 
 def _same(left: Path, right: Path) -> bool:

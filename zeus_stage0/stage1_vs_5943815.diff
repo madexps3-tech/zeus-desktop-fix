@@ -1,0 +1,4381 @@
+diff --git a/stage0/install_stage0.py b/stage0/install_stage0.py
+index 8531d5c..462db98 100644
+--- a/stage0/install_stage0.py
++++ b/stage0/install_stage0.py
+@@ -21,8 +21,9 @@ FILES = (
+     "src/zeus3/v19/private_book.py",
+     "src/zeus3/v19/part_owners.py",
+     "src/zeus3/v19/web.py",
++    "src/zeus3/v19/backfill_closes.py",
+ )
+-VERSION = "2026.12.31-stage0b"
++VERSION = "2026.12.31-stage1"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index 8d6e384..fec4adf 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,39 +3,53 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 32 items
++collecting ... collected 46 items
+ 
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [  3%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [  6%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [  9%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 12%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 15%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 18%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 21%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 25%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 28%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 31%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 34%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 37%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 40%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 43%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 46%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 50%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 53%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 56%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 59%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 62%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 65%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 68%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 71%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 75%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 78%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 81%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 84%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 87%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 90%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 93%]
+-tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 96%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [  2%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [  4%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [  6%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [  8%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 10%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 13%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 15%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 17%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 19%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 21%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 23%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 26%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 28%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 30%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 32%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 34%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 36%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 39%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 41%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 43%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 45%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 47%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 50%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 52%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 54%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 56%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 58%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 60%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 63%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 65%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 67%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 69%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 71%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 73%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 76%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 78%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 80%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 82%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 84%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 86%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 89%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 91%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 93%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 95%]
++tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 97%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 32 passed in 0.70s ==============================
++============================== 46 passed in 0.82s ==============================
+diff --git a/stage0/tests/test_manager_replacement.py b/stage0/tests/test_manager_replacement.py
+index 0511e96..2a87952 100644
+--- a/stage0/tests/test_manager_replacement.py
++++ b/stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage0b" in text
++    assert "2026.12.31-stage1" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/stage0/tests/test_stage1_logging.py b/stage0/tests/test_stage1_logging.py
+new file mode 100644
+index 0000000..a71fa3e
+--- /dev/null
++++ b/stage0/tests/test_stage1_logging.py
+@@ -0,0 +1,292 @@
++"""Stage 1. The log only. Shadow stays shadow."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++import pytest
++
++from zeus3.v19 import signals_engine as engine
++from zeus3.v19.desk_rules import exit_from_deals, note_tickets
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _research(tmp: Path) -> list[dict]:
++    path = tmp / "signal_research_v2.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _ticket(tmp: Path, **extra) -> None:
++    row = {
++        "ticket": 10,
++        "symbol": "XAUUSD",
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "targets": [104],
++        "seen": True,
++        "working": "position",
++        "market": "BULLISH",
++    }
++    row.update(extra)
++    (tmp / "signal_tickets.json").write_text(json.dumps({str(row["ticket"]): row}), encoding="utf-8")
++
++
++def test_no_exit_deals_does_not_write_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++    deals = [{"position_id": 10, "entry": 0, "price": 100, "volume": 1, "time": 1_767_139_200, "profit": 0}]
++    assert exit_from_deals(deals, 10)["ready"] is False
++    assert exit_from_deals(deals, 10)["price"] is None
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": True, "ready": False, "price": None, "exit_count": 0}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    assert _live(tmp_path) == []
++    stored = json.loads((tmp_path / "signal_tickets.json").read_text())["10"]
++    assert stored.get("closed") is not True
++
++
++def test_one_exit_deal_has_price_and_money(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++    deals = [
++        {"position_id": 10, "entry": 0, "price": 100.0, "volume": 1.0, "time": 1_767_139_200, "profit": 0},
++        {"position_id": 10, "entry": 1, "price": 101.5, "volume": 0.2, "time": 1_767_140_000, "profit": 20, "swap": 0, "commission": -1, "fee": -0.5, "reason": 4},
++    ]
++    found = exit_from_deals(deals, 10)
++    assert found["ready"] is True
++    assert found["price"] == pytest.approx(101.5)
++    assert found["dollars"] == pytest.approx(18.5)
++    assert found["fill_price"] == pytest.approx(100)
++    assert found["kind"] == "stop"
++
++    def deal(_ticket: int) -> dict:
++        return {**found, "broker_read": True}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    closed = [row for row in _live(tmp_path) if row.get("event") == "CLOSED"]
++    assert len(closed) == 1
++    assert closed[0]["price"] == pytest.approx(101.5)
++    assert closed[0]["dollars"] == pytest.approx(18.5)
++    assert closed[0]["r"] == pytest.approx(0.75)
++    assert closed[0]["fill_price"] == pytest.approx(100)
++    assert closed[0]["fill_time"]
++    assert closed[0]["exit_time"]
++    assert closed[0]["context"]["trend"] == "BULLISH"
++    assert closed[0]["context"]["alignment"] == "with"
++
++
++def test_two_partials_are_weighted_and_summed() -> None:
++    deals = [
++        {"position_id": 10, "entry": 1, "price": 100.0, "volume": 1.0, "profit": 10, "swap": 1, "commission": -2, "fee": -0.5},
++        {"position_id": 10, "entry": 1, "price": 110.0, "volume": 1.0, "profit": 4, "swap": 0, "commission": -1, "fee": 0},
++        {"position_id": 11, "entry": 1, "price": 1.0, "volume": 9.0, "profit": 999},
++    ]
++    found = exit_from_deals(deals, 10)
++    assert found["price"] == pytest.approx(105)
++    assert found["dollars"] == pytest.approx(11.5)
++    assert found["exit_count"] == 2
++
++
++def test_entry_deal_alone_is_never_the_exit() -> None:
++    deals = [{"position_id": 10, "entry": 0, "price": 3550.0, "volume": 1, "profit": 0, "reason": 0}]
++    found = exit_from_deals(deals, 10)
++    assert found["ready"] is False
++    assert found["price"] is None
++
++
++def test_cancelled_limit_is_not_a_fill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path, working="limit")
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": True, "ready": False, "price": None, "exit_count": 0}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    closed = _live(tmp_path)[-1]
++    assert closed["order"] == "cancelled"
++    assert closed["fill"] is False
++
++
++def test_history_gives_up_after_ten_minutes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": False, "ready": False, "price": None}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    assert _live(tmp_path) == []
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:10:02")
++    closed = _live(tmp_path)[-1]
++    assert closed["event"] == "CLOSED"
++    assert closed["price"] is None
++    assert closed["note"] == "history not ready after retries"
++
++
++def test_backfill_fills_a_null_and_leaves_a_price(tmp_path: Path) -> None:
++    from zeus3.v19.backfill_closes import backfill_lines
++
++    deals = [{"position_id": 10, "entry": 1, "price": 104.0, "volume": 1, "profit": 8, "commission": -1, "time": 1_767_140_000}]
++    lines = [
++        json.dumps({"event": "CLOSED", "ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98, "original_stop": 98, "price": None}),
++        json.dumps({"event": "CLOSED", "ticket": 11, "price": 50, "r": 1}),
++    ]
++    updated = [json.loads(line) for line in backfill_lines(lines, lambda ticket: deals if ticket == 10 else [])]
++    assert updated[0]["price"] == pytest.approx(104)
++    assert updated[0]["dollars"] == pytest.approx(7)
++    assert updated[0]["r"] == pytest.approx(2)
++    assert updated[1]["price"] == 50
++    assert updated[1]["r"] == 1
++
++
++def test_close_reader_does_not_fall_back_to_the_entry() -> None:
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    body = source[source.index("def _close_from_broker"):source.index("def _positions")]
++    assert "(out or matched)" not in body
++    assert "exit_from_deals" in body
++
++
++def _sweep_row(**extra) -> dict:
++    row = {
++        "chart": "SWEEP",
++        "side": "BUY",
++        "level": 100,
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104, 108],
++        "time": "",
++        "button": True,
++        "ticket": 77,
++        "market": "BULLISH",
++    }
++    row.update(extra)
++    return row
++
++
++def test_sweep_freezes_levels_and_ignores_bars_before_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    engine.note_sweep("XAUUSD", _sweep_row(), [
++        {"time": "2026-12-31T01:00:00Z", "high": 90, "low": 90},
++    ], when)
++    saved = json.loads((tmp_path / "signal_research_state_v2.json").read_text())["sweep_open"]
++    key = "XAUUSD|BUY|100.0"
++    assert saved[key]["at"] == "2026-12-31 02:00:00"
++    assert saved[key]["time"] == "2026-12-31 02:00:00"
++    assert saved[key]["stop"] == 98
++    assert saved[key]["ticket"] == 77
++    assert saved[key]["stop_hit"] is False
++    engine.note_sweep("XAUUSD", _sweep_row(stop=90, target=120, targets=[120]), [], when + timedelta(minutes=5))
++    saved = json.loads((tmp_path / "signal_research_state_v2.json").read_text())["sweep_open"]
++    assert saved[key]["stop"] == 98
++    assert saved[key]["target"] == 104
++    done = [row for row in _research(tmp_path) if row.get("event") == "SWEEP_DONE"]
++    assert done == []
++
++
++def test_sweep_same_bar_stop_is_not_logged_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    bar = {"time": "2026-12-31 02:01:00", "high": 105, "low": 97}
++    engine.note_sweep("XAUUSD", _sweep_row(), [bar], when)
++    engine.note_sweep("XAUUSD", _sweep_row(), [bar], when + timedelta(minutes=2))
++    done = [row for row in _research(tmp_path) if row.get("event") == "SWEEP_DONE"]
++    assert len(done) == 1
++    assert done[0]["which"] == "stop"
++    assert done[0]["at"] == "2026-12-31 02:00:00"
++    assert done[0]["mfe_r"] >= 1
++    assert done[0]["stop"] == 98
++
++
++def test_score_uses_the_fill_clock_and_books_the_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    row = {
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "target": 110,
++        "targets": [110],
++        "opened": "2026-12-31 02:00:00",
++        "time": "2026-12-31T00:00:00Z",
++        "r": 5,
++    }
++    bars = [
++        {"time": "2026-12-31T01:00:00Z", "high": 101, "low": 90},
++        {"time": "2026-12-31 02:00:00", "high": 100.2, "low": 99.8},
++        {"time": "2026-12-31 02:10:00", "high": 102.5, "low": 100.2},
++        {"time": "2026-12-31 02:20:00", "high": 101, "low": 97},
++    ]
++    result, _be, _mfe, _hit = engine._score_path(row, bars, 2.0, "XAUUSD")
++    extremes = engine._path_extremes(row, bars)
++    assert result == "LOSS"
++    assert extremes["mfe_r"] >= 1
++    assert engine._booked_r(result, 5) == -1.0
++    assert engine._booked_r("WIN", 1.5) == 1.5
++
++
++def test_paper_starts_once_and_a_replaced_row_does_not_kill_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    ready = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 104, "targets": [104], "market": "BULLISH"}
++    engine.note_paper("XAUUSD", [ready], [], 100.0, 100.2, "2026-12-31 02:00:00")
++    engine.note_paper("XAUUSD", [ready], [], 100.0, 100.2, "2026-12-31 02:01:00")
++    opened = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines()]
++    assert len([row for row in opened if row.get("event") == "PAPER_OPEN"]) == 1
++    state = json.loads((tmp_path / "signal_research_state_v2.json").read_text())
++    first = "XAUUSD|UNFINISHED|BUY|100.0|98.0|104.0"
++    assert first in state["paper_open"]
++    replaced = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 101, "stop": 99, "target": 105, "targets": [105], "market": "BULLISH"}
++    engine.note_paper("XAUUSD", [replaced], [], 100.0, 100.2, "2026-12-31 02:02:00")
++    state = json.loads((tmp_path / "signal_research_state_v2.json").read_text())
++    assert first in state["paper_open"]
++    assert "XAUUSD|UNFINISHED|BUY|101.0|99.0|105.0" in state["paper_open"]
++    assert not (tmp_path / "signal_live.jsonl").exists()
++
++
++def test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    ready = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 110, "targets": [110], "market": "BEARISH"}
++    both = [{"time": "2026-12-31 02:01:00", "high": 110, "low": 97}]
++    engine.note_paper("XAUUSD", [ready], both, 100.0, 100.1, "2026-12-31 02:00:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines() if '"PAPER"' in line or '"event": "PAPER"' in line]
++    done = [row for row in paper if row.get("event") == "PAPER"]
++    assert done[-1]["which"] == "stop"
++    assert done[-1]["r"] == -1.0
++    other = {"chart": "PULLBACK", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 110, "targets": [110], "market": "BULLISH"}
++    bars = [
++        {"time": "2026-12-31T01:00:00Z", "high": 130, "low": 90},
++        {"time": "2026-12-31 02:00:00", "high": 100.2, "low": 99.8},
++        {"time": "2026-12-31 02:10:00", "high": 102.5, "low": 100.2},
++        {"time": "2026-12-31 02:20:00", "high": 101, "low": 97},
++    ]
++    engine.note_paper("XAUUSD", [other], bars, 100.0, 100.1, "2026-12-31 02:00:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines()]
++    last = [row for row in paper if row.get("event") == "PAPER" and row.get("chart") == "PULLBACK"][-1]
++    assert last["r"] == -1.0
++    assert last["mfe_r"] >= 1
++    assert last["context"]["alignment"] in {"with", "against", "unknown"}
++    assert "context" in last
++
++
++def test_manager_mode_stays_shadow() -> None:
++    from zeus3.v19.manager_book import MANAGER_MODE
++
++    assert MANAGER_MODE == "shadow"
+diff --git a/zeus_stage0/desk_rules.diff b/zeus_stage0/desk_rules.diff
+index 8fd8f29..532c0de 100644
+--- a/zeus_stage0/desk_rules.diff
++++ b/zeus_stage0/desk_rules.diff
+@@ -1,6 +1,10 @@
+ --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/desk_rules.py	2026-12-10 20:19:06.686000000 +0000
+-+++ /workspace/zeus_build/src/zeus3/v19/desk_rules.py	2026-12-31 07:01:51.098128726 +0000
+-@@ -5,9 +5,14 @@
+++++ /workspace/zeus_build/src/zeus3/v19/desk_rules.py	2026-12-31 19:32:50.590735013 +0000
++@@ -2,12 +2,18 @@
++ 
++ from __future__ import annotations
++ 
+++from datetime import datetime, timezone
+  from typing import Any
+  
+  _PUSH_HELD: dict[str, dict[str, Any]] = {}
+@@ -18,7 +22,7 @@
+  
+  
+  def _engine():
+-@@ -63,17 +68,20 @@
++@@ -63,17 +69,20 @@
+      "Wall above. Not a buy.",
+      "Sell coming. Not an order yet.",
+      "Price is chopping. Not a trade.",
+@@ -41,7 +45,7 @@
+  def line_blocks(side: str, line: str) -> str:
+      """The sentence that keeps this side's button off. No sentence means the book was not read."""
+      if side == "BUY" and line in _BUY_BLOCK:
+-@@ -83,6 +91,9 @@
++@@ -83,6 +92,9 @@
+      return ""
+  
+  
+@@ -51,7 +55,7 @@
+  _HELD_LINE: dict[str, dict[str, str]] = {}
+  
+  
+-@@ -149,6 +160,28 @@
++@@ -149,6 +161,28 @@
+      return {"do": "none"}
+  
+  
+@@ -80,7 +84,7 @@
+  def book_fact(
+      symbol: str,
+      book: dict[str, Any] | None,
+-@@ -164,20 +197,150 @@
++@@ -164,20 +198,150 @@
+      if view.get("have") and side in {"BUY", "SELL"} and entry is not None and target is not None:
+          thin = engine._path_thin(view, side, float(entry), float(target))
+      source = book if isinstance(book, dict) else {}
+@@ -233,7 +237,7 @@
+  def _price(book: dict[str, Any] | None, name: str) -> float | None:
+      try:
+          value = float((book or {}).get(name))
+-@@ -233,6 +396,18 @@
++@@ -233,6 +397,18 @@
+          row["note"] = (note + " " + text).strip()
+  
+  
+@@ -252,7 +256,7 @@
+  def _put(rows: list[dict[str, Any]], made: dict[str, Any]) -> None:
+      chart = str(made.get("chart") or "")
+      for index, row in enumerate(rows):
+-@@ -242,6 +417,15 @@
++@@ -242,6 +418,15 @@
+      rows.append(made)
+  
+  
+@@ -268,7 +272,7 @@
+  def _extreme(
+      symbol: str,
+      book: dict[str, Any] | None,
+-@@ -250,96 +434,135 @@
++@@ -250,96 +435,135 @@
+      spread: float,
+      market: str,
+  ) -> dict[str, Any]:
+@@ -487,7 +491,7 @@
+      return {
+          "chart": "EXTREME",
+          "side": side,
+-@@ -347,16 +570,18 @@
++@@ -347,16 +571,18 @@
+          "r": ratio,
+          "decision": "—",
+          "note": text,
+@@ -510,7 +514,7 @@
+          "market": market,
+          "score_on": "M1",
+          "zone": round(level, 5),
+-@@ -421,6 +646,20 @@
++@@ -421,6 +647,20 @@
+      return True
+  
+  
+@@ -531,7 +535,7 @@
+  def enforce_desk(
+      symbol: str,
+      rows: list[dict[str, Any]],
+-@@ -481,6 +720,12 @@
++@@ -481,6 +721,12 @@
+              row["button"] = False
+              row["auto_order"] = False
+              continue
+@@ -544,7 +548,7 @@
+          if chart in RETIRED_CHARTS:
+              row["button"] = False
+              row["tradeable"] = False
+-@@ -496,10 +741,20 @@
++@@ -496,10 +742,20 @@
+                  row["button"] = False
+                  row["auto_order"] = False
+              continue
+@@ -552,13 +556,13 @@
+ -            _refuse(row, "Iceberg is only gold, oil, Nasdaq, and natural gas.")
+ +        if chart == "ICEBERG" and symbol not in engine.ICE_ONLY and symbol not in engine.ICE_AUTO:
+ +            _refuse(row, "Iceberg auto is Nasdaq, oil, silver, and bitcoin.")
+-             continue
+--        if row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE":
+++            continue
+ +        if chart == "PULLBACK" and str(row.get("pull_live") or "") != "ready":
+ +            row["button"] = False
+ +            row["tradeable"] = False
+ +            row["auto_order"] = False
+-+            continue
++             continue
++-        if row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE":
+ +        if chart == "SWEEP" and str(row.get("sweep_live") or "") != "ready":
+ +            row["button"] = False
+ +            row["tradeable"] = False
+@@ -568,7 +572,7 @@
+              _refuse(row, "Entry is late. Not an order.")
+              continue
+          if not row.get("side") or row.get("entry") is None:
+-@@ -511,73 +766,1027 @@
++@@ -511,73 +767,1276 @@
+              _refuse(row, "Not a trade.")
+              continue
+          entry, stop, target = prices
+@@ -690,11 +694,11 @@
+ +            except (TypeError, ValueError):
+ +                continue
+ +            if side == "BUY" and not price > entry:
+-+                continue
+-+            if side == "SELL" and not (0 < price < entry):
+                  continue
+ -            if row.get("high_risk") and "Bank the first target." not in str(row.get("note") or ""):
+ -                row["note"] = (str(row.get("note") or "") + " Bank the first target.").strip()
+++            if side == "SELL" and not (0 < price < entry):
+++                continue
+ +            if any(abs(price - kept) <= 1e-8 for kept in ladder):
+ +                continue
+ +            ladder.append(price)
+@@ -1298,6 +1302,227 @@
+ +    saved["hit"] = hit
+ +
+ +
+++CLOSE_WAIT_SECONDS = 600
+++
+++
+++def _deal_field(deal: Any, *names: str) -> Any:
+++    for name in names:
+++        if isinstance(deal, dict):
+++            if name in deal:
+++                return deal.get(name)
+++            continue
+++        if hasattr(deal, name):
+++            value = getattr(deal, name)
+++            if value is not None:
+++                return value
+++    return None
+++
+++
+++def _deal_side(deal: Any) -> str:
+++    """out is an exit. in is the fill. An entry deal is never an exit."""
+++    raw = _deal_field(deal, "entry")
+++    if isinstance(raw, str):
+++        text = raw.strip().lower()
+++        if text in {"out", "out_by", "1"}:
+++            return "out"
+++        if text in {"in", "0", "inout"}:
+++            return "in" if text != "inout" else ""
+++        return ""
+++    try:
+++        number = int(raw)
+++    except (TypeError, ValueError):
+++        return ""
+++    if number == 1:
+++        return "out"
+++    if number == 0:
+++        return "in"
+++    return ""
+++
+++
+++def _deal_number(deal: Any, *names: str) -> float | None:
+++    value = _deal_field(deal, *names)
+++    if isinstance(value, bool) or value is None:
+++        return None
+++    try:
+++        return float(value)
+++    except (TypeError, ValueError):
+++        return None
+++
+++
+++def _deal_clock(deal: Any) -> str:
+++    raw = _deal_field(deal, "time")
+++    if raw in (None, ""):
+++        raw = _deal_field(deal, "time_msc")
+++        try:
+++            if raw not in (None, "") and float(raw) > 10_000_000_000:
+++                raw = float(raw) / 1000.0
+++        except (TypeError, ValueError):
+++            raw = None
+++    if isinstance(raw, datetime):
+++        moment = raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+++        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+++    try:
+++        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and float(raw) > 1_000_000_000:
+++            return datetime.fromtimestamp(float(raw), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+++    except (TypeError, ValueError, OSError):
+++        return ""
+++    text = str(raw or "").strip().replace("T", " ").replace("Z", "")
+++    if len(text) >= 19:
+++        return text[:19]
+++    return ""
+++
+++
+++def _deal_kind(deal: Any) -> str | None:
+++    try:
+++        reason = int(_deal_field(deal, "reason") or -1)
+++    except (TypeError, ValueError):
+++        reason = -1
+++    comment = str(_deal_field(deal, "comment") or "").lower()
+++    if reason == 4 or "sl" in comment:
+++        return "stop"
+++    if reason == 5 or "[tp" in comment or comment.startswith("tp"):
+++        return "target"
+++    if reason == 3:
+++        return "banked"
+++    return None
+++
+++
+++def exit_from_deals(deals: list[Any] | None, ticket: int) -> dict[str, Any]:
+++    """Exit deals only. Profit, swap, commission, and fees are summed. The price is the volume-weighted average.
+++
+++    An entry deal is never used as the exit. No exit deal means the history is not ready.
+++    """
+++    empty = {
+++        "price": None,
+++        "dollars": None,
+++        "kind": None,
+++        "ready": False,
+++        "exit_count": 0,
+++        "fill_price": None,
+++        "fill_time": "",
+++        "exit_time": "",
+++    }
+++    try:
+++        wanted = int(ticket or 0)
+++    except (TypeError, ValueError):
+++        return empty
+++    if wanted <= 0:
+++        return empty
+++    exits = []
+++    entries = []
+++    for deal in deals or []:
+++        try:
+++            position_id = int(_deal_field(deal, "position_id", "position") or 0)
+++        except (TypeError, ValueError):
+++            continue
+++        if position_id != wanted:
+++            continue
+++        kind = _deal_side(deal)
+++        if kind == "out":
+++            exits.append(deal)
+++        elif kind == "in":
+++            entries.append(deal)
+++    if not exits:
+++        return empty
+++    weighted = 0.0
+++    volume = 0.0
+++    prices: list[float] = []
+++    dollars = 0.0
+++    last = None
+++    last_clock = ""
+++    for deal in exits:
+++        price = _deal_number(deal, "price")
+++        size = _deal_number(deal, "volume")
+++        if price is not None and price > 0:
+++            prices.append(price)
+++            if size is not None and size > 0:
+++                weighted += price * size
+++                volume += size
+++        for name in ("profit", "swap", "commission", "fee", "fees"):
+++            part = _deal_number(deal, name)
+++            if part is not None:
+++                dollars += part
+++        clock = _deal_clock(deal)
+++        if clock >= last_clock:
+++            last_clock = clock
+++            last = deal
+++    if volume > 0:
+++        exit_price = weighted / volume
+++    elif prices:
+++        exit_price = sum(prices) / len(prices)
+++    else:
+++        return empty
+++    fill_weighted = 0.0
+++    fill_volume = 0.0
+++    fill_prices: list[float] = []
+++    fill_time = ""
+++    for deal in entries:
+++        price = _deal_number(deal, "price")
+++        size = _deal_number(deal, "volume")
+++        if price is not None and price > 0:
+++            fill_prices.append(price)
+++            if size is not None and size > 0:
+++                fill_weighted += price * size
+++                fill_volume += size
+++        clock = _deal_clock(deal)
+++        if clock and (not fill_time or clock < fill_time):
+++            fill_time = clock
+++    fill_price = None
+++    if fill_volume > 0:
+++        fill_price = fill_weighted / fill_volume
+++    elif fill_prices:
+++        fill_price = sum(fill_prices) / len(fill_prices)
+++    return {
+++        "price": exit_price,
+++        "dollars": round(dollars, 2),
+++        "kind": _deal_kind(last) if last is not None else None,
+++        "ready": True,
+++        "exit_count": len(exits),
+++        "fill_price": None if fill_price is None else float(fill_price),
+++        "fill_time": fill_time,
+++        "exit_time": last_clock,
+++    }
+++
+++
+++def trade_context(row: dict[str, Any] | None, moment: datetime | None = None) -> dict[str, str]:
+++    """Trend, alignment, session, and book at this moment. Empty when that fact is not known. Nothing is blocked on it."""
+++    source = row if isinstance(row, dict) else {}
+++    trend = str(source.get("trend") or source.get("market") or "").strip().upper()
+++    if trend not in {"BULLISH", "BEARISH", "RANGE"}:
+++        trend = ""
+++    side = str(source.get("side") or "")
+++    align = "unknown"
+++    if trend and side in {"BUY", "SELL"}:
+++        try:
+++            from zeus3.v19.manager_book import alignment
+++
+++            word = alignment(side, trend)
+++        except Exception:
+++            word = "unknown"
+++        align = {"with": "with", "counter": "against"}.get(word, "unknown")
+++    session = str(source.get("session") or "").strip()
+++    if not session:
+++        try:
+++            from zeus3.v19.session_clock import operational_session_key
+++
+++            session = operational_session_key(moment or datetime.now(timezone.utc)) or ""
+++        except Exception:
+++            session = ""
+++    book = str(source.get("book") or "").strip().lower()
+++    if book not in {"defend", "against", "missing", "hitting", "quiet", "turned", "pushing"}:
+++        book = ""
+++    return {"trend": trend, "alignment": align, "session": session, "book": book}
+++
+++
+++def _stamp_age(start: str, now: str) -> float | None:
+++    try:
+++        opened = datetime.strptime(str(start), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+++        current = datetime.strptime(str(now), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+++    except (TypeError, ValueError):
+++        return None
+++    return (current - opened).total_seconds()
+++
+++
+ +def _close_kind(saved: dict[str, Any], info: dict[str, Any]) -> str:
+ +    kind = str(info.get("kind") or "")
+ +    if kind in {"stop", "target", "banked", "cancelled"}:
+@@ -1336,7 +1561,10 @@
+ +    which = _which(len(hit), total)
+ +    try:
+ +        entry = float(saved.get("entry"))
+-+        stop = float(saved.get("stop"))
+++        stop_raw = saved.get("original_stop")
+++        if stop_raw is None:
+++            stop_raw = saved.get("stop")
+++        stop = float(stop_raw)
+ +        risk = abs(entry - stop)
+ +    except (TypeError, ValueError):
+ +        entry = None
+@@ -1347,7 +1575,7 @@
+ +        if entry is not None and risk > 0 and price is not None:
+ +            closed = float(price)
+ +            reward = closed - entry if str(saved.get("side") or "") == "BUY" else entry - closed
+-+            result_r = round(reward / risk, 2)
+++            result_r = round(reward / risk, 4)
+ +    except (TypeError, ValueError):
+ +        result_r = None
+ +    favor = saved.get("favor")
+@@ -1375,7 +1603,9 @@
+ +        except (TypeError, ValueError):
+ +            favor_dollars = None
+ +    against = _against_text(adverse, adverse_r)
+-+    if kind == "cancelled":
+++    if info.get("gave_up"):
+++        note = "history not ready after retries"
+++    elif kind == "cancelled":
+ +        note = "The limit was cancelled. It was not a fill."
+ +    elif kind == "stop" and not hit and favor is None:
+ +        note = "Stop. No target. How far it went was not measured. " + against
+@@ -1400,13 +1630,14 @@
+ +    line = {
+ +        "event": "CLOSED",
+ +        "order": kind,
+-+        "fill": True,
+++        "fill": False if kind == "cancelled" else True,
+ +        "symbol": saved.get("symbol"),
+ +        "at": now,
+ +        "chart": saved.get("chart"),
+ +        "side": saved.get("side"),
+ +        "entry": saved.get("entry"),
+ +        "stop": saved.get("stop"),
+++        "original_stop": saved.get("original_stop") if saved.get("original_stop") is not None else saved.get("stop"),
+ +        "ticket": saved.get("ticket"),
+ +        "lot": saved.get("lot"),
+ +        "which": which,
+@@ -1415,11 +1646,15 @@
+ +        "price": price,
+ +        "dollars": info.get("dollars"),
+ +        "r": result_r,
+++        "fill_time": info.get("fill_time") or "",
+++        "fill_price": info.get("fill_price"),
+++        "exit_time": info.get("exit_time") or "",
+ +        "favor": favor,
+ +        "favor_r": favor_r,
+ +        "adverse": adverse,
+ +        "adverse_r": adverse_r,
+ +        "broker_read": bool(info.get("broker_read")),
+++        "context": trade_context(saved),
+ +        "note": note,
+ +    }
+ +    if kind == "stop" and favor is not None:
+@@ -1478,6 +1713,24 @@
+ +                found = None
+ +            if isinstance(found, dict):
+ +                info = found
+++        ready = bool(info.get("ready"))
+++        limit_gone = str(saved.get("working") or "") == "limit" and info.get("broker_read") is True and not ready
+++        if limit_gone:
+++            info = dict(info)
+++            info["kind"] = "cancelled"
+++            info["ready"] = True
+++            info["price"] = None
+++            ready = True
+++        if not ready:
+++            since = str(saved.get("close_since") or now)
+++            saved["close_since"] = since
+++            age = _stamp_age(since, now)
+++            if age is None or age < CLOSE_WAIT_SECONDS:
+++                continue
+++            info = dict(info)
+++            info["gave_up"] = True
+++            info["price"] = None
+++            info["ready"] = True
+ +        _write_close(saved, info, now)
+ +        saved["closed"] = True
+ +    if changed:
+@@ -1639,7 +1892,7 @@
+  def log_desk(
+      state: dict[str, Any],
+      symbol: str,
+-@@ -587,11 +1796,12 @@
++@@ -587,11 +2046,12 @@
+      ask: float | None,
+      now: str,
+  ) -> None:
+@@ -1655,7 +1908,7 @@
+      for row in rows:
+          if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None:
+              continue
+-@@ -608,54 +1818,154 @@
++@@ -608,54 +2068,154 @@
+          except (TypeError, ValueError):
+              target_num = None
+          fact = book_fact(symbol, book, bid, ask, side, entry, target_num)
+diff --git a/zeus_stage0/install_stage0.py b/zeus_stage0/install_stage0.py
+index 8531d5c..462db98 100644
+--- a/zeus_stage0/install_stage0.py
++++ b/zeus_stage0/install_stage0.py
+@@ -21,8 +21,9 @@ FILES = (
+     "src/zeus3/v19/private_book.py",
+     "src/zeus3/v19/part_owners.py",
+     "src/zeus3/v19/web.py",
++    "src/zeus3/v19/backfill_closes.py",
+ )
+-VERSION = "2026.12.31-stage0b"
++VERSION = "2026.12.31-stage1"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/zeus_stage0/manager_book.diff b/zeus_stage0/manager_book.diff
+index eb242b9..15384bb 100644
+--- a/zeus_stage0/manager_book.diff
++++ b/zeus_stage0/manager_book.diff
+@@ -36,7 +36,7 @@
+ +STATS = Path("manager_flow_stats.json")
+ +OUTCOMES = Path("manager_outcomes.json")
+ +OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-+VERSION = "2026.12.31-stage0b"
+++VERSION = "2026.12.31-stage1"
+ +TREND_SOURCE = "M15"
+ +MANAGER_MODE = "shadow"
+ +CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index 8d6e384..fec4adf 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,39 +3,53 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 32 items
++collecting ... collected 46 items
+ 
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [  3%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [  6%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [  9%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 12%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 15%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 18%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 21%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 25%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 28%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 31%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 34%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 37%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 40%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 43%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 46%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 50%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 53%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 56%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 59%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 62%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 65%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 68%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 71%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 75%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 78%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 81%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 84%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 87%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 90%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 93%]
+-tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 96%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [  2%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [  4%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [  6%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [  8%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 10%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 13%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 15%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 17%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 19%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 21%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 23%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 26%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 28%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 30%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 32%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 34%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 36%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 39%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 41%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 43%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 45%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 47%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 50%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 52%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 54%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 56%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 58%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 60%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 63%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 65%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 67%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 69%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 71%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 73%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 76%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 78%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 80%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 82%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 84%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 86%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 89%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 91%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 93%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 95%]
++tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 97%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 32 passed in 0.70s ==============================
++============================== 46 passed in 0.82s ==============================
+diff --git a/zeus_stage0/signals_engine.diff b/zeus_stage0/signals_engine.diff
+index 21d79d2..e81f265 100644
+--- a/zeus_stage0/signals_engine.diff
++++ b/zeus_stage0/signals_engine.diff
+@@ -1,5 +1,5 @@
+ --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_engine.py	2026-12-10 20:19:06.090000000 +0000
+-+++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2026-12-31 07:01:51.622128726 +0000
+++++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2026-12-31 19:34:01.618735013 +0000
+ @@ -28,20 +28,149 @@
+      "NG-C": 0.01,
+      "GER40": 1.0,
+@@ -225,7 +225,80 @@
+      "WTI": 5.0,
+      "EURUSD": 0.02,
+      "USDJPY": 2.0,
+-@@ -660,11 +805,7 @@
++@@ -214,14 +359,70 @@
++ 
++ def _when(stamp: str) -> datetime | None:
++     try:
++-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
++-    except ValueError:
+++        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+++    except (TypeError, ValueError):
++         return None
++     if parsed.tzinfo is None:
++         parsed = parsed.replace(tzinfo=timezone.utc)
++     return parsed.astimezone(timezone.utc)
++ 
++ 
+++def _moment(value: Any) -> datetime | None:
+++    """A clock time. Dates are parsed. They are not compared as text."""
+++    if isinstance(value, datetime):
+++        parsed = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+++        return parsed.astimezone(timezone.utc)
+++    if isinstance(value, (int, float)) and not isinstance(value, bool):
+++        raw = float(value)
+++        if raw > 10_000_000_000:
+++            raw /= 1000.0
+++        if raw <= 0:
+++            return None
+++        try:
+++            return datetime.fromtimestamp(raw, timezone.utc)
+++        except (OSError, OverflowError, ValueError):
+++            return None
+++    text = str(value or "").strip()
+++    if not text:
+++        return None
+++    if text.isdigit():
+++        return _moment(int(text))
+++    return _when(text)
+++
+++
+++def _fill_moment(row: dict[str, Any]) -> datetime | None:
+++    """The fill, not the signal. The bar that contains the fill is the first bar that counts."""
+++    for key in ("filled_at", "fill_time", "opened", "time", "at"):
+++        found = _moment(row.get(key))
+++        if found is not None:
+++            return found
+++    return None
+++
+++
+++def _bars_from_fill(row: dict[str, Any], bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+++    fill = _fill_moment(row)
+++    stamped: list[tuple[datetime, dict[str, Any]]] = []
+++    for bar in bars or []:
+++        if not isinstance(bar, dict):
+++            continue
+++        stamp = _moment(bar.get("time"))
+++        if stamp is None:
+++            continue
+++        stamped.append((stamp, bar))
+++    stamped.sort(key=lambda item: item[0])
+++    if not stamped:
+++        return []
+++    if fill is None or stamped[0][0] > fill:
+++        return [bar for _, bar in stamped]
+++    start = 0
+++    for index, (stamp, _bar) in enumerate(stamped):
+++        if stamp <= fill:
+++            start = index
+++        else:
+++            break
+++    return [bar for _, bar in stamped[start:]]
+++
+++
++ def swings(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
++     """A swing is confirmed only after two bars on each side."""
++     found: list[dict[str, Any]] = []
++@@ -660,11 +861,7 @@
+          and abs(float(delta)) >= 10
+          and float(short) * float(delta) < 0
+      )
+@@ -238,7 +311,7 @@
+      hit_price = None
+      if hit == "BUYERS":
+          offers = [row for row in rows if row[0] >= mid and row[2] > 0]
+-@@ -1090,9 +1231,31 @@
++@@ -1090,9 +1287,31 @@
+      return price + shift
+  
+  
+@@ -271,7 +344,7 @@
+      ice = (book or {}).get("iceberg")
+      fresh = bool((book or {}).get("fresh"))
+      if isinstance(ice, dict) and ice.get("price") is not None and str(ice.get("side") or "").lower() in ("bid", "ask"):
+-@@ -1104,9 +1267,15 @@
++@@ -1104,9 +1323,15 @@
+              raw_price = 0.0
+          price = _on_cfd(symbol, raw_price, book or {}, bid, ask) if raw_price > 0 else None
+          if price is not None:
+@@ -288,7 +361,7 @@
+              stop = price - stop_dist if side == "BUY" else price + stop_dist
+              other = (book or {}).get("other") if isinstance((book or {}).get("other"), dict) else None
+              target = None
+-@@ -1127,8 +1296,6 @@
++@@ -1127,8 +1352,6 @@
+                  when = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
+              except (TypeError, ValueError, OSError):
+                  when = datetime.now(timezone.utc).isoformat()
+@@ -297,7 +370,7 @@
+              row = _offer("M1", side, "ICEBERG", price, stop, target, when, spread, symbol, wick_limit=False)
+              shifted = abs(float(raw_price) - float(price)) > max(float(spread or 0.0), 1e-9)
+              where = (
+-@@ -1137,7 +1304,10 @@
++@@ -1137,7 +1360,10 @@
+                  else ""
+              )
+              row["note"] = where + bank + " " + str(row.get("note") or "")
+@@ -309,7 +382,7 @@
+                  row["tradeable"] = False
+                  row["state"] = "SHOWN"
+                  row["note"] = "The iceberg file is stale. " + str(row.get("note") or "")
+-@@ -1155,7 +1325,7 @@
++@@ -1155,7 +1381,7 @@
+      except (TypeError, ValueError, KeyError):
+          _LAST_ICE.pop(symbol, None)
+          return None
+@@ -318,7 +391,7 @@
+      if stop_dist <= 0 or level <= 0:
+          return None
+      room = max(spread, 0.0)
+-@@ -1175,12 +1345,17 @@
++@@ -1175,12 +1401,17 @@
+              return None
+          side, entry, stop, target = "BUY", float(ask), level - stop_dist, float(ask) + stop_dist
+          which = "offer"
+@@ -336,7 +409,7 @@
+      return row
+  
+  
+-@@ -1631,6 +1806,26 @@
++@@ -1631,6 +1862,26 @@
+      return low - 1e-9 <= dist <= high + 1e-9
+  
+  
+@@ -363,7 +436,7 @@
+  def break_even_price(
+      symbol: str,
+      side: str,
+-@@ -1680,7 +1875,7 @@
++@@ -1680,7 +1931,7 @@
+      open_trade: bool = False,
+  ) -> str:
+      """An open trade does not say hold until 90% of its own first R is made."""
+@@ -372,7 +445,7 @@
+          return ""
+      targets = [float(price) for price in (row.get("targets") or []) if price is not None]
+      if not targets and row.get("target") is not None:
+-@@ -1948,8 +2143,13 @@
++@@ -1948,8 +2199,13 @@
+          return None
+      if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
+          return None
+@@ -387,7 +460,7 @@
+      ahead: list[float] = []
+      for level in zones:
+          level_price = float(level["price"])
+-@@ -1980,6 +2180,7 @@
++@@ -1980,6 +2236,7 @@
+              "button": False,
+              "entry": round(entry, 5),
+              "stop": round(stop, 5),
+@@ -395,7 +468,7 @@
+              "risk_stop": round(stop, 5),
+              "target": round(nearest, 5),
+              "targets": [round(price, 5) for price in ordered[:4]],
+-@@ -2014,6 +2215,7 @@
++@@ -2014,6 +2271,7 @@
+                  "button": False,
+                  "entry": round(entry, 5),
+                  "stop": round(stop, 5),
+@@ -403,7 +476,7 @@
+                  "risk_stop": round(stop, 5),
+                  "target": round(nearest, 5),
+                  "targets": [round(price, 5) for price in ordered[:4]],
+-@@ -2039,6 +2241,7 @@
++@@ -2039,6 +2297,7 @@
+              "button": True,
+              "entry": round(entry, 5),
+              "stop": round(stop, 5),
+@@ -411,7 +484,7 @@
+              "risk_stop": round(stop, 5),
+              "target": round(nearest, 5),
+              "targets": [round(price, 5) for price in ordered[:4]],
+-@@ -2066,6 +2269,7 @@
++@@ -2066,6 +2325,7 @@
+              "button": False,
+              "entry": round(entry, 5),
+              "stop": round(stop, 5),
+@@ -419,7 +492,7 @@
+              "risk_stop": round(stop, 5),
+              "target": round(nearest, 5),
+              "targets": [round(price, 5) for price in ordered[:4]],
+-@@ -2090,6 +2294,7 @@
++@@ -2090,6 +2350,7 @@
+          "button": True,
+          "entry": round(entry, 5),
+          "stop": round(stop, 5),
+@@ -427,7 +500,7 @@
+          "risk_stop": round(stop, 5),
+          "target": round(nearest, 5),
+          "targets": [round(price, 5) for price in ordered[:4]],
+-@@ -2149,6 +2354,10 @@
++@@ -2149,6 +2410,10 @@
+      stop = _stop_price(side, close, wick, spread, [float(item["price"]) for item in zones])
+      if stop is None:
+          return None
+@@ -438,7 +511,7 @@
+      targets = _targets_ahead(side, close, stop, zones)
+      if not targets:
+          other = vah if side == "BUY" else val
+-@@ -2253,6 +2462,154 @@
++@@ -2253,6 +2518,154 @@
+      return None, ""
+  
+  
+@@ -593,7 +666,7 @@
+  def _left_value(
+      symbol: str,
+      m1: list[dict[str, Any]],
+-@@ -2262,69 +2619,48 @@
++@@ -2262,69 +2675,48 @@
+      ask: float | None,
+      state: str,
+  ) -> dict[str, Any]:
+@@ -695,7 +768,7 @@
+      return {
+          "chart": "LEAVE",
+          "side": side,
+-@@ -2332,10 +2668,10 @@
++@@ -2332,10 +2724,10 @@
+          "entry": round(entry, 5),
+          "stop": round(stop, 5),
+          "risk_stop": round(stop, 5),
+@@ -709,7 +782,7 @@
+          "tradeable": trade,
+          "button": trade,
+          "state": "READY" if trade else "SHOWN",
+-@@ -2609,8 +2945,58 @@
++@@ -2609,8 +3001,58 @@
+      if symbol == "EURUSD" and risk <= _band(symbol, 1.5):
+          _silence(row, "The stop is about one pip. Not a trade.")
+          return
+@@ -769,7 +842,7 @@
+  
+  
+  TEST_STATE = Path("failed_break_state.json")
+-@@ -2686,7 +3072,7 @@
++@@ -2686,7 +3128,7 @@
+  
+  
+  def _range_gold_targets(entry: float, stop: float, targets: list[float]) -> list[float] | None:
+@@ -778,7 +851,7 @@
+      risk = abs(entry - stop)
+      if risk <= 0:
+          return None
+-@@ -2700,9 +3086,9 @@
++@@ -2700,9 +3142,9 @@
+              near.append(float(price))
+          else:
+              far.append(float(price))
+@@ -791,7 +864,7 @@
+  
+  
+  def _range_level_open(symbol: str, side: str, extreme: float, entry: float, band: float = 8.0) -> bool:
+-@@ -2850,22 +3236,39 @@
++@@ -2850,22 +3292,39 @@
+      if symbol == "XAGUSD" and _range_level_open(symbol, side, extreme, entry, float(BE_MOVE["XAGUSD"])):
+          return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
+      stop = natural
+@@ -837,7 +910,7 @@
+      if ranging and symbol == "XAUUSD" and _range_level_open(symbol, side, extreme, entry):
+          return _wait("RESPONSIVE", "A responsive order is already at this level. Not a new trade.", "")
+      ladder = [val, poc, vah] if side == "BUY" else [vah, poc, val]
+-@@ -2890,7 +3293,7 @@
++@@ -2890,7 +3349,7 @@
+              far_price = vah if side == "BUY" else val
+              if not ((side == "BUY" and far_price > entry) or (side == "SELL" and far_price < entry)):
+                  far_price = targets[-1]
+@@ -846,7 +919,7 @@
+              refused["old_range"] = {
+                  "side": side,
+                  "entry": entry,
+-@@ -2992,23 +3395,26 @@
++@@ -2992,23 +3451,26 @@
+      if printed:
+          return _wait("RESPONSIVE", "The first target is already reached. Not a new order.", "")
+      if symbol == "USDJPY" and float(ratios[0]) + 1e-9 < BUTTON_R:
+@@ -889,7 +962,7 @@
+      if side == "SELL" and str(market).upper() == "BULLISH":
+          row["high_risk"] = True
+          row["note"] = (str(row.get("note") or "") + " Higher risk. The price is still rising. The stop is the exit.").strip()
+-@@ -3225,7 +3631,7 @@
++@@ -3225,7 +3687,7 @@
+  
+  def _remember_prior(symbol: str, area: tuple[float, float, float] | None) -> None:
+      """One snapshot per New York date, taken at or after 16:00. Today's snapshot is not yesterday."""
+@@ -898,7 +971,7 @@
+          return
+      now = _ny()
+      if (now.hour, now.minute) < (16, 0) or now.weekday() >= 5:
+-@@ -3466,13 +3872,54 @@
++@@ -3466,13 +3928,54 @@
+      return _auction_order("BALANCE", side, str(frozen.get("reason") or kind), float(frozen["entry"]), float(frozen["stop"]), list(frozen["targets"]), str(frozen.get("time") or ""), str(frozen.get("note") or text), trend)
+  
+  
+@@ -956,7 +1029,7 @@
+      hits = []
+      start = _cash_start(_ny())
+      for level, side in ((low, "BUY"), (high, "SELL")):
+-@@ -3500,28 +3947,193 @@
++@@ -3500,28 +4003,193 @@
+                  hits.append((side, float(level), extreme, bar))
+                  break
+      if not hits:
+@@ -1164,7 +1237,7 @@
+  
+  
+  def _px(value: float) -> str:
+-@@ -3846,6 +4458,356 @@
++@@ -3846,6 +4514,356 @@
+      return base
+  
+  
+@@ -1521,7 +1594,7 @@
+  def build_rows(
+      symbol: str,
+      bars_by_chart: dict[str, list[dict[str, Any]]],
+-@@ -3903,14 +4865,26 @@
++@@ -3903,14 +4921,26 @@
+              return banned is not None and abs(price - banned) <= max(abs(price) * 1e-4, 1e-8)
+  
+          if isinstance(anchor, (int, float)) and float(anchor) > 0:
+@@ -1553,7 +1626,7 @@
+      _remember_prior(symbol, area)
+      intraday = _choose(symbol, "INTRADAY", state, closed, intraday_zones, spread, beyond)
+      intraday_note = "No close back from the value low or the value high."
+-@@ -3926,7 +4900,18 @@
++@@ -3926,7 +4956,18 @@
+              if outside
+              else "Price is in the middle of the value area. Not a trade."
+          )
+@@ -1573,7 +1646,7 @@
+      swing_levels = {
+          "levels": [level for level in (day_levels.get("levels") or []) if str(level.get("name")) == "YESTERDAY"]
+      }
+-@@ -3955,15 +4940,15 @@
++@@ -3955,15 +4996,15 @@
+              swing = None
+      swing_miss = "No confirmed turn at the value low or the value high."
+      iceberg = _iceberg(symbol, bars_by_chart, book, spread, bid, ask)
+@@ -1593,7 +1666,7 @@
+          "SWING": swing_miss,
+      }
+      chosen = {"ICEBERG": iceberg, "INTRADAY": intraday, "SCALP": scalp, "SWING": swing}
+-@@ -4037,47 +5022,73 @@
++@@ -4037,47 +5078,73 @@
+          inter["signal_note"] = str(opposite.get("note") or "")
+          inter["closes"] = held_side
+      elif not intra.get("side"):
+@@ -1684,7 +1757,7 @@
+      inter["market"] = state
+      live = m1[-1] if m1 else None
+      for row in rows:
+-@@ -4115,6 +5126,42 @@
++@@ -4115,6 +5182,42 @@
+      for row in rows:
+          if row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
+              _guide(row, book, closed, symbol, bid, ask)
+@@ -1727,7 +1800,7 @@
+      for maker in (_prior_row(symbol, m1, spread, state), _balance_row(symbol, m1, spread, state), _unfinished_row(symbol, m1, book, spread, area, state)):
+          if maker.get("tradeable"):
+              _limits(maker, symbol, spread)
+-@@ -4125,10 +5172,34 @@
++@@ -4125,10 +5228,34 @@
+          extra = _book_lines(symbol, row, book, bid, ask, spread)
+          if extra:
+              row["note"] = (str(row.get("note") or "") + " " + extra).strip()
+@@ -1765,7 +1838,7 @@
+      try:
+          from zeus3.v19.desk_rules import enforce_desk
+  
+-@@ -4140,87 +5211,291 @@
++@@ -4140,87 +5267,291 @@
+  
+  def _sweep_row(
+      symbol: str,
+@@ -2121,7 +2194,7 @@
+      band = DOM_RANGE.get(symbol)
+      if band is None or not isinstance(book, dict):
+          return None
+-@@ -4260,8 +5535,11 @@
++@@ -4260,8 +5591,11 @@
+      if not levels:
+          idle("The ladder file has no prices.")
+          return None
+@@ -2135,7 +2208,7 @@
+      if buy and sell:
+          buy_size = float(buy.get("size") or 0)
+          sell_size = float(sell.get("size") or 0)
+-@@ -4275,7 +5553,7 @@
++@@ -4275,7 +5609,7 @@
+      else:
+          chosen = buy or sell
+      if chosen is None:
+@@ -2144,7 +2217,7 @@
+          return None
+      longer = book.get("delta_60s")
+      short = book.get("delta_5s")
+-@@ -4290,6 +5568,25 @@
++@@ -4290,6 +5624,25 @@
+      return chosen
+  
+  
+@@ -2170,7 +2243,7 @@
+  def _dom_side(
+      side: str,
+      entry: float,
+-@@ -4297,43 +5594,69 @@
++@@ -4297,43 +5650,69 @@
+      levels: list[tuple[float, float, float]],
+      near: float,
+      far: float,
+@@ -2252,7 +2325,7 @@
+          "chart": "DOM",
+          "side": side,
+          "reason": "DOM",
+-@@ -4349,8 +5672,12 @@
++@@ -4349,8 +5728,12 @@
+          "target_size": target_size,
+          "tradeable": False,
+          "button": False,
+@@ -2266,7 +2339,7 @@
+  
+  
+  def _dom_book(side: str, market: str) -> str:
+-@@ -4407,16 +5734,61 @@
++@@ -4407,16 +5790,61 @@
+              return "Logged. The stop printed. The target did not."
+          if result == "both":
+              return "Logged. The target and the stop both printed. Not counted as a win."
+@@ -2329,7 +2402,7 @@
+      """Keep each ladder scalp until a price prints. Both in one check is not called a win."""
+      if symbol not in DOM_RANGE:
+          return None
+-@@ -4499,6 +5871,11 @@
++@@ -4499,6 +5927,11 @@
+                  "iceberg": bool(row.get("iceberg")),
+                  "market": market or str(row.get("market") or ""),
+                  "book": book_name,
+@@ -2341,7 +2414,7 @@
+                  "opened": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+                  "mfe": 0.0,
+                  "target_hit": False,
+-@@ -4526,6 +5903,35 @@
++@@ -4526,6 +5959,35 @@
+          except (TypeError, ValueError):
+              continue
+          side = str(saved.get("side") or "")
+@@ -2377,7 +2450,7 @@
+          if side == "BUY" and bid_f > 0:
+              saved["mfe"] = round(max(float(saved.get("mfe") or 0.0), bid_f - entry), 5)
+              if bid_f >= target:
+-@@ -4583,6 +5989,8 @@
++@@ -4583,6 +6045,8 @@
+          "stop": int(summary.get("stop") or 0),
+          "both": int(summary.get("both") or 0),
+          "open": int(summary.get("open") or 0),
+@@ -2386,70 +2459,255 @@
+          "with": _dom_bucket(summary, "with"),
+          "against": _dom_bucket(summary, "against"),
+          "range": _dom_bucket(summary, "range"),
+-@@ -4591,22 +5999,42 @@
++@@ -4590,64 +6054,270 @@
++     }
+  
+  
+- def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
++-def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
+ -    """Remember the sweep, then how far the price went and whether the target or the stop printed."""
+-+    """One line per wick. Not a line on every tick. The result is written when the target or the stop prints."""
+++def _sweep_targets(row: dict[str, Any]) -> list[float]:
+++    found: list[float] = []
+++    for price in list(row.get("targets") or []) + [row.get("target")]:
+++        try:
+++            number = float(price)
+++        except (TypeError, ValueError):
+++            continue
+++        if number > 0 and number not in found:
+++            found.append(number)
+++    return found
+++
+++
+++def _sweep_px(row: dict[str, Any]) -> float | None:
+++    for key in ("level", "entry"):
+++        try:
+++            number = float(row.get(key))
+++        except (TypeError, ValueError):
+++            continue
+++        if number > 0:
+++            return round(number, 5)
+++    return None
+++
+++
+++def _sweep_ticket(state: dict[str, Any], symbol: str, side: str, row: dict[str, Any]) -> int | None:
+++    for key in ("ticket", "open_ticket"):
+++        try:
+++            number = int(row.get(key) or 0)
+++        except (TypeError, ValueError):
+++            number = 0
+++        if number > 0:
+++            return number
+++    for taken in (state.get("taken_open") or {}).values():
+++        if not isinstance(taken, dict):
+++            continue
+++        if taken.get("symbol") == symbol and str(taken.get("chart") or "") == "SWEEP" and str(taken.get("side") or "") == side:
+++            try:
+++                number = int(taken.get("ticket") or 0)
+++            except (TypeError, ValueError):
+++                number = 0
+++            if number > 0:
+++                return number
+++    try:
+++        from zeus3.v19.desk_rules import _load_tickets
+++
+++        for saved in _load_tickets().values():
+++            if not isinstance(saved, dict):
+++                continue
+++            if str(saved.get("symbol") or "") == symbol and str(saved.get("chart") or "") == "SWEEP" and str(saved.get("side") or "") == side:
+++                try:
+++                    number = int(saved.get("ticket") or 0)
+++                except (TypeError, ValueError):
+++                    number = 0
+++                if number > 0:
+++                    return number
+++    except Exception:
+++        return None
+++    return None
+++
+++
+++def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]], now: datetime | None = None) -> None:
+++    """One setup, frozen at first sight. Bars before that clock are not measured. A finished setup is not written again."""
+      if symbol not in PAIRS:
+          return
+      state = _load_state()
+      open_rows: dict[str, dict[str, Any]] = state.setdefault("sweep_open", {})
+-+    armed = False
+++    finished = state.setdefault("sweep_finished", [])
+++    if not isinstance(finished, list):
+++        finished = []
+++        state["sweep_finished"] = finished
+++    moment = now or datetime.now(timezone.utc)
+++    if moment.tzinfo is None:
+++        moment = moment.replace(tzinfo=timezone.utc)
+++    stamp = moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+      if isinstance(row, dict) and row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
+ -        key = "|".join((symbol, str(row.get("side")), str(row.get("time")), str(row.get("zone"))))
++-        if key not in open_rows:
++-            open_rows[key] = {
++-                "symbol": symbol,
++-                "side": row.get("side"),
++-                "level": row.get("level"),
++-                "entry": row.get("entry"),
++-                "stop": row.get("stop"),
++-                "target": row.get("target"),
++-                "r": row.get("r"),
++-                "time": row.get("time"),
++-                "mfe": 0.0,
++-                "target_hit": False,
++-                "stop_hit": False,
++-            }
++-            _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
++-            if len(open_rows) > 80:
++-                oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("time") or ""))[:20]
++-                for item in oldest:
++-                    open_rows.pop(item, None)
+++        side = str(row.get("side") or "")
+++        swing = _sweep_px(row)
+++        if swing is not None and side in {"BUY", "SELL"}:
+++            key = "|".join((symbol, side, str(swing)))
+++            ticket = _sweep_ticket(state, symbol, side, row)
+++            if key in finished:
+++                pass
+++            elif key not in open_rows:
+++                targets = _sweep_targets(row)
+++                try:
+++                    entry = float(row.get("entry"))
+++                    stop = float(row.get("stop"))
+++                except (TypeError, ValueError):
+++                    entry = None
+++                    stop = None
+++                if entry is not None and stop is not None and entry > 0 and stop > 0:
+++                    armed = False
+++                    for taken in (state.get("taken_open") or {}).values():
+++                        if (
+++                            isinstance(taken, dict)
+++                            and taken.get("symbol") == symbol
+++                            and str(taken.get("chart") or "") == "SWEEP"
+++                            and str(taken.get("side") or "") == side
+++                        ):
+++                            armed = True
+++                            break
+++                    open_rows[key] = {
+++                        "id": key,
+++                        "symbol": symbol,
+++                        "side": side,
+++                        "level": swing,
+++                        "zone": row.get("zone"),
+++                        "entry": entry,
+++                        "stop": stop,
+++                        "target": targets[0] if targets else None,
+++                        "targets": targets,
+++                        "r": row.get("r"),
+++                        "window": row.get("sweep_window"),
+++                        "button": bool(row.get("button")),
+++                        "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
+++                        "armed": armed,
+++                        "time": stamp,
+++                        "at": stamp,
+++                        "ticket": ticket,
+++                        "mfe": 0.0,
+++                        "mae": 0.0,
+++                        "mfe_r": None,
+++                        "mae_r": None,
+++                        "target_hit": False,
+++                        "stop_hit": False,
+++                    }
+++                    _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
+++                    if len(open_rows) > 80:
+++                        oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("at") or ""))[:20]
+++                        for item in oldest:
+++                            if item != key:
+++                                open_rows.pop(item, None)
+++            else:
+++                saved_now = open_rows[key]
+++                saved_now["button"] = bool(row.get("button"))
+++                saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
+++                saved_now["armed"] = bool(saved_now.get("armed"))
+++                if ticket:
+++                    saved_now["ticket"] = ticket
++     done = []
++     for key, saved in open_rows.items():
++-        if saved.get("symbol") != symbol:
+++        if saved.get("symbol") != symbol or key in finished or saved.get("done"):
++             continue
++         try:
++             entry = float(saved["entry"])
++             stop = float(saved["stop"])
++-            target = float(saved["target"]) if saved.get("target") is not None else None
++         except (TypeError, ValueError):
++             continue
+++        target = None
+ +        try:
+-+            step = float(PIP.get(symbol, 0.0) or 0.0) or 1e-8
+-+            wick_key = round(round(float(row["entry"]) / step) * step, 8)
+++            if saved.get("target") is not None:
+++                target = float(saved["target"])
+ +        except (TypeError, ValueError):
+-+            wick_key = row.get("entry")
+-+        for taken in (state.get("taken_open") or {}).values():
+-+            if (
+-+                isinstance(taken, dict)
+-+                and taken.get("symbol") == symbol
+-+                and str(taken.get("chart") or "") == "SWEEP"
+-+                and str(taken.get("side") or "") == str(row.get("side") or "")
+-+            ):
+-+                armed = True
+++            target = None
++         side = str(saved.get("side") or "")
++-        furthest = float(saved.get("mfe") or 0.0)
+++        seen = _moment(saved.get("at") or saved.get("time"))
+++        risk = abs(entry - stop)
+++        mfe = 0.0
+++        mae = 0.0
+++        which = ""
+++        ordered: list[tuple[datetime, dict[str, Any]]] = []
++         for bar in bars or []:
++-            if str(_time(bar) or "") < str(saved.get("time") or ""):
+++            if not isinstance(bar, dict):
++                 continue
++-            high = _num(bar, "high")
++-            low = _num(bar, "low")
++-            reached = high - entry if side == "BUY" else entry - low
++-            if reached > furthest:
++-                furthest = reached
++-            if target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target)):
++-                saved["target_hit"] = True
++-            if (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop):
+++            bar_time = _moment(bar.get("time"))
+++            if bar_time is None:
+++                continue
+++            ordered.append((bar_time, bar))
+++        ordered.sort(key=lambda item: item[0])
+++        for bar_time, bar in ordered:
+++            if seen is None or bar_time <= seen:
+++                continue
+++            try:
+++                high = float(bar["high"])
+++                low = float(bar["low"])
+++            except (TypeError, ValueError, KeyError):
+++                continue
+++            favorable = high - entry if side == "BUY" else entry - low
+++            adverse = entry - low if side == "BUY" else high - entry
+++            mfe = max(mfe, favorable)
+++            mae = max(mae, adverse)
+++            stop_hit = (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop)
+++            target_hit = target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target))
+++            if stop_hit:
+++                which = "stop"
++                 saved["stop_hit"] = True
++-        saved["mfe"] = round(furthest, 5)
++-        if saved.get("target_hit") or saved.get("stop_hit"):
++-            _append({"event": "SWEEP_DONE", **saved})
++-            done.append(key)
+ +                break
+-+        key = "|".join((symbol, str(row.get("side")), str(row.get("zone")), str(wick_key)))
+-         if key not in open_rows:
+-             open_rows[key] = {
+-                 "symbol": symbol,
+-                 "side": row.get("side"),
+-                 "level": row.get("level"),
+-+                "zone": row.get("zone"),
+-                 "entry": row.get("entry"),
+-                 "stop": row.get("stop"),
+-                 "target": row.get("target"),
+-                 "r": row.get("r"),
+-+                "window": row.get("sweep_window"),
+-+                "button": bool(row.get("button")),
+-+                "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
+-+                "armed": armed,
+-                 "time": row.get("time"),
+-                 "mfe": 0.0,
+-                 "target_hit": False,
+-@@ -4617,6 +6045,14 @@
+-                 oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("time") or ""))[:20]
+-                 for item in oldest:
+-                     open_rows.pop(item, None)
+-+        else:
+-+            saved_now = open_rows[key]
+-+            saved_now["button"] = bool(row.get("button"))
+-+            saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
+-+            saved_now["armed"] = bool(saved_now.get("armed") or armed)
+-+            saved_now["target"] = row.get("target")
+-+            saved_now["r"] = row.get("r")
+-+            saved_now["stop"] = row.get("stop")
+-     done = []
+-     for key, saved in open_rows.items():
+-         if saved.get("symbol") != symbol:
+-@@ -4650,6 +6086,65 @@
+-     _save_state(state)
+- 
+- 
+++            if target_hit:
+++                which = "target"
+++                saved["target_hit"] = True
+++                break
+++        saved["mfe"] = round(mfe, 5)
+++        saved["mae"] = round(mae, 5)
+++        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
+++        saved["mae_r"] = None if risk <= 0 else round(mae / risk, 4)
+++        if not which:
+++            continue
+++        saved["which"] = which
+++        saved["done"] = True
+++        finished.append(key)
+++        _append({"event": "SWEEP_DONE", **saved})
+++        done.append(key)
++     for key in done:
++         open_rows.pop(key, None)
+++    state["sweep_finished"] = finished[-500:]
+++    _save_state(state)
+++
+++
+ +def note_sweep_log(row: dict[str, Any]) -> dict[str, Any]:
+ +    """The press, the cancel, and a limit that moved. One line each. Not a line on every tick."""
+ +    symbol = str(row.get("symbol") or "").upper()
+@@ -2505,14 +2763,12 @@
+ +        })
+ +    except Exception:
+ +        pass
+-+    _save_state(state)
++     _save_state(state)
+ +    return {"ok": True, "written": True}
+-+
+-+
++ 
++ 
+  def _yen_spot(price: float) -> float:
+-     """6J is quoted as dollars per 100 yen. The chart is yen per dollar."""
+-     if 0.3 < price < 1.5:
+-@@ -4698,16 +6193,20 @@
++@@ -4698,16 +6368,20 @@
+          return
+      mid = (float(bid) + float(ask)) / 2.0
+      if abs(poc - mid) <= _band(symbol):
+@@ -2535,7 +2791,7 @@
+  
+  
+  def _hold_full(side: str, book: dict[str, Any] | None) -> bool:
+-@@ -4745,7 +6244,7 @@
++@@ -4745,7 +6419,7 @@
+      return average * 2.0
+  
+  
+@@ -2544,7 +2800,7 @@
+  
+  
+  def _untouched_swing(bars: list[dict[str, Any]], kind: str, banned: float | None) -> float | None:
+-@@ -4767,8 +6266,9 @@
++@@ -4767,8 +6441,9 @@
+      return None
+  
+  
+@@ -2556,7 +2812,7 @@
+      if not isinstance(book, dict):
+          return
+      y_high = _price_field(book, "yesterday_high")
+-@@ -4777,16 +6277,17 @@
++@@ -4777,16 +6452,17 @@
+      low = _price_field(book, "unfinished_low")
+      if high is not None and y_high is not None and abs(high - y_high) <= max(abs(high) * 1e-4, 1e-8):
+          book["unfinished_high"] = None
+@@ -2582,7 +2838,7 @@
+  
+  
+  def _basis_shift(book: dict[str, Any], symbol: str, bid: float, ask: float) -> float | None:
+-@@ -4801,22 +6302,28 @@
++@@ -4801,22 +6477,28 @@
+  
+  
+  def place_marks(book: dict[str, Any] | None, symbol: str, bid: float | None, ask: float | None) -> None:
+@@ -2616,7 +2872,7 @@
+          stack["price"] = round(float(stack["price"]) + shift, 5)
+          book["stack"] = stack
+      else:
+-@@ -5092,6 +6599,42 @@
++@@ -5092,6 +6774,42 @@
+      return room
+  
+  
+@@ -2659,7 +2915,7 @@
+  def _left_entry(side: str, entry: float, stop: float, bid: float | None, ask: float | None, spread: float) -> bool:
+      """True once the live price has left the entry by more than a quarter of the stop."""
+      live = bid if side == "BUY" else ask
+-@@ -5121,6 +6664,8 @@
++@@ -5121,6 +6839,8 @@
+      vah = _price_field(book, "vah")
+      if val is None or poc is None or vah is None or not (val <= poc <= vah) or vah <= val:
+          return None
+@@ -2668,7 +2924,7 @@
+      if isinstance(bid, (int, float)) and not isinstance(bid, bool):
+          limit = float(MAX_BASIS.get(symbol, 0.0) or 0.0)
+          if limit and abs(float(poc) - float(bid)) > limit:
+-@@ -5130,7 +6675,7 @@
++@@ -5130,7 +6850,7 @@
+  
+  def _use_value_target(row: dict[str, Any], area: tuple[float, float, float] | None) -> None:
+      """The other side of value is the first target only when it is closer than the next old level."""
+@@ -2677,7 +2933,7 @@
+          return
+      val, _poc, vah = area
+      side = str(row["side"])
+-@@ -5235,6 +6780,11 @@
++@@ -5235,6 +6955,11 @@
+              continue
+          key = symbol + "|" + chart
+          held = active.get(key)
+@@ -2689,7 +2945,7 @@
+          if chart == "SWING":
+              if held:
+                  active.pop(key, None)
+-@@ -5451,42 +7001,298 @@
++@@ -5451,42 +7176,304 @@
+      STATE.write_text(json.dumps(state), encoding="utf-8")
+  
+  
+@@ -2838,6 +3094,12 @@
+ +        "delta_60s": row.get("delta_60s"),
+ +        "note": note,
+ +    }
+++    try:
+++        from zeus3.v19.desk_rules import trade_context
+++
+++        sent["context"] = trade_context({"side": row.get("side"), "market": market, "trend": trend, "session": row.get("session"), "book": row.get("book")})
+++    except Exception:
+++        sent["context"] = {"trend": "", "alignment": "unknown", "session": "", "book": ""}
+ +    if ticket_id <= 0:
+ +        note_live(dict(sent, event="ZERO", why="The send came back with ticket 0. It was not stored."))
+ +        try:
+@@ -3005,7 +3267,41 @@
+  
+  
+  def _empty_bucket() -> dict[str, int]:
+-@@ -5685,6 +7491,9 @@
++@@ -5495,7 +7482,7 @@
++ 
++ def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
++     """How far a trade went before the stop or the first target. A print after the stop is not green."""
++-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
+++    later = _bars_from_fill(row, bars)
++     try:
++         entry = float(row["entry"])
++         stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
++@@ -5590,7 +7577,7 @@
++ 
++ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
++     """The first target is the winner. A bar that also hits the stop is both, not a win."""
++-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
+++    later = _bars_from_fill(row, bars)
++     entry = float(row["entry"])
++     stop = float(row["stop"])
++     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
++@@ -5636,6 +7623,15 @@
++     return result, be_result, round(mfe, 5), hit
++ 
++ 
+++def _booked_r(result: str, planned: float | None) -> float | None:
+++    """The exit R only. A trade that touches 1R and then hits the stop is -1R. The touch is the MFE, not the result."""
+++    if result == "WIN" and planned is not None:
+++        return planned
+++    if result in {"LOSS", "BOTH"}:
+++        return -1.0
+++    return None
+++
+++
++ def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
++     bucket["open"] = max(0, int(bucket.get("open") or 0) - 1)
++     if result == "WIN":
++@@ -5685,6 +7681,9 @@
+          if not result:
+              row["mfe"] = mfe
+              continue
+@@ -3015,7 +3311,222 @@
+          chart = str(row.get("chart"))
+          bucket = summary.setdefault(chart, _empty_bucket())
+          _apply(bucket, result, be_result)
+-@@ -6330,12 +8139,13 @@
++@@ -5703,14 +7702,7 @@
++         except (TypeError, ValueError):
++             planned_r = None
++         reached = bool(extremes.get("reached_1r"))
++-        if result == "WIN" and planned_r is not None:
++-            booked_r = planned_r
++-        elif result == "LOSS" and reached:
++-            booked_r = 1.0
++-        elif result == "LOSS":
++-            booked_r = -1.0
++-        else:
++-            booked_r = None
+++        booked_r = _booked_r(result, planned_r)
++         _append({
++             "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
++             "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
++@@ -6295,6 +8287,198 @@
++             plan["done"] = True
++ 
++ 
+++PAPER_LOG = Path("signal_paper.jsonl")
+++PAPER_EXPIRE_HOURS = 24
+++
+++
+++def _paper_write(row: dict[str, Any]) -> None:
+++    with PAPER_LOG.open("a", encoding="utf-8") as handle:
+++        handle.write(json.dumps(row, default=str) + "\n")
+++
+++
+++def _paper_key(symbol: str, row: dict[str, Any], entry: float, stop: float, target: float) -> str:
+++    return "|".join((
+++        symbol,
+++        str(row.get("chart") or ""),
+++        str(row.get("side") or ""),
+++        str(round(entry, 5)),
+++        str(round(stop, 5)),
+++        str(round(target, 5)),
+++    ))
+++
+++
+++def _paper_hit(side: str, entry: float, stop: float, target: float, bar: dict[str, Any], spread: float) -> tuple[str, float, float]:
+++    """Bars are bid. A sell is closed on the ask, so the spread is in the exit. Stop wins a shared bar."""
+++    high = float(bar["high"])
+++    low = float(bar["low"])
+++    if side == "BUY":
+++        favor = high - entry
+++        if low <= stop:
+++            return "stop", stop, favor
+++        if high >= target:
+++            return "target", target, favor
+++        return "", 0.0, favor
+++    favor = entry - (low + spread)
+++    if high + spread >= stop:
+++        return "stop", stop, favor
+++    if low + spread <= target:
+++        return "target", target, favor
+++    return "", 0.0, favor
+++
+++
+++def note_paper(
+++    symbol: str,
+++    rows: list[dict[str, Any]],
+++    bars: list[dict[str, Any]],
+++    bid: float | None = None,
+++    ask: float | None = None,
+++    now: str = "",
+++    book: dict[str, Any] | None = None,
+++) -> None:
+++    """One paper trade per ready row. A new price is a new paper trade. The old one keeps its own levels.
+++
+++    This is not log_desk and not the state-tape shadow. Those do not score a fill, a spread, and an expiry.
+++    Results are written to signal_paper.jsonl. Real CLOSED lines stay in signal_live.jsonl.
+++    """
+++    if symbol not in PAIRS:
+++        return
+++    state = _load_state()
+++    open_rows: dict[str, dict[str, Any]] = state.setdefault("paper_open", {})
+++    done_keys = state.setdefault("paper_done", [])
+++    if not isinstance(done_keys, list):
+++        done_keys = []
+++        state["paper_done"] = done_keys
+++    moment = _moment(now) or datetime.now(timezone.utc)
+++    stamp = moment.strftime("%Y-%m-%d %H:%M:%S")
+++    spread = 0.0
+++    try:
+++        if bid is not None and ask is not None:
+++            spread = abs(float(ask) - float(bid))
+++    except (TypeError, ValueError):
+++        spread = 0.0
+++    for row in rows or []:
+++        if not isinstance(row, dict) or row.get("button") is not True:
+++            continue
+++        side = str(row.get("side") or "")
+++        if side not in {"BUY", "SELL"}:
+++            continue
+++        try:
+++            entry = float(row.get("entry"))
+++            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+++        except (TypeError, ValueError):
+++            continue
+++        targets = _sweep_targets(row)
+++        if not targets or entry <= 0 or stop <= 0 or entry == stop:
+++            continue
+++        target = targets[0]
+++        key = _paper_key(symbol, row, entry, stop, target)
+++        if key in open_rows or key in done_keys:
+++            continue
+++        from zeus3.v19.desk_rules import trade_context
+++
+++        context = trade_context({**row, "side": side, "book": (book or {}).get("state") if isinstance(book, dict) else row.get("book")}, moment)
+++        stored = {
+++            "id": key,
+++            "symbol": symbol,
+++            "chart": row.get("chart") or "",
+++            "side": side,
+++            "entry": entry,
+++            "stop": stop,
+++            "target": target,
+++            "targets": targets,
+++            "at": stamp,
+++            "spread": spread,
+++            "mfe": 0.0,
+++            "context": context,
+++        }
+++        open_rows[key] = stored
+++        _paper_write({"event": "PAPER_OPEN", **stored, "note": "Paper. Filled at the signal price. Not a broker order."})
+++    finished = []
+++    for key, saved in list(open_rows.items()):
+++        if str(saved.get("symbol") or "") != symbol:
+++            continue
+++        try:
+++            entry = float(saved["entry"])
+++            stop = float(saved["stop"])
+++            target = float(saved["target"])
+++        except (TypeError, ValueError):
+++            continue
+++        side = str(saved.get("side") or "")
+++        opened = _moment(saved.get("at"))
+++        risk = abs(entry - stop)
+++        use_spread = float(saved.get("spread") or 0.0)
+++        mfe = 0.0
+++        which = ""
+++        exit_price = None
+++        exit_at = ""
+++        ordered: list[tuple[datetime, dict[str, Any]]] = []
+++        for bar in bars or []:
+++            if not isinstance(bar, dict):
+++                continue
+++            bar_time = _moment(bar.get("time"))
+++            if bar_time is None:
+++                continue
+++            ordered.append((bar_time, bar))
+++        ordered.sort(key=lambda item: item[0])
+++        start = 0
+++        if opened is not None and ordered and ordered[0][0] <= opened:
+++            for index, (bar_time, _bar) in enumerate(ordered):
+++                if bar_time <= opened:
+++                    start = index
+++                else:
+++                    break
+++        for bar_time, bar in ordered[start:]:
+++            try:
+++                hit, price, favor = _paper_hit(side, entry, stop, target, bar, use_spread)
+++            except (TypeError, ValueError, KeyError):
+++                continue
+++            mfe = max(mfe, favor)
+++            if hit:
+++                which = hit
+++                exit_price = price
+++                exit_at = bar_time.strftime("%Y-%m-%d %H:%M:%S")
+++                break
+++        saved["mfe"] = round(mfe, 5)
+++        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
+++        if not which and opened is not None and (moment - opened).total_seconds() >= PAPER_EXPIRE_HOURS * 3600:
+++            which = "expired"
+++            exit_at = stamp
+++        if not which:
+++            continue
+++        result_r = None
+++        if which == "stop":
+++            result_r = -1.0
+++        elif which == "target" and risk > 0 and exit_price is not None:
+++            moved = (float(exit_price) - entry) if side == "BUY" else (entry - float(exit_price))
+++            result_r = round(moved / risk, 4)
+++        line = {
+++            "event": "PAPER",
+++            "which": which,
+++            "symbol": symbol,
+++            "chart": saved.get("chart"),
+++            "side": side,
+++            "entry": entry,
+++            "stop": stop,
+++            "target": target,
+++            "at": exit_at or stamp,
+++            "opened": saved.get("at"),
+++            "exit_price": exit_price,
+++            "r": result_r,
+++            "mfe": saved["mfe"],
+++            "mfe_r": saved["mfe_r"],
+++            "spread": use_spread,
+++            "context": saved.get("context") or {},
+++            "note": "Paper result. Not a broker close.",
+++        }
+++        _paper_write(line)
+++        done_keys.append(key)
+++        finished.append(key)
+++    for key in finished:
+++        open_rows.pop(key, None)
+++    state["paper_done"] = done_keys[-500:]
+++    _save_state(state)
+++
+++
++ def record(
++     symbol: str,
++     rows: list[dict[str, Any]],
++@@ -6330,10 +8514,15 @@
+              "zone": zone,
+              "text": coming.get("text") or "",
+          })
+@@ -3024,14 +3535,14 @@
+          from zeus3.v19.desk_rules import log_desk
+  
+          log_desk(state, symbol, rows, book, bid, ask, now)
+--    except Exception:
+--        pass
+ +    except Exception as exc:
+ +        log_error = str(exc)
+++    try:
+++        note_paper(symbol, rows, (bars_by_chart or {}).get("M1") or [], bid, ask, now, book if isinstance(book, dict) else None)
++     except Exception:
++         pass
+      for row in rows:
+-         if not row.get("legacy_if_taken"):
+-             continue
+-@@ -6376,6 +8186,20 @@
++@@ -6376,6 +8565,20 @@
+              continue
+          market = str(row.get("market") or "").strip() or "not read"
+          flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
+@@ -3052,7 +3563,7 @@
+          stored = {**row, "symbol": symbol, "opened": now, "market": market}
+          if_open[key] = stored
+          if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
+-@@ -6389,7 +8213,7 @@
++@@ -6389,7 +8592,7 @@
+          bucket = if_summary.setdefault(row["chart"], _empty_bucket())
+          bucket["open"] = int(bucket.get("open") or 0) + 1
+          _append({
+@@ -3061,7 +3572,7 @@
+              "event": "IF_TAKEN",
+              "order": "no",
+              "symbol": symbol,
+-@@ -6398,6 +8222,12 @@
++@@ -6398,6 +8601,12 @@
+              "flow": flow,
+              "delta_5s": delta_5s,
+              "delta_60s": delta_60s,
+@@ -3074,7 +3585,7 @@
+          })
+          plan = gold_bank(symbol, row, book)
+          if plan is not None and key not in state.setdefault("bank_open", {}):
+-@@ -6438,6 +8268,7 @@
++@@ -6438,6 +8647,7 @@
+          "if_taken": state.get("if_taken") or {},
+          "alignment": state.get("alignment") or {},
+          "open": open_detail,
+@@ -3082,7 +3593,7 @@
+      }
+  
+  
+-@@ -6446,11 +8277,54 @@
++@@ -6446,11 +8656,54 @@
+      symbol = str(row.get("symbol") or "").upper()
+      if symbol not in PAIRS or row.get("side") not in ("BUY", "SELL"):
+          raise ValueError("unknown pair or side")
+@@ -3139,7 +3650,7 @@
+      if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          _append({
+-@@ -6466,6 +8340,14 @@
++@@ -6466,6 +8719,14 @@
+              "why": "The same signal was already sent.",
+          })
+          return {"ok": False, "refused": True, "why": "The same signal was already sent."}
+@@ -3154,7 +3665,7 @@
+      state = _load_state()
+      now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+      key = "|".join((symbol, str(row.get("chart")), str(row.get("reason")), str(row.get("side")), str(row.get("entry")), str(row.get("time")), now))
+-@@ -6484,32 +8366,10 @@
++@@ -6484,32 +8745,10 @@
+      }
+      bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
+      bucket["open"] = int(bucket.get("open") or 0) + 1
+@@ -3191,7 +3702,7 @@
+      return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
+  
+  
+-@@ -6565,7 +8425,7 @@
++@@ -6565,7 +8804,7 @@
+      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+          row["button"] = False
+          return
+@@ -3200,7 +3711,7 @@
+          row["button"] = False
+          return
+      if row.get("late") or str(row.get("state") or "") == "LATE":
+-@@ -6712,6 +8572,8 @@
++@@ -6712,6 +8951,8 @@
+              room = late_room(live_entry, live_stop, spread)
+              stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
+              away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
+@@ -3209,7 +3720,7 @@
+              if chart_name == "SCALP":
+                  if not away:
+                      continue
+-@@ -6848,6 +8710,71 @@
++@@ -6848,6 +9089,71 @@
+          enforce_desk(symbol, rows, book, bid, ask, spread)
+      except Exception:
+          pass
+@@ -3281,7 +3792,7 @@
+  
+  
+  def _offer_missed(
+-@@ -6856,7 +8783,11 @@
++@@ -6856,7 +9162,11 @@
+      ask: float | None,
+      spread: float,
+  ) -> None:
+@@ -3294,7 +3805,7 @@
+      if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
+          return
+      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+-@@ -6885,6 +8816,12 @@
++@@ -6885,6 +9195,12 @@
+              targets = [float(row["target"])]
+          except (TypeError, ValueError):
+              targets = []
+@@ -3307,7 +3818,7 @@
+      row["stop"] = stop
+      row["risk_stop"] = stop
+      through = (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop)
+-@@ -6900,6 +8837,16 @@
++@@ -6900,6 +9216,16 @@
+          row["button"] = False
+          row["note"] = "No target is left. Not an order."
+          return
+@@ -3324,7 +3835,7 @@
+      first = float(targets[0])
+      printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
+      if printed:
+-@@ -6917,6 +8864,20 @@
++@@ -6917,6 +9243,20 @@
+          row["hit"] = [round(price, 5) for price in hits]
+          row["target"] = round(later[0], 5) if later else round(targets[-1], 5)
+          row["next"] = round(later[0], 5) if later else None
+@@ -3345,7 +3856,7 @@
+          row["late"] = True
+          row["state"] = "LATE"
+          row["tradeable"] = False
+-@@ -6926,9 +8887,31 @@
++@@ -6926,9 +9266,31 @@
+          if later:
+              row["note"] = f"Hit {round(hits[0], 5)}. Next {round(later[0], 5)}. The price has left the entry."
+          else:
+diff --git a/zeus_stage0/signals_page.diff b/zeus_stage0/signals_page.diff
+index 2c5366f..959f367 100644
+--- a/zeus_stage0/signals_page.diff
++++ b/zeus_stage0/signals_page.diff
+@@ -1,5 +1,5 @@
+ --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_page.py	2026-12-10 20:19:06.399000000 +0000
+-+++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 07:02:03.970128726 +0000
+++++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 19:32:56.210735013 +0000
+ @@ -31,16 +31,19 @@
+      place_yen,
+      place_value,
+@@ -1827,7 +1827,7 @@
+      try:
+          from zeus3.v19.shadow_book_page import _sierra_flow
+  
+-@@ -2266,10 +3507,123 @@
++@@ -2266,10 +3507,99 @@
+      return (0.0, 0.0)
+  
+  
+@@ -1900,43 +1900,19 @@
+ +
+ +
+ +def _close_from_broker(host: Any, ticket: int) -> dict[str, Any] | None:
+-+    """The broker's close. No price here means the line does not invent one."""
+++    """The broker's close. An entry deal is not an exit. No exit deal means the line waits."""
+++    from zeus3.v19.desk_rules import exit_from_deals
+++
+++    blank = {"price": None, "dollars": None, "kind": None, "broker_read": False, "ready": False, "exit_count": 0, "fill_price": None, "fill_time": "", "exit_time": ""}
+ +    mt5 = _execution_mt5(host)
+ +    if mt5 is None or not hasattr(mt5, "history_deals_get"):
+-+        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
+++        return blank
+ +    deals = _broker_deals(mt5, ticket)
+ +    if deals is None:
+-+        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
+-+    matched = []
+-+    for deal in deals:
+-+        try:
+-+            position_id = int(getattr(deal, "position_id", 0) or getattr(deal, "position", 0) or 0)
+-+        except (TypeError, ValueError):
+-+            continue
+-+        if position_id == int(ticket):
+-+            matched.append(deal)
+-+    if not matched:
+-+        return {"price": None, "dollars": None, "kind": None, "broker_read": True}
+-+    out = [deal for deal in matched if int(getattr(deal, "entry", -1) or -1) == 1]
+-+    deal = (out or matched)[-1]
+-+    try:
+-+        price = float(getattr(deal, "price", 0) or 0)
+-+    except (TypeError, ValueError):
+-+        price = 0.0
+-+    try:
+-+        dollars = float(getattr(deal, "profit", 0) or 0) + float(getattr(deal, "swap", 0) or 0) + float(getattr(deal, "commission", 0) or 0)
+-+    except (TypeError, ValueError):
+-+        dollars = None
+-+    reason = int(getattr(deal, "reason", -1) or -1)
+-+    comment = str(getattr(deal, "comment", "") or "").lower()
+-+    kind = None
+-+    if reason == 4 or "sl" in comment:
+-+        kind = "stop"
+-+    elif reason == 5 or "[tp" in comment or comment.startswith("tp"):
+-+        kind = "target"
+-+    elif reason == 3:
+-+        kind = "banked"
+-+    return {"price": price if price > 0 else None, "dollars": dollars, "kind": kind, "broker_read": True}
+++        return blank
+++    found = exit_from_deals(deals, ticket)
+++    found["broker_read"] = True
+++    return found
+ +
+ +
+  def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
+@@ -1952,7 +1928,7 @@
+          return []
+      found = []
+      for row in getattr(truth, "positions", ()) or ():
+-@@ -2290,10 +3644,38 @@
++@@ -2290,10 +3620,38 @@
+                  "tick_value": tick_value,
+                  "tick_size": tick_size,
+                  "symbol": symbol,
+@@ -1991,7 +1967,7 @@
+      return found
+  
+  
+-@@ -2521,33 +3903,32 @@
++@@ -2521,33 +3879,32 @@
+      """Move the stop when manage is on. The close warning is sent either way."""
+      if not positions:
+          return
+@@ -2036,7 +2012,7 @@
+          targets = [price for price in (match.get("targets") or []) if price is not None]
+          if not targets and match.get("target") is not None:
+              targets = [match.get("target")]
+-@@ -2572,9 +3953,9 @@
++@@ -2572,9 +3929,9 @@
+              "tp": previous.get("tp"),
+              "remainder": bool(previous.get("remainder")),
+          }
+@@ -2049,7 +2025,7 @@
+  
+          price = float(bid if side == "BUY" else ask)
+          directed = []
+-@@ -2596,17 +3977,22 @@
++@@ -2596,17 +3953,22 @@
+          further = None
+          thin = False
+          if first is not None:
+@@ -2077,7 +2053,7 @@
+          if call.get("do") == "bank":
+              saved["line"] = "Bank. The whole ticket is closed."
+          elif call.get("do") == "keep":
+-@@ -2615,42 +4001,8 @@
++@@ -2615,42 +3977,8 @@
+              saved["line"] = "The rest stays for " + str(round(float(call.get("at")), 5)) + "."
+          else:
+              saved["line"] = "The stop stays. The first target is not at 90% yet."
+@@ -2122,7 +2098,7 @@
+          warn = str(saved["line"] or "")
+          if warn and warn != saved["told"]:
+              _announce_manage(symbol, warn, int(pos["ticket"]), entry)
+-@@ -2701,16 +4053,21 @@
++@@ -2701,16 +4029,21 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -2145,7 +2121,7 @@
+    <label>RISK $ <input id="cash" value="" placeholder="100" style="width:72px" oninput="saveRisk()"></label>
+    <span id="riskread" style="color:#8ea3b8;font-size:12px"></span>
+  </div>
+-@@ -2735,7 +4092,7 @@
++@@ -2735,7 +4068,7 @@
+  <div id="status">One symbol. Drag a stop or a target. Close does not ask again.</div>
+  <script>
+  const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
+@@ -2154,7 +2130,7 @@
+  const DEFAULTS={prior:true,asia:false,london:false,ny:false,late:false,h4:false,h1:false,d1:false,m15:false,m5:false,unfinished:true,value:false,next:false,wall:false};
+  let symbol=localStorage.getItem("map_symbol")||"XAUUSD";
+  let chart=localStorage.getItem("map_chart")||"H1";
+-@@ -2745,6 +4102,13 @@
++@@ -2745,6 +4078,13 @@
+  let data=null, positions=[], drag=null, cursor=null, busy=false;
+  const held={};
+  function $(id){return document.getElementById(id)}
+@@ -2168,7 +2144,7 @@
+  function px(v){
+    const n=Number(v); if(!isFinite(n)) return "—";
+    const a=Math.abs(n); return n.toFixed(a>=100?2:a>=10?3:5);
+-@@ -2822,6 +4186,7 @@
++@@ -2822,6 +4162,7 @@
+    return Math.abs(n-mid)<=reach*8;
+  }
+  function draw(){
+@@ -2176,7 +2152,7 @@
+    paintToggles();
+    const cv=$("cv");
+    const width=Math.max(900,(cv.parentElement.clientWidth||1400)-8);
+-@@ -2876,10 +4241,12 @@
++@@ -2876,10 +4217,12 @@
+    if(zones.d1) swingBands("D1 SWING");
+    if(zones.m15) swingBands("M15 SWING");
+    if(zones.m5) ((data&&data.m5)||[]).forEach(level=>add(level.price, level.name||"M5 SWING", level.kind==="LOW"?"#67d6a3":"#ef7f88", [2,3]));
+@@ -2193,7 +2169,7 @@
+    if(zones.value){
+      add(flow.vah, "VALUE HIGH", "#8ea3b8", [2,4]);
+      add(flow.poc, "POC", "#f0c956", [2,4]);
+-@@ -2902,7 +4269,7 @@
++@@ -2902,7 +4245,7 @@
+      if(own(entry, candleLo, candleHi)){lo=Math.min(lo, entry); hi=Math.max(hi, entry);}
+      if(own(stop, candleLo, candleHi)){lo=Math.min(lo, stop); hi=Math.max(hi, stop);}
+      if(own(target, candleLo, candleHi)){lo=Math.min(lo, target); hi=Math.max(hi, target);}
+@@ -2202,7 +2178,7 @@
+      if(stop>0) lines.push({ticket:p.ticket, kind:"stop", price:stop, color:"#ef7f88", name:"SL "+p.ticket});
+      if(target>0) lines.push({ticket:p.ticket, kind:"target", price:target, color:"#e9c66b", name:"TP "+p.ticket});
+    });
+-@@ -2910,10 +4277,14 @@
++@@ -2910,10 +4253,14 @@
+    const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
+    const step=(plotR-plotL)/Math.max(1, rows.length);
+    extras.forEach(level=>{
+@@ -2220,7 +2196,7 @@
+    });
+    window.__lines=[];
+    window.__closes=[];
+-@@ -2944,7 +4315,7 @@
++@@ -2944,7 +4291,7 @@
+    }
+    window.__scale={lo:lo, hi:hi, plotT:plotT, plotB:plotB, plotL:plotL, plotR:plotR};
+    ctx.fillStyle="#d5deea";
+@@ -2229,7 +2205,7 @@
+    paintSessions();
+    paintRisk();
+  }
+-@@ -3061,7 +4432,9 @@
++@@ -3061,7 +4408,9 @@
+  
+  
+  def render_signals_page() -> str:
+@@ -2240,7 +2216,7 @@
+  
+  
+  _NEWS: Any = None
+-@@ -3285,7 +4658,7 @@
++@@ -3285,7 +4634,7 @@
+  
+  def _yesterday_line(symbol: str, bars: list[dict[str, Any]]) -> str:
+      """Yesterday's value, from the same closes as the prior row. Today's value is not used."""
+@@ -2249,7 +2225,7 @@
+          return "This market has no saved prior value."
+      session = _cash_start(_ny())
+      area = _prior_area(symbol, session)
+-@@ -3545,17 +4918,18 @@
++@@ -3545,17 +4894,18 @@
+              gap = abs(float(poc) - bid)
+          except (TypeError, ValueError):
+              gap = None
+@@ -2271,7 +2247,7 @@
+          "daily_highs": _near_bands(charts, _band_anchor(book, bid, ask, True), True),
+          "daily_lows": _near_bands(charts, _band_anchor(book, bid, ask, False), False),
+      }
+-@@ -3612,11 +4986,20 @@
++@@ -3612,11 +4962,20 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -2292,7 +2268,7 @@
+  function paint(plans){
+    const board=document.getElementById("board");
+    board.replaceChildren();
+-@@ -3625,7 +5008,7 @@
++@@ -3625,7 +4984,7 @@
+      card.className="card";
+      const title=document.createElement("div");
+      title.className="k";
+@@ -2301,7 +2277,7 @@
+      const words=document.createElement("p");
+      words.textContent=plan.text||"";
+      const when=document.createElement("div");
+-@@ -3889,6 +5272,8 @@
++@@ -3889,6 +5248,8 @@
+      for row in rows:
+          if row.get("chart") != "RESPONSIVE" or row.get("play") in {"missed"} or row.get("target_passed"):
+              continue
+@@ -2310,7 +2286,7 @@
+          market = str(row.get("market") or "").upper()
+          side = str(row.get("side") or "")
+          against = (side == "SELL" and market == "BULLISH") or (side == "BUY" and market == "BEARISH")
+-@@ -4112,7 +5497,73 @@
++@@ -4112,7 +5473,73 @@
+      return [round(price, 5) for price in found[:2]]
+  
+  
+@@ -2384,7 +2360,7 @@
+      core = host.runtime.projection.market_data
+      try:
+          from zeus3.market_data.subscriptions import SubscriptionPriority
+-@@ -4126,18 +5577,14 @@
++@@ -4126,18 +5553,14 @@
+      except Exception:
+          pass
+      quote = None
+@@ -2408,7 +2384,7 @@
+              quote = None
+      direct = None
+      broker = symbol
+-@@ -4164,7 +5611,24 @@
++@@ -4164,7 +5587,24 @@
+      else:
+          place_value(book, symbol, bid, ask)
+      place_marks(book, symbol, bid, ask)
+@@ -2433,7 +2409,7 @@
+      pools = liquidity(levels, bars_by_chart)
+      rows = build_rows(symbol, bars_by_chart, book, spread, levels, bid, ask)
+      for row in rows:
+-@@ -4177,17 +5641,25 @@
++@@ -4177,17 +5617,25 @@
+      minute = _closed(bars_by_chart.get("M1") or [])
+      latest = _time(minute[-1]) if minute else ""
+      settle_rows(symbol, rows, positions, bid, ask, spread, book, latest)
+@@ -2460,7 +2436,7 @@
+      news = _news(symbol)
+      spike = False
+      for item in news.get("upcoming") or []:
+-@@ -4233,41 +5705,29 @@
++@@ -4233,41 +5681,29 @@
+      else:
+          try:
+              research = record(symbol, rows, bars_by_chart, bid, ask, book)
+@@ -2518,7 +2494,7 @@
+      daily_highs = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, True), True)
+      daily_lows = _near_bands(bars_by_chart, _band_anchor(book, bid, ask, False), False)
+      lane_book = book
+-@@ -4292,10 +5752,17 @@
++@@ -4292,10 +5728,17 @@
+          "pools": pools,
+          "m5": m5_bands(symbol, bars_by_chart, bid),
+          "reaction": reaction(bars_by_chart.get(chart) or [], pools),
+@@ -2537,7 +2513,7 @@
+          "range_line": _range_detail(swings(bars_by_chart.get("M15") or [])),
+          "range_book": _range_book(
+              (rows[0].get("market") if rows else "RANGE"),
+-@@ -4313,9 +5780,10 @@
++@@ -4313,9 +5756,10 @@
+              "delta_5s": book.get("delta_5s"),
+              "delta_60s": book.get("delta_60s"),
+              "size_pulled": book.get("size_pulled"),
+@@ -2550,7 +2526,7 @@
+              "chart_high": book.get("chart_high"),
+              "chart_low": book.get("chart_low"),
+              "yesterday_high": book.get("yesterday_high"),
+-@@ -4343,8 +5811,8 @@
++@@ -4343,8 +5787,8 @@
+                  if show_poc is None and isinstance(book.get("poc"), (int, float)) and not isinstance(book.get("poc"), bool)
+                  else ""
+              ),
+@@ -2561,7 +2537,7 @@
+              "chart_high": book.get("chart_high"),
+              "chart_low": book.get("chart_low"),
+              "yesterday_high": book.get("yesterday_high"),
+-@@ -4366,11 +5834,45 @@
++@@ -4366,11 +5810,45 @@
+          "scalp_auto": scalp_enabled(),
+          "account": _account(host),
+          "research": research,
+@@ -2607,7 +2583,7 @@
+          try:
+              from zeus3.v19.paper_books import update_paper
+          except ImportError:
+-@@ -4387,6 +5889,7 @@
++@@ -4387,6 +5865,7 @@
+          )
+      except Exception:
+          pass
+@@ -2615,7 +2591,7 @@
+      return payload
+  
+  
+-@@ -4402,6 +5905,108 @@
++@@ -4402,6 +5881,108 @@
+      return web.json_response({"ok": True, "on": manage_enabled()})
+  
+  
+@@ -2724,7 +2700,7 @@
+  def ice_enabled() -> bool:
+      try:
+          from zeus3.v19.telegram_alert import ice_enabled as saved
+-@@ -4489,7 +6094,7 @@
++@@ -4489,7 +6070,7 @@
+          return
+      side = str(row.get("side") or "")
+      market = str(row.get("market") or payload.get("market") or "").upper()
+@@ -2733,7 +2709,7 @@
+          return
+      try:
+          multiple = float(row.get("r") or 0)
+-@@ -4500,7 +6105,11 @@
++@@ -4500,7 +6081,11 @@
+          return
+      if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
+          return
+@@ -2746,7 +2722,7 @@
+          return
+      if symbol == "BTCUSD":
+          quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+-@@ -4550,7 +6159,15 @@
++@@ -4550,7 +6135,15 @@
+              "reason": row.get("reason"),
+              "entry": entry,
+              "stop": stop,
+@@ -2762,7 +2738,7 @@
+              "note": "ZEUS SCALP AUTO",
+          })
+      except Exception:
+-@@ -4574,6 +6191,104 @@
++@@ -4574,6 +6167,104 @@
+      return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
+  
+  
+@@ -2867,7 +2843,7 @@
+  async def signals_positions(host: Any, request: web.Request) -> web.Response:
+      """Profit from the broker snapshot already in memory. No chart rebuild."""
+      symbol = str(request.query.get("symbol") or "").upper()
+-@@ -4583,10 +6298,19 @@
++@@ -4583,10 +6274,19 @@
+              for row in _positions(host, name):
+                  row["symbol"] = name
+                  found.append(row)
+@@ -2888,7 +2864,7 @@
+  
+  
+  def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
+-@@ -4608,17 +6332,66 @@
++@@ -4608,17 +6308,66 @@
+      return quick
+  
+  
+@@ -2957,7 +2933,7 @@
+      if view and not scan and isinstance(_VIEW.get(symbol), dict):
+          locked = _LOCK.acquire(timeout=2)
+          if locked:
+-@@ -4644,6 +6417,8 @@
++@@ -4644,6 +6393,8 @@
+          cached = _LAST.get(symbol + "|" + chart)
+          if cached and cached.get("candles"):
+              return web.json_response(cached)
+@@ -2966,7 +2942,7 @@
+          return web.json_response({"ok": False, "message": "Still reading MetaTrader."}, status=503)
+      try:
+          payload = await asyncio.to_thread(_payload, symbol, chart, host, scan)
+-@@ -4657,6 +6432,7 @@
++@@ -4657,6 +6408,7 @@
+      if not scan and payload.get("candles"):
+          _LAST[symbol + "|" + chart] = payload
+          _VIEW[symbol] = payload
+@@ -2974,7 +2950,7 @@
+      try:
+          from zeus3.v19.telegram_alert import announce, start
+  
+-@@ -4695,10 +6471,38 @@
++@@ -4695,10 +6447,38 @@
+          return web.json_response({"ok": False, "message": "bad json"}, status=400)
+      try:
+          research = mark_taken(body if isinstance(body, dict) else {})
+@@ -3013,7 +2989,7 @@
+  _AUTO_HOST: Any = None
+  _AUTO_THREAD: threading.Thread | None = None
+  _AUTO_GUARD = threading.Lock()
+-@@ -4795,22 +6599,1154 @@
++@@ -4795,22 +6575,1154 @@
+      return False
+  
+  
+@@ -3355,8 +3331,7 @@
+ +            ticket = int(item.get("ticket") or 0)
+ +            if ticket <= 0 or not _switch_cancel(host, ticket):
+ +                return True
+-             continue
+--        return row
+++            continue
+ +        return True
+ +    for item in removable:
+ +        ticket = int(item.get("ticket") or 0)
+@@ -3781,7 +3756,8 @@
+ +        try:
+ +            found = int(pos.get("ticket") or 0)
+ +        except (TypeError, ValueError):
+-+            continue
++             continue
++-        return row
+ +        if found == int(ticket) and str(pos.get("working") or "") == "limit":
+ +            return True
+ +    return False
+@@ -4177,7 +4153,7 @@
+      return None
+  
+  
+-@@ -4843,7 +7779,8 @@
++@@ -4843,7 +7755,8 @@
+              continue
+          remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
+          open_risk += float(remembered.get("risk_usd") or risk_usd)
+@@ -4187,7 +4163,7 @@
+      if not chosen_symbols:
+          _auto_say(cfg, "Auto is on. No symbol is selected.")
+          return
+-@@ -4905,22 +7842,72 @@
++@@ -4905,22 +7818,72 @@
+          _auto_say(cfg, "Looking. Nothing new to send.")
+  
+  
+@@ -4268,7 +4244,7 @@
+  
+  
+  def _auto_view(host: Any) -> dict[str, Any]:
+-@@ -5157,7 +8144,9 @@
++@@ -5157,7 +8120,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4278,7 +4254,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5248,7 +8237,9 @@
++@@ -5248,7 +8213,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4288,7 +4264,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5299,7 +8290,9 @@
++@@ -5299,7 +8266,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4298,7 +4274,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5355,7 +8348,7 @@
++@@ -5355,7 +8324,7 @@
+    const acct=state.account||{};
+    document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
+    const rows=state.positions||[];
+@@ -4307,7 +4283,7 @@
+    document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
+  }
+  async function save(armed){
+-@@ -5526,6 +8519,25 @@
++@@ -5526,6 +8495,25 @@
+      return None, None
+  
+  
+@@ -4333,7 +4309,7 @@
+  def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
+      """Close, break even, and the target go through the account that is logged in."""
+      mt5 = _execution_mt5(host)
+-@@ -5599,9 +8611,13 @@
++@@ -5599,9 +8587,13 @@
+              except (TypeError, ValueError):
+                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+              step = float(getattr(info, "volume_step", 0) or 0)
+@@ -4348,7 +4324,7 @@
+          point = float(getattr(info, "point", 0) or 0)
+          spread_points = int(round((ask - bid) / point)) if point > 0 else 0
+          request = {
+-@@ -5698,13 +8714,19 @@
++@@ -5698,13 +8690,19 @@
+              except (TypeError, ValueError):
+                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+              step = 0.01
+@@ -4370,7 +4346,7 @@
+              if lot > volume:
+                  lot = volume
+          request = {
+-@@ -5749,6 +8771,49 @@
++@@ -5749,6 +8747,49 @@
+  
+  def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
+      """Close, partial, and stop edits go out on the account that is logged in."""
+@@ -4420,7 +4396,7 @@
+      live = _manage_live(host, ticket, action, partial, stop, targets)
+      if live is not None:
+          return live
+-@@ -5931,7 +8996,16 @@
++@@ -5931,7 +8972,16 @@
+      comment = str(getattr(result, "comment", "") or "")
+      if ret not in done:
+          return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
+@@ -4438,7 +4414,7 @@
+  
+  
+  async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
+-@@ -5972,6 +9046,9 @@
++@@ -5972,6 +9022,9 @@
+                  "entry": None,
+                  "stop": None,
+                  "target": None,
+diff --git a/zeus_stage0/src/zeus3/v19/backfill_closes.py b/zeus_stage0/src/zeus3/v19/backfill_closes.py
+new file mode 100644
+index 0000000..86af18a
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/backfill_closes.py
+@@ -0,0 +1,127 @@
++"""Fill old CLOSED lines that have no price. A line that already has a price is left as it is.
++
++Run it from the ZEUS folder, with the terminal logged in:
++
++    runtime\\python\\python.exe -m zeus3.v19.backfill_closes
++"""
++
++from __future__ import annotations
++
++import json
++from pathlib import Path
++from typing import Any, Callable
++
++
++def _has_price(row: dict[str, Any]) -> bool:
++    price = row.get("price")
++    if price in (None, ""):
++        return False
++    try:
++        return float(price) > 0
++    except (TypeError, ValueError):
++        return False
++
++
++def backfill_lines(lines: list[str], deals_for: Callable[[int], list[Any] | None]) -> list[str]:
++    """Rewrite CLOSED lines whose price is null. deals_for returns None when that ticket could not be read."""
++    from zeus3.v19.desk_rules import exit_from_deals
++
++    out: list[str] = []
++    for raw in lines:
++        text = raw.strip()
++        if not text:
++            out.append(raw if raw.endswith("\n") else raw)
++            continue
++        try:
++            row = json.loads(text)
++        except json.JSONDecodeError:
++            out.append(text)
++            continue
++        if not isinstance(row, dict) or row.get("event") != "CLOSED" or _has_price(row):
++            out.append(text)
++            continue
++        try:
++            ticket = int(row.get("ticket") or 0)
++        except (TypeError, ValueError):
++            ticket = 0
++        if ticket <= 0:
++            out.append(text)
++            continue
++        deals = deals_for(ticket)
++        if not isinstance(deals, list):
++            out.append(text)
++            continue
++        found = exit_from_deals(deals, ticket)
++        if not found.get("ready") or found.get("price") is None:
++            out.append(text)
++            continue
++        row["price"] = found["price"]
++        row["dollars"] = found.get("dollars")
++        if found.get("fill_price") is not None:
++            row["fill_price"] = found["fill_price"]
++        if found.get("fill_time"):
++            row["fill_time"] = found["fill_time"]
++        if found.get("exit_time"):
++            row["exit_time"] = found["exit_time"]
++        if found.get("kind") and str(row.get("order") or "") in {"", "closed"}:
++            row["order"] = found["kind"]
++        try:
++            entry = float(row.get("entry"))
++            stop_raw = row.get("original_stop")
++            if stop_raw is None:
++                stop_raw = row.get("stop")
++            stop = float(stop_raw)
++            risk = abs(entry - stop)
++            if risk > 0:
++                closed = float(found["price"])
++                reward = closed - entry if str(row.get("side") or "") == "BUY" else entry - closed
++                row["r"] = round(reward / risk, 4)
++        except (TypeError, ValueError):
++            pass
++        out.append(json.dumps(row, default=str))
++    return out
++
++
++def _mt5_deals(ticket: int) -> list[Any] | None:
++    try:
++        import MetaTrader5 as mt5
++    except Exception:
++        return None
++    try:
++        if not mt5.initialize():
++            return None
++    except Exception:
++        return None
++    try:
++        deals = mt5.history_deals_get(position=int(ticket))
++    except Exception:
++        return None
++    if deals is None:
++        return None
++    return list(deals)
++
++
++def backfill_file(path: Path, deals_for: Callable[[int], list[Any] | None] | None = None) -> int:
++    """Returns how many null prices were filled. Existing prices are not written over."""
++    if not path.is_file():
++        return 0
++    lines = path.read_text(encoding="utf-8").splitlines()
++    reader = deals_for or _mt5_deals
++    updated = backfill_lines(lines, reader)
++    filled = 0
++    for before, after in zip(lines, updated):
++        if before != after:
++            filled += 1
++    if filled:
++        path.write_text("\n".join(updated) + ("\n" if updated else ""), encoding="utf-8")
++    return filled
++
++
++def main() -> None:
++    path = Path("signal_live.jsonl")
++    filled = backfill_file(path)
++    print(json.dumps({"file": str(path), "filled": filled}))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/zeus_stage0/src/zeus3/v19/desk_rules.py b/zeus_stage0/src/zeus3/v19/desk_rules.py
+index 334f1f4..46634dc 100644
+--- a/zeus_stage0/src/zeus3/v19/desk_rules.py
++++ b/zeus_stage0/src/zeus3/v19/desk_rules.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++from datetime import datetime, timezone
+ from typing import Any
+ 
+ _PUSH_HELD: dict[str, dict[str, Any]] = {}
+@@ -1449,6 +1450,227 @@ def _ticket_hits(saved: dict[str, Any], bid: float | None, ask: float | None) ->
+     saved["hit"] = hit
+ 
+ 
++CLOSE_WAIT_SECONDS = 600
++
++
++def _deal_field(deal: Any, *names: str) -> Any:
++    for name in names:
++        if isinstance(deal, dict):
++            if name in deal:
++                return deal.get(name)
++            continue
++        if hasattr(deal, name):
++            value = getattr(deal, name)
++            if value is not None:
++                return value
++    return None
++
++
++def _deal_side(deal: Any) -> str:
++    """out is an exit. in is the fill. An entry deal is never an exit."""
++    raw = _deal_field(deal, "entry")
++    if isinstance(raw, str):
++        text = raw.strip().lower()
++        if text in {"out", "out_by", "1"}:
++            return "out"
++        if text in {"in", "0", "inout"}:
++            return "in" if text != "inout" else ""
++        return ""
++    try:
++        number = int(raw)
++    except (TypeError, ValueError):
++        return ""
++    if number == 1:
++        return "out"
++    if number == 0:
++        return "in"
++    return ""
++
++
++def _deal_number(deal: Any, *names: str) -> float | None:
++    value = _deal_field(deal, *names)
++    if isinstance(value, bool) or value is None:
++        return None
++    try:
++        return float(value)
++    except (TypeError, ValueError):
++        return None
++
++
++def _deal_clock(deal: Any) -> str:
++    raw = _deal_field(deal, "time")
++    if raw in (None, ""):
++        raw = _deal_field(deal, "time_msc")
++        try:
++            if raw not in (None, "") and float(raw) > 10_000_000_000:
++                raw = float(raw) / 1000.0
++        except (TypeError, ValueError):
++            raw = None
++    if isinstance(raw, datetime):
++        moment = raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
++        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
++    try:
++        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and float(raw) > 1_000_000_000:
++            return datetime.fromtimestamp(float(raw), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
++    except (TypeError, ValueError, OSError):
++        return ""
++    text = str(raw or "").strip().replace("T", " ").replace("Z", "")
++    if len(text) >= 19:
++        return text[:19]
++    return ""
++
++
++def _deal_kind(deal: Any) -> str | None:
++    try:
++        reason = int(_deal_field(deal, "reason") or -1)
++    except (TypeError, ValueError):
++        reason = -1
++    comment = str(_deal_field(deal, "comment") or "").lower()
++    if reason == 4 or "sl" in comment:
++        return "stop"
++    if reason == 5 or "[tp" in comment or comment.startswith("tp"):
++        return "target"
++    if reason == 3:
++        return "banked"
++    return None
++
++
++def exit_from_deals(deals: list[Any] | None, ticket: int) -> dict[str, Any]:
++    """Exit deals only. Profit, swap, commission, and fees are summed. The price is the volume-weighted average.
++
++    An entry deal is never used as the exit. No exit deal means the history is not ready.
++    """
++    empty = {
++        "price": None,
++        "dollars": None,
++        "kind": None,
++        "ready": False,
++        "exit_count": 0,
++        "fill_price": None,
++        "fill_time": "",
++        "exit_time": "",
++    }
++    try:
++        wanted = int(ticket or 0)
++    except (TypeError, ValueError):
++        return empty
++    if wanted <= 0:
++        return empty
++    exits = []
++    entries = []
++    for deal in deals or []:
++        try:
++            position_id = int(_deal_field(deal, "position_id", "position") or 0)
++        except (TypeError, ValueError):
++            continue
++        if position_id != wanted:
++            continue
++        kind = _deal_side(deal)
++        if kind == "out":
++            exits.append(deal)
++        elif kind == "in":
++            entries.append(deal)
++    if not exits:
++        return empty
++    weighted = 0.0
++    volume = 0.0
++    prices: list[float] = []
++    dollars = 0.0
++    last = None
++    last_clock = ""
++    for deal in exits:
++        price = _deal_number(deal, "price")
++        size = _deal_number(deal, "volume")
++        if price is not None and price > 0:
++            prices.append(price)
++            if size is not None and size > 0:
++                weighted += price * size
++                volume += size
++        for name in ("profit", "swap", "commission", "fee", "fees"):
++            part = _deal_number(deal, name)
++            if part is not None:
++                dollars += part
++        clock = _deal_clock(deal)
++        if clock >= last_clock:
++            last_clock = clock
++            last = deal
++    if volume > 0:
++        exit_price = weighted / volume
++    elif prices:
++        exit_price = sum(prices) / len(prices)
++    else:
++        return empty
++    fill_weighted = 0.0
++    fill_volume = 0.0
++    fill_prices: list[float] = []
++    fill_time = ""
++    for deal in entries:
++        price = _deal_number(deal, "price")
++        size = _deal_number(deal, "volume")
++        if price is not None and price > 0:
++            fill_prices.append(price)
++            if size is not None and size > 0:
++                fill_weighted += price * size
++                fill_volume += size
++        clock = _deal_clock(deal)
++        if clock and (not fill_time or clock < fill_time):
++            fill_time = clock
++    fill_price = None
++    if fill_volume > 0:
++        fill_price = fill_weighted / fill_volume
++    elif fill_prices:
++        fill_price = sum(fill_prices) / len(fill_prices)
++    return {
++        "price": exit_price,
++        "dollars": round(dollars, 2),
++        "kind": _deal_kind(last) if last is not None else None,
++        "ready": True,
++        "exit_count": len(exits),
++        "fill_price": None if fill_price is None else float(fill_price),
++        "fill_time": fill_time,
++        "exit_time": last_clock,
++    }
++
++
++def trade_context(row: dict[str, Any] | None, moment: datetime | None = None) -> dict[str, str]:
++    """Trend, alignment, session, and book at this moment. Empty when that fact is not known. Nothing is blocked on it."""
++    source = row if isinstance(row, dict) else {}
++    trend = str(source.get("trend") or source.get("market") or "").strip().upper()
++    if trend not in {"BULLISH", "BEARISH", "RANGE"}:
++        trend = ""
++    side = str(source.get("side") or "")
++    align = "unknown"
++    if trend and side in {"BUY", "SELL"}:
++        try:
++            from zeus3.v19.manager_book import alignment
++
++            word = alignment(side, trend)
++        except Exception:
++            word = "unknown"
++        align = {"with": "with", "counter": "against"}.get(word, "unknown")
++    session = str(source.get("session") or "").strip()
++    if not session:
++        try:
++            from zeus3.v19.session_clock import operational_session_key
++
++            session = operational_session_key(moment or datetime.now(timezone.utc)) or ""
++        except Exception:
++            session = ""
++    book = str(source.get("book") or "").strip().lower()
++    if book not in {"defend", "against", "missing", "hitting", "quiet", "turned", "pushing"}:
++        book = ""
++    return {"trend": trend, "alignment": align, "session": session, "book": book}
++
++
++def _stamp_age(start: str, now: str) -> float | None:
++    try:
++        opened = datetime.strptime(str(start), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
++        current = datetime.strptime(str(now), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
++    except (TypeError, ValueError):
++        return None
++    return (current - opened).total_seconds()
++
++
+ def _close_kind(saved: dict[str, Any], info: dict[str, Any]) -> str:
+     kind = str(info.get("kind") or "")
+     if kind in {"stop", "target", "banked", "cancelled"}:
+@@ -1487,7 +1709,10 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+     which = _which(len(hit), total)
+     try:
+         entry = float(saved.get("entry"))
+-        stop = float(saved.get("stop"))
++        stop_raw = saved.get("original_stop")
++        if stop_raw is None:
++            stop_raw = saved.get("stop")
++        stop = float(stop_raw)
+         risk = abs(entry - stop)
+     except (TypeError, ValueError):
+         entry = None
+@@ -1498,7 +1723,7 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+         if entry is not None and risk > 0 and price is not None:
+             closed = float(price)
+             reward = closed - entry if str(saved.get("side") or "") == "BUY" else entry - closed
+-            result_r = round(reward / risk, 2)
++            result_r = round(reward / risk, 4)
+     except (TypeError, ValueError):
+         result_r = None
+     favor = saved.get("favor")
+@@ -1526,7 +1751,9 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+         except (TypeError, ValueError):
+             favor_dollars = None
+     against = _against_text(adverse, adverse_r)
+-    if kind == "cancelled":
++    if info.get("gave_up"):
++        note = "history not ready after retries"
++    elif kind == "cancelled":
+         note = "The limit was cancelled. It was not a fill."
+     elif kind == "stop" and not hit and favor is None:
+         note = "Stop. No target. How far it went was not measured. " + against
+@@ -1551,13 +1778,14 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+     line = {
+         "event": "CLOSED",
+         "order": kind,
+-        "fill": True,
++        "fill": False if kind == "cancelled" else True,
+         "symbol": saved.get("symbol"),
+         "at": now,
+         "chart": saved.get("chart"),
+         "side": saved.get("side"),
+         "entry": saved.get("entry"),
+         "stop": saved.get("stop"),
++        "original_stop": saved.get("original_stop") if saved.get("original_stop") is not None else saved.get("stop"),
+         "ticket": saved.get("ticket"),
+         "lot": saved.get("lot"),
+         "which": which,
+@@ -1566,11 +1794,15 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
+         "price": price,
+         "dollars": info.get("dollars"),
+         "r": result_r,
++        "fill_time": info.get("fill_time") or "",
++        "fill_price": info.get("fill_price"),
++        "exit_time": info.get("exit_time") or "",
+         "favor": favor,
+         "favor_r": favor_r,
+         "adverse": adverse,
+         "adverse_r": adverse_r,
+         "broker_read": bool(info.get("broker_read")),
++        "context": trade_context(saved),
+         "note": note,
+     }
+     if kind == "stop" and favor is not None:
+@@ -1629,6 +1861,24 @@ def note_tickets(symbol: str, positions: list[dict[str, Any]], bid: float | None
+                 found = None
+             if isinstance(found, dict):
+                 info = found
++        ready = bool(info.get("ready"))
++        limit_gone = str(saved.get("working") or "") == "limit" and info.get("broker_read") is True and not ready
++        if limit_gone:
++            info = dict(info)
++            info["kind"] = "cancelled"
++            info["ready"] = True
++            info["price"] = None
++            ready = True
++        if not ready:
++            since = str(saved.get("close_since") or now)
++            saved["close_since"] = since
++            age = _stamp_age(since, now)
++            if age is None or age < CLOSE_WAIT_SECONDS:
++                continue
++            info = dict(info)
++            info["gave_up"] = True
++            info["price"] = None
++            info["ready"] = True
+         _write_close(saved, info, now)
+         saved["closed"] = True
+     if changed:
+diff --git a/zeus_stage0/src/zeus3/v19/manager_book.py b/zeus_stage0/src/zeus3/v19/manager_book.py
+index ab51729..2b2f75f 100644
+--- a/zeus_stage0/src/zeus3/v19/manager_book.py
++++ b/zeus_stage0/src/zeus3/v19/manager_book.py
+@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
+ STATS = Path("manager_flow_stats.json")
+ OUTCOMES = Path("manager_outcomes.json")
+ OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-VERSION = "2026.12.31-stage0b"
++VERSION = "2026.12.31-stage1"
+ TREND_SOURCE = "M15"
+ MANAGER_MODE = "shadow"
+ CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/src/zeus3/v19/signals_engine.py b/zeus_stage0/src/zeus3/v19/signals_engine.py
+index f08c580..0549360 100644
+--- a/zeus_stage0/src/zeus3/v19/signals_engine.py
++++ b/zeus_stage0/src/zeus3/v19/signals_engine.py
+@@ -359,14 +359,70 @@ def _bar_clock(bar: dict[str, Any]) -> str:
+ 
+ def _when(stamp: str) -> datetime | None:
+     try:
+-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+-    except ValueError:
++        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
++    except (TypeError, ValueError):
+         return None
+     if parsed.tzinfo is None:
+         parsed = parsed.replace(tzinfo=timezone.utc)
+     return parsed.astimezone(timezone.utc)
+ 
+ 
++def _moment(value: Any) -> datetime | None:
++    """A clock time. Dates are parsed. They are not compared as text."""
++    if isinstance(value, datetime):
++        parsed = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
++        return parsed.astimezone(timezone.utc)
++    if isinstance(value, (int, float)) and not isinstance(value, bool):
++        raw = float(value)
++        if raw > 10_000_000_000:
++            raw /= 1000.0
++        if raw <= 0:
++            return None
++        try:
++            return datetime.fromtimestamp(raw, timezone.utc)
++        except (OSError, OverflowError, ValueError):
++            return None
++    text = str(value or "").strip()
++    if not text:
++        return None
++    if text.isdigit():
++        return _moment(int(text))
++    return _when(text)
++
++
++def _fill_moment(row: dict[str, Any]) -> datetime | None:
++    """The fill, not the signal. The bar that contains the fill is the first bar that counts."""
++    for key in ("filled_at", "fill_time", "opened", "time", "at"):
++        found = _moment(row.get(key))
++        if found is not None:
++            return found
++    return None
++
++
++def _bars_from_fill(row: dict[str, Any], bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    fill = _fill_moment(row)
++    stamped: list[tuple[datetime, dict[str, Any]]] = []
++    for bar in bars or []:
++        if not isinstance(bar, dict):
++            continue
++        stamp = _moment(bar.get("time"))
++        if stamp is None:
++            continue
++        stamped.append((stamp, bar))
++    stamped.sort(key=lambda item: item[0])
++    if not stamped:
++        return []
++    if fill is None or stamped[0][0] > fill:
++        return [bar for _, bar in stamped]
++    start = 0
++    for index, (stamp, _bar) in enumerate(stamped):
++        if stamp <= fill:
++            start = index
++        else:
++            break
++    return [bar for _, bar in stamped[start:]]
++
++
+ def swings(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+     """A swing is confirmed only after two bars on each side."""
+     found: list[dict[str, Any]] = []
+@@ -5998,91 +6054,210 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
+     }
+ 
+ 
+-def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
+-    """One line per wick. Not a line on every tick. The result is written when the target or the stop prints."""
++def _sweep_targets(row: dict[str, Any]) -> list[float]:
++    found: list[float] = []
++    for price in list(row.get("targets") or []) + [row.get("target")]:
++        try:
++            number = float(price)
++        except (TypeError, ValueError):
++            continue
++        if number > 0 and number not in found:
++            found.append(number)
++    return found
++
++
++def _sweep_px(row: dict[str, Any]) -> float | None:
++    for key in ("level", "entry"):
++        try:
++            number = float(row.get(key))
++        except (TypeError, ValueError):
++            continue
++        if number > 0:
++            return round(number, 5)
++    return None
++
++
++def _sweep_ticket(state: dict[str, Any], symbol: str, side: str, row: dict[str, Any]) -> int | None:
++    for key in ("ticket", "open_ticket"):
++        try:
++            number = int(row.get(key) or 0)
++        except (TypeError, ValueError):
++            number = 0
++        if number > 0:
++            return number
++    for taken in (state.get("taken_open") or {}).values():
++        if not isinstance(taken, dict):
++            continue
++        if taken.get("symbol") == symbol and str(taken.get("chart") or "") == "SWEEP" and str(taken.get("side") or "") == side:
++            try:
++                number = int(taken.get("ticket") or 0)
++            except (TypeError, ValueError):
++                number = 0
++            if number > 0:
++                return number
++    try:
++        from zeus3.v19.desk_rules import _load_tickets
++
++        for saved in _load_tickets().values():
++            if not isinstance(saved, dict):
++                continue
++            if str(saved.get("symbol") or "") == symbol and str(saved.get("chart") or "") == "SWEEP" and str(saved.get("side") or "") == side:
++                try:
++                    number = int(saved.get("ticket") or 0)
++                except (TypeError, ValueError):
++                    number = 0
++                if number > 0:
++                    return number
++    except Exception:
++        return None
++    return None
++
++
++def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]], now: datetime | None = None) -> None:
++    """One setup, frozen at first sight. Bars before that clock are not measured. A finished setup is not written again."""
+     if symbol not in PAIRS:
+         return
+     state = _load_state()
+     open_rows: dict[str, dict[str, Any]] = state.setdefault("sweep_open", {})
+-    armed = False
++    finished = state.setdefault("sweep_finished", [])
++    if not isinstance(finished, list):
++        finished = []
++        state["sweep_finished"] = finished
++    moment = now or datetime.now(timezone.utc)
++    if moment.tzinfo is None:
++        moment = moment.replace(tzinfo=timezone.utc)
++    stamp = moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+     if isinstance(row, dict) and row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
+-        try:
+-            step = float(PIP.get(symbol, 0.0) or 0.0) or 1e-8
+-            wick_key = round(round(float(row["entry"]) / step) * step, 8)
+-        except (TypeError, ValueError):
+-            wick_key = row.get("entry")
+-        for taken in (state.get("taken_open") or {}).values():
+-            if (
+-                isinstance(taken, dict)
+-                and taken.get("symbol") == symbol
+-                and str(taken.get("chart") or "") == "SWEEP"
+-                and str(taken.get("side") or "") == str(row.get("side") or "")
+-            ):
+-                armed = True
+-                break
+-        key = "|".join((symbol, str(row.get("side")), str(row.get("zone")), str(wick_key)))
+-        if key not in open_rows:
+-            open_rows[key] = {
+-                "symbol": symbol,
+-                "side": row.get("side"),
+-                "level": row.get("level"),
+-                "zone": row.get("zone"),
+-                "entry": row.get("entry"),
+-                "stop": row.get("stop"),
+-                "target": row.get("target"),
+-                "r": row.get("r"),
+-                "window": row.get("sweep_window"),
+-                "button": bool(row.get("button")),
+-                "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
+-                "armed": armed,
+-                "time": row.get("time"),
+-                "mfe": 0.0,
+-                "target_hit": False,
+-                "stop_hit": False,
+-            }
+-            _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
+-            if len(open_rows) > 80:
+-                oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("time") or ""))[:20]
+-                for item in oldest:
+-                    open_rows.pop(item, None)
+-        else:
+-            saved_now = open_rows[key]
+-            saved_now["button"] = bool(row.get("button"))
+-            saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
+-            saved_now["armed"] = bool(saved_now.get("armed") or armed)
+-            saved_now["target"] = row.get("target")
+-            saved_now["r"] = row.get("r")
+-            saved_now["stop"] = row.get("stop")
++        side = str(row.get("side") or "")
++        swing = _sweep_px(row)
++        if swing is not None and side in {"BUY", "SELL"}:
++            key = "|".join((symbol, side, str(swing)))
++            ticket = _sweep_ticket(state, symbol, side, row)
++            if key in finished:
++                pass
++            elif key not in open_rows:
++                targets = _sweep_targets(row)
++                try:
++                    entry = float(row.get("entry"))
++                    stop = float(row.get("stop"))
++                except (TypeError, ValueError):
++                    entry = None
++                    stop = None
++                if entry is not None and stop is not None and entry > 0 and stop > 0:
++                    armed = False
++                    for taken in (state.get("taken_open") or {}).values():
++                        if (
++                            isinstance(taken, dict)
++                            and taken.get("symbol") == symbol
++                            and str(taken.get("chart") or "") == "SWEEP"
++                            and str(taken.get("side") or "") == side
++                        ):
++                            armed = True
++                            break
++                    open_rows[key] = {
++                        "id": key,
++                        "symbol": symbol,
++                        "side": side,
++                        "level": swing,
++                        "zone": row.get("zone"),
++                        "entry": entry,
++                        "stop": stop,
++                        "target": targets[0] if targets else None,
++                        "targets": targets,
++                        "r": row.get("r"),
++                        "window": row.get("sweep_window"),
++                        "button": bool(row.get("button")),
++                        "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
++                        "armed": armed,
++                        "time": stamp,
++                        "at": stamp,
++                        "ticket": ticket,
++                        "mfe": 0.0,
++                        "mae": 0.0,
++                        "mfe_r": None,
++                        "mae_r": None,
++                        "target_hit": False,
++                        "stop_hit": False,
++                    }
++                    _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
++                    if len(open_rows) > 80:
++                        oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("at") or ""))[:20]
++                        for item in oldest:
++                            if item != key:
++                                open_rows.pop(item, None)
++            else:
++                saved_now = open_rows[key]
++                saved_now["button"] = bool(row.get("button"))
++                saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
++                saved_now["armed"] = bool(saved_now.get("armed"))
++                if ticket:
++                    saved_now["ticket"] = ticket
+     done = []
+     for key, saved in open_rows.items():
+-        if saved.get("symbol") != symbol:
++        if saved.get("symbol") != symbol or key in finished or saved.get("done"):
+             continue
+         try:
+             entry = float(saved["entry"])
+             stop = float(saved["stop"])
+-            target = float(saved["target"]) if saved.get("target") is not None else None
+         except (TypeError, ValueError):
+             continue
++        target = None
++        try:
++            if saved.get("target") is not None:
++                target = float(saved["target"])
++        except (TypeError, ValueError):
++            target = None
+         side = str(saved.get("side") or "")
+-        furthest = float(saved.get("mfe") or 0.0)
++        seen = _moment(saved.get("at") or saved.get("time"))
++        risk = abs(entry - stop)
++        mfe = 0.0
++        mae = 0.0
++        which = ""
++        ordered: list[tuple[datetime, dict[str, Any]]] = []
+         for bar in bars or []:
+-            if str(_time(bar) or "") < str(saved.get("time") or ""):
++            if not isinstance(bar, dict):
+                 continue
+-            high = _num(bar, "high")
+-            low = _num(bar, "low")
+-            reached = high - entry if side == "BUY" else entry - low
+-            if reached > furthest:
+-                furthest = reached
+-            if target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target)):
+-                saved["target_hit"] = True
+-            if (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop):
++            bar_time = _moment(bar.get("time"))
++            if bar_time is None:
++                continue
++            ordered.append((bar_time, bar))
++        ordered.sort(key=lambda item: item[0])
++        for bar_time, bar in ordered:
++            if seen is None or bar_time <= seen:
++                continue
++            try:
++                high = float(bar["high"])
++                low = float(bar["low"])
++            except (TypeError, ValueError, KeyError):
++                continue
++            favorable = high - entry if side == "BUY" else entry - low
++            adverse = entry - low if side == "BUY" else high - entry
++            mfe = max(mfe, favorable)
++            mae = max(mae, adverse)
++            stop_hit = (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop)
++            target_hit = target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target))
++            if stop_hit:
++                which = "stop"
+                 saved["stop_hit"] = True
+-        saved["mfe"] = round(furthest, 5)
+-        if saved.get("target_hit") or saved.get("stop_hit"):
+-            _append({"event": "SWEEP_DONE", **saved})
+-            done.append(key)
++                break
++            if target_hit:
++                which = "target"
++                saved["target_hit"] = True
++                break
++        saved["mfe"] = round(mfe, 5)
++        saved["mae"] = round(mae, 5)
++        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
++        saved["mae_r"] = None if risk <= 0 else round(mae / risk, 4)
++        if not which:
++            continue
++        saved["which"] = which
++        saved["done"] = True
++        finished.append(key)
++        _append({"event": "SWEEP_DONE", **saved})
++        done.append(key)
+     for key in done:
+         open_rows.pop(key, None)
++    state["sweep_finished"] = finished[-500:]
+     _save_state(state)
+ 
+ 
+@@ -7132,6 +7307,12 @@ def note_placed(row: dict[str, Any]) -> None:
+         "delta_60s": row.get("delta_60s"),
+         "note": note,
+     }
++    try:
++        from zeus3.v19.desk_rules import trade_context
++
++        sent["context"] = trade_context({"side": row.get("side"), "market": market, "trend": trend, "session": row.get("session"), "book": row.get("book")})
++    except Exception:
++        sent["context"] = {"trend": "", "alignment": "unknown", "session": "", "book": ""}
+     if ticket_id <= 0:
+         note_live(dict(sent, event="ZERO", why="The send came back with ticket 0. It was not stored."))
+         try:
+@@ -7301,7 +7482,7 @@ def _empty_bucket() -> dict[str, int]:
+ 
+ def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
+     """How far a trade went before the stop or the first target. A print after the stop is not green."""
+-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
++    later = _bars_from_fill(row, bars)
+     try:
+         entry = float(row["entry"])
+         stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
+@@ -7396,7 +7577,7 @@ def _track_dip(state: dict[str, Any], symbol: str, bid: float | None, ask: float
+ 
+ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
+     """The first target is the winner. A bar that also hits the stop is both, not a win."""
+-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
++    later = _bars_from_fill(row, bars)
+     entry = float(row["entry"])
+     stop = float(row["stop"])
+     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
+@@ -7442,6 +7623,15 @@ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float,
+     return result, be_result, round(mfe, 5), hit
+ 
+ 
++def _booked_r(result: str, planned: float | None) -> float | None:
++    """The exit R only. A trade that touches 1R and then hits the stop is -1R. The touch is the MFE, not the result."""
++    if result == "WIN" and planned is not None:
++        return planned
++    if result in {"LOSS", "BOTH"}:
++        return -1.0
++    return None
++
++
+ def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
+     bucket["open"] = max(0, int(bucket.get("open") or 0) - 1)
+     if result == "WIN":
+@@ -7512,14 +7702,7 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
+         except (TypeError, ValueError):
+             planned_r = None
+         reached = bool(extremes.get("reached_1r"))
+-        if result == "WIN" and planned_r is not None:
+-            booked_r = planned_r
+-        elif result == "LOSS" and reached:
+-            booked_r = 1.0
+-        elif result == "LOSS":
+-            booked_r = -1.0
+-        else:
+-            booked_r = None
++        booked_r = _booked_r(result, planned_r)
+         _append({
+             "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
+             "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
+@@ -8104,6 +8287,198 @@ def scan_watch(state: dict[str, Any], symbol: str, bid: float | None, ask: float
+             plan["done"] = True
+ 
+ 
++PAPER_LOG = Path("signal_paper.jsonl")
++PAPER_EXPIRE_HOURS = 24
++
++
++def _paper_write(row: dict[str, Any]) -> None:
++    with PAPER_LOG.open("a", encoding="utf-8") as handle:
++        handle.write(json.dumps(row, default=str) + "\n")
++
++
++def _paper_key(symbol: str, row: dict[str, Any], entry: float, stop: float, target: float) -> str:
++    return "|".join((
++        symbol,
++        str(row.get("chart") or ""),
++        str(row.get("side") or ""),
++        str(round(entry, 5)),
++        str(round(stop, 5)),
++        str(round(target, 5)),
++    ))
++
++
++def _paper_hit(side: str, entry: float, stop: float, target: float, bar: dict[str, Any], spread: float) -> tuple[str, float, float]:
++    """Bars are bid. A sell is closed on the ask, so the spread is in the exit. Stop wins a shared bar."""
++    high = float(bar["high"])
++    low = float(bar["low"])
++    if side == "BUY":
++        favor = high - entry
++        if low <= stop:
++            return "stop", stop, favor
++        if high >= target:
++            return "target", target, favor
++        return "", 0.0, favor
++    favor = entry - (low + spread)
++    if high + spread >= stop:
++        return "stop", stop, favor
++    if low + spread <= target:
++        return "target", target, favor
++    return "", 0.0, favor
++
++
++def note_paper(
++    symbol: str,
++    rows: list[dict[str, Any]],
++    bars: list[dict[str, Any]],
++    bid: float | None = None,
++    ask: float | None = None,
++    now: str = "",
++    book: dict[str, Any] | None = None,
++) -> None:
++    """One paper trade per ready row. A new price is a new paper trade. The old one keeps its own levels.
++
++    This is not log_desk and not the state-tape shadow. Those do not score a fill, a spread, and an expiry.
++    Results are written to signal_paper.jsonl. Real CLOSED lines stay in signal_live.jsonl.
++    """
++    if symbol not in PAIRS:
++        return
++    state = _load_state()
++    open_rows: dict[str, dict[str, Any]] = state.setdefault("paper_open", {})
++    done_keys = state.setdefault("paper_done", [])
++    if not isinstance(done_keys, list):
++        done_keys = []
++        state["paper_done"] = done_keys
++    moment = _moment(now) or datetime.now(timezone.utc)
++    stamp = moment.strftime("%Y-%m-%d %H:%M:%S")
++    spread = 0.0
++    try:
++        if bid is not None and ask is not None:
++            spread = abs(float(ask) - float(bid))
++    except (TypeError, ValueError):
++        spread = 0.0
++    for row in rows or []:
++        if not isinstance(row, dict) or row.get("button") is not True:
++            continue
++        side = str(row.get("side") or "")
++        if side not in {"BUY", "SELL"}:
++            continue
++        try:
++            entry = float(row.get("entry"))
++            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
++        except (TypeError, ValueError):
++            continue
++        targets = _sweep_targets(row)
++        if not targets or entry <= 0 or stop <= 0 or entry == stop:
++            continue
++        target = targets[0]
++        key = _paper_key(symbol, row, entry, stop, target)
++        if key in open_rows or key in done_keys:
++            continue
++        from zeus3.v19.desk_rules import trade_context
++
++        context = trade_context({**row, "side": side, "book": (book or {}).get("state") if isinstance(book, dict) else row.get("book")}, moment)
++        stored = {
++            "id": key,
++            "symbol": symbol,
++            "chart": row.get("chart") or "",
++            "side": side,
++            "entry": entry,
++            "stop": stop,
++            "target": target,
++            "targets": targets,
++            "at": stamp,
++            "spread": spread,
++            "mfe": 0.0,
++            "context": context,
++        }
++        open_rows[key] = stored
++        _paper_write({"event": "PAPER_OPEN", **stored, "note": "Paper. Filled at the signal price. Not a broker order."})
++    finished = []
++    for key, saved in list(open_rows.items()):
++        if str(saved.get("symbol") or "") != symbol:
++            continue
++        try:
++            entry = float(saved["entry"])
++            stop = float(saved["stop"])
++            target = float(saved["target"])
++        except (TypeError, ValueError):
++            continue
++        side = str(saved.get("side") or "")
++        opened = _moment(saved.get("at"))
++        risk = abs(entry - stop)
++        use_spread = float(saved.get("spread") or 0.0)
++        mfe = 0.0
++        which = ""
++        exit_price = None
++        exit_at = ""
++        ordered: list[tuple[datetime, dict[str, Any]]] = []
++        for bar in bars or []:
++            if not isinstance(bar, dict):
++                continue
++            bar_time = _moment(bar.get("time"))
++            if bar_time is None:
++                continue
++            ordered.append((bar_time, bar))
++        ordered.sort(key=lambda item: item[0])
++        start = 0
++        if opened is not None and ordered and ordered[0][0] <= opened:
++            for index, (bar_time, _bar) in enumerate(ordered):
++                if bar_time <= opened:
++                    start = index
++                else:
++                    break
++        for bar_time, bar in ordered[start:]:
++            try:
++                hit, price, favor = _paper_hit(side, entry, stop, target, bar, use_spread)
++            except (TypeError, ValueError, KeyError):
++                continue
++            mfe = max(mfe, favor)
++            if hit:
++                which = hit
++                exit_price = price
++                exit_at = bar_time.strftime("%Y-%m-%d %H:%M:%S")
++                break
++        saved["mfe"] = round(mfe, 5)
++        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
++        if not which and opened is not None and (moment - opened).total_seconds() >= PAPER_EXPIRE_HOURS * 3600:
++            which = "expired"
++            exit_at = stamp
++        if not which:
++            continue
++        result_r = None
++        if which == "stop":
++            result_r = -1.0
++        elif which == "target" and risk > 0 and exit_price is not None:
++            moved = (float(exit_price) - entry) if side == "BUY" else (entry - float(exit_price))
++            result_r = round(moved / risk, 4)
++        line = {
++            "event": "PAPER",
++            "which": which,
++            "symbol": symbol,
++            "chart": saved.get("chart"),
++            "side": side,
++            "entry": entry,
++            "stop": stop,
++            "target": target,
++            "at": exit_at or stamp,
++            "opened": saved.get("at"),
++            "exit_price": exit_price,
++            "r": result_r,
++            "mfe": saved["mfe"],
++            "mfe_r": saved["mfe_r"],
++            "spread": use_spread,
++            "context": saved.get("context") or {},
++            "note": "Paper result. Not a broker close.",
++        }
++        _paper_write(line)
++        done_keys.append(key)
++        finished.append(key)
++    for key in finished:
++        open_rows.pop(key, None)
++    state["paper_done"] = done_keys[-500:]
++    _save_state(state)
++
++
+ def record(
+     symbol: str,
+     rows: list[dict[str, Any]],
+@@ -8146,6 +8521,10 @@ def record(
+         log_desk(state, symbol, rows, book, bid, ask, now)
+     except Exception as exc:
+         log_error = str(exc)
++    try:
++        note_paper(symbol, rows, (bars_by_chart or {}).get("M1") or [], bid, ask, now, book if isinstance(book, dict) else None)
++    except Exception:
++        pass
+     for row in rows:
+         if not row.get("legacy_if_taken"):
+             continue
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+index ea09993..5c9c72d 100644
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -3576,43 +3576,19 @@ def _broker_deals(mt5: Any, ticket: int) -> Any:
+ 
+ 
+ def _close_from_broker(host: Any, ticket: int) -> dict[str, Any] | None:
+-    """The broker's close. No price here means the line does not invent one."""
++    """The broker's close. An entry deal is not an exit. No exit deal means the line waits."""
++    from zeus3.v19.desk_rules import exit_from_deals
++
++    blank = {"price": None, "dollars": None, "kind": None, "broker_read": False, "ready": False, "exit_count": 0, "fill_price": None, "fill_time": "", "exit_time": ""}
+     mt5 = _execution_mt5(host)
+     if mt5 is None or not hasattr(mt5, "history_deals_get"):
+-        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
++        return blank
+     deals = _broker_deals(mt5, ticket)
+     if deals is None:
+-        return {"price": None, "dollars": None, "kind": None, "broker_read": False}
+-    matched = []
+-    for deal in deals:
+-        try:
+-            position_id = int(getattr(deal, "position_id", 0) or getattr(deal, "position", 0) or 0)
+-        except (TypeError, ValueError):
+-            continue
+-        if position_id == int(ticket):
+-            matched.append(deal)
+-    if not matched:
+-        return {"price": None, "dollars": None, "kind": None, "broker_read": True}
+-    out = [deal for deal in matched if int(getattr(deal, "entry", -1) or -1) == 1]
+-    deal = (out or matched)[-1]
+-    try:
+-        price = float(getattr(deal, "price", 0) or 0)
+-    except (TypeError, ValueError):
+-        price = 0.0
+-    try:
+-        dollars = float(getattr(deal, "profit", 0) or 0) + float(getattr(deal, "swap", 0) or 0) + float(getattr(deal, "commission", 0) or 0)
+-    except (TypeError, ValueError):
+-        dollars = None
+-    reason = int(getattr(deal, "reason", -1) or -1)
+-    comment = str(getattr(deal, "comment", "") or "").lower()
+-    kind = None
+-    if reason == 4 or "sl" in comment:
+-        kind = "stop"
+-    elif reason == 5 or "[tp" in comment or comment.startswith("tp"):
+-        kind = "target"
+-    elif reason == 3:
+-        kind = "banked"
+-    return {"price": price if price > 0 else None, "dollars": dollars, "kind": kind, "broker_read": True}
++        return blank
++    found = exit_from_deals(deals, ticket)
++    found["broker_read"] = True
++    return found
+ 
+ 
+ def _positions(host: Any, symbol: str) -> list[dict[str, Any]]:
+diff --git a/zeus_stage0/tests/test_manager_replacement.py b/zeus_stage0/tests/test_manager_replacement.py
+index 0511e96..2a87952 100644
+--- a/zeus_stage0/tests/test_manager_replacement.py
++++ b/zeus_stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage0b" in text
++    assert "2026.12.31-stage1" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/zeus_stage0/tests/test_stage1_logging.py b/zeus_stage0/tests/test_stage1_logging.py
+new file mode 100644
+index 0000000..a71fa3e
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage1_logging.py
+@@ -0,0 +1,292 @@
++"""Stage 1. The log only. Shadow stays shadow."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++import pytest
++
++from zeus3.v19 import signals_engine as engine
++from zeus3.v19.desk_rules import exit_from_deals, note_tickets
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _research(tmp: Path) -> list[dict]:
++    path = tmp / "signal_research_v2.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _ticket(tmp: Path, **extra) -> None:
++    row = {
++        "ticket": 10,
++        "symbol": "XAUUSD",
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "targets": [104],
++        "seen": True,
++        "working": "position",
++        "market": "BULLISH",
++    }
++    row.update(extra)
++    (tmp / "signal_tickets.json").write_text(json.dumps({str(row["ticket"]): row}), encoding="utf-8")
++
++
++def test_no_exit_deals_does_not_write_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++    deals = [{"position_id": 10, "entry": 0, "price": 100, "volume": 1, "time": 1_767_139_200, "profit": 0}]
++    assert exit_from_deals(deals, 10)["ready"] is False
++    assert exit_from_deals(deals, 10)["price"] is None
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": True, "ready": False, "price": None, "exit_count": 0}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    assert _live(tmp_path) == []
++    stored = json.loads((tmp_path / "signal_tickets.json").read_text())["10"]
++    assert stored.get("closed") is not True
++
++
++def test_one_exit_deal_has_price_and_money(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++    deals = [
++        {"position_id": 10, "entry": 0, "price": 100.0, "volume": 1.0, "time": 1_767_139_200, "profit": 0},
++        {"position_id": 10, "entry": 1, "price": 101.5, "volume": 0.2, "time": 1_767_140_000, "profit": 20, "swap": 0, "commission": -1, "fee": -0.5, "reason": 4},
++    ]
++    found = exit_from_deals(deals, 10)
++    assert found["ready"] is True
++    assert found["price"] == pytest.approx(101.5)
++    assert found["dollars"] == pytest.approx(18.5)
++    assert found["fill_price"] == pytest.approx(100)
++    assert found["kind"] == "stop"
++
++    def deal(_ticket: int) -> dict:
++        return {**found, "broker_read": True}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    closed = [row for row in _live(tmp_path) if row.get("event") == "CLOSED"]
++    assert len(closed) == 1
++    assert closed[0]["price"] == pytest.approx(101.5)
++    assert closed[0]["dollars"] == pytest.approx(18.5)
++    assert closed[0]["r"] == pytest.approx(0.75)
++    assert closed[0]["fill_price"] == pytest.approx(100)
++    assert closed[0]["fill_time"]
++    assert closed[0]["exit_time"]
++    assert closed[0]["context"]["trend"] == "BULLISH"
++    assert closed[0]["context"]["alignment"] == "with"
++
++
++def test_two_partials_are_weighted_and_summed() -> None:
++    deals = [
++        {"position_id": 10, "entry": 1, "price": 100.0, "volume": 1.0, "profit": 10, "swap": 1, "commission": -2, "fee": -0.5},
++        {"position_id": 10, "entry": 1, "price": 110.0, "volume": 1.0, "profit": 4, "swap": 0, "commission": -1, "fee": 0},
++        {"position_id": 11, "entry": 1, "price": 1.0, "volume": 9.0, "profit": 999},
++    ]
++    found = exit_from_deals(deals, 10)
++    assert found["price"] == pytest.approx(105)
++    assert found["dollars"] == pytest.approx(11.5)
++    assert found["exit_count"] == 2
++
++
++def test_entry_deal_alone_is_never_the_exit() -> None:
++    deals = [{"position_id": 10, "entry": 0, "price": 3550.0, "volume": 1, "profit": 0, "reason": 0}]
++    found = exit_from_deals(deals, 10)
++    assert found["ready"] is False
++    assert found["price"] is None
++
++
++def test_cancelled_limit_is_not_a_fill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path, working="limit")
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": True, "ready": False, "price": None, "exit_count": 0}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    closed = _live(tmp_path)[-1]
++    assert closed["order"] == "cancelled"
++    assert closed["fill"] is False
++
++
++def test_history_gives_up_after_ten_minutes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _ticket(tmp_path)
++
++    def deal(_ticket: int) -> dict:
++        return {"broker_read": False, "ready": False, "price": None}
++
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:00")
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:00:02")
++    assert _live(tmp_path) == []
++    note_tickets("XAUUSD", [], None, None, deal, "2026-12-31 00:10:02")
++    closed = _live(tmp_path)[-1]
++    assert closed["event"] == "CLOSED"
++    assert closed["price"] is None
++    assert closed["note"] == "history not ready after retries"
++
++
++def test_backfill_fills_a_null_and_leaves_a_price(tmp_path: Path) -> None:
++    from zeus3.v19.backfill_closes import backfill_lines
++
++    deals = [{"position_id": 10, "entry": 1, "price": 104.0, "volume": 1, "profit": 8, "commission": -1, "time": 1_767_140_000}]
++    lines = [
++        json.dumps({"event": "CLOSED", "ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98, "original_stop": 98, "price": None}),
++        json.dumps({"event": "CLOSED", "ticket": 11, "price": 50, "r": 1}),
++    ]
++    updated = [json.loads(line) for line in backfill_lines(lines, lambda ticket: deals if ticket == 10 else [])]
++    assert updated[0]["price"] == pytest.approx(104)
++    assert updated[0]["dollars"] == pytest.approx(7)
++    assert updated[0]["r"] == pytest.approx(2)
++    assert updated[1]["price"] == 50
++    assert updated[1]["r"] == 1
++
++
++def test_close_reader_does_not_fall_back_to_the_entry() -> None:
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    body = source[source.index("def _close_from_broker"):source.index("def _positions")]
++    assert "(out or matched)" not in body
++    assert "exit_from_deals" in body
++
++
++def _sweep_row(**extra) -> dict:
++    row = {
++        "chart": "SWEEP",
++        "side": "BUY",
++        "level": 100,
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104, 108],
++        "time": "",
++        "button": True,
++        "ticket": 77,
++        "market": "BULLISH",
++    }
++    row.update(extra)
++    return row
++
++
++def test_sweep_freezes_levels_and_ignores_bars_before_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    engine.note_sweep("XAUUSD", _sweep_row(), [
++        {"time": "2026-12-31T01:00:00Z", "high": 90, "low": 90},
++    ], when)
++    saved = json.loads((tmp_path / "signal_research_state_v2.json").read_text())["sweep_open"]
++    key = "XAUUSD|BUY|100.0"
++    assert saved[key]["at"] == "2026-12-31 02:00:00"
++    assert saved[key]["time"] == "2026-12-31 02:00:00"
++    assert saved[key]["stop"] == 98
++    assert saved[key]["ticket"] == 77
++    assert saved[key]["stop_hit"] is False
++    engine.note_sweep("XAUUSD", _sweep_row(stop=90, target=120, targets=[120]), [], when + timedelta(minutes=5))
++    saved = json.loads((tmp_path / "signal_research_state_v2.json").read_text())["sweep_open"]
++    assert saved[key]["stop"] == 98
++    assert saved[key]["target"] == 104
++    done = [row for row in _research(tmp_path) if row.get("event") == "SWEEP_DONE"]
++    assert done == []
++
++
++def test_sweep_same_bar_stop_is_not_logged_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    bar = {"time": "2026-12-31 02:01:00", "high": 105, "low": 97}
++    engine.note_sweep("XAUUSD", _sweep_row(), [bar], when)
++    engine.note_sweep("XAUUSD", _sweep_row(), [bar], when + timedelta(minutes=2))
++    done = [row for row in _research(tmp_path) if row.get("event") == "SWEEP_DONE"]
++    assert len(done) == 1
++    assert done[0]["which"] == "stop"
++    assert done[0]["at"] == "2026-12-31 02:00:00"
++    assert done[0]["mfe_r"] >= 1
++    assert done[0]["stop"] == 98
++
++
++def test_score_uses_the_fill_clock_and_books_the_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    row = {
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "target": 110,
++        "targets": [110],
++        "opened": "2026-12-31 02:00:00",
++        "time": "2026-12-31T00:00:00Z",
++        "r": 5,
++    }
++    bars = [
++        {"time": "2026-12-31T01:00:00Z", "high": 101, "low": 90},
++        {"time": "2026-12-31 02:00:00", "high": 100.2, "low": 99.8},
++        {"time": "2026-12-31 02:10:00", "high": 102.5, "low": 100.2},
++        {"time": "2026-12-31 02:20:00", "high": 101, "low": 97},
++    ]
++    result, _be, _mfe, _hit = engine._score_path(row, bars, 2.0, "XAUUSD")
++    extremes = engine._path_extremes(row, bars)
++    assert result == "LOSS"
++    assert extremes["mfe_r"] >= 1
++    assert engine._booked_r(result, 5) == -1.0
++    assert engine._booked_r("WIN", 1.5) == 1.5
++
++
++def test_paper_starts_once_and_a_replaced_row_does_not_kill_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    ready = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 104, "targets": [104], "market": "BULLISH"}
++    engine.note_paper("XAUUSD", [ready], [], 100.0, 100.2, "2026-12-31 02:00:00")
++    engine.note_paper("XAUUSD", [ready], [], 100.0, 100.2, "2026-12-31 02:01:00")
++    opened = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines()]
++    assert len([row for row in opened if row.get("event") == "PAPER_OPEN"]) == 1
++    state = json.loads((tmp_path / "signal_research_state_v2.json").read_text())
++    first = "XAUUSD|UNFINISHED|BUY|100.0|98.0|104.0"
++    assert first in state["paper_open"]
++    replaced = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 101, "stop": 99, "target": 105, "targets": [105], "market": "BULLISH"}
++    engine.note_paper("XAUUSD", [replaced], [], 100.0, 100.2, "2026-12-31 02:02:00")
++    state = json.loads((tmp_path / "signal_research_state_v2.json").read_text())
++    assert first in state["paper_open"]
++    assert "XAUUSD|UNFINISHED|BUY|101.0|99.0|105.0" in state["paper_open"]
++    assert not (tmp_path / "signal_live.jsonl").exists()
++
++
++def test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    ready = {"chart": "UNFINISHED", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 110, "targets": [110], "market": "BEARISH"}
++    both = [{"time": "2026-12-31 02:01:00", "high": 110, "low": 97}]
++    engine.note_paper("XAUUSD", [ready], both, 100.0, 100.1, "2026-12-31 02:00:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines() if '"PAPER"' in line or '"event": "PAPER"' in line]
++    done = [row for row in paper if row.get("event") == "PAPER"]
++    assert done[-1]["which"] == "stop"
++    assert done[-1]["r"] == -1.0
++    other = {"chart": "PULLBACK", "side": "BUY", "button": True, "entry": 100, "stop": 98, "target": 110, "targets": [110], "market": "BULLISH"}
++    bars = [
++        {"time": "2026-12-31T01:00:00Z", "high": 130, "low": 90},
++        {"time": "2026-12-31 02:00:00", "high": 100.2, "low": 99.8},
++        {"time": "2026-12-31 02:10:00", "high": 102.5, "low": 100.2},
++        {"time": "2026-12-31 02:20:00", "high": 101, "low": 97},
++    ]
++    engine.note_paper("XAUUSD", [other], bars, 100.0, 100.1, "2026-12-31 02:00:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text().splitlines()]
++    last = [row for row in paper if row.get("event") == "PAPER" and row.get("chart") == "PULLBACK"][-1]
++    assert last["r"] == -1.0
++    assert last["mfe_r"] >= 1
++    assert last["context"]["alignment"] in {"with", "against", "unknown"}
++    assert "context" in last
++
++
++def test_manager_mode_stays_shadow() -> None:
++    from zeus3.v19.manager_book import MANAGER_MODE
++
++    assert MANAGER_MODE == "shadow"

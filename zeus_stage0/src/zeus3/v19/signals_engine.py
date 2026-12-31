@@ -359,12 +359,68 @@ def _bar_clock(bar: dict[str, Any]) -> str:
 
 def _when(stamp: str) -> datetime | None:
     try:
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
+        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _moment(value: Any) -> datetime | None:
+    """A clock time. Dates are parsed. They are not compared as text."""
+    if isinstance(value, datetime):
+        parsed = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        raw = float(value)
+        if raw > 10_000_000_000:
+            raw /= 1000.0
+        if raw <= 0:
+            return None
+        try:
+            return datetime.fromtimestamp(raw, timezone.utc)
+        except (OSError, OverflowError, ValueError):
+            return None
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return _moment(int(text))
+    return _when(text)
+
+
+def _fill_moment(row: dict[str, Any]) -> datetime | None:
+    """The fill, not the signal. The bar that contains the fill is the first bar that counts."""
+    for key in ("filled_at", "fill_time", "opened", "time", "at"):
+        found = _moment(row.get(key))
+        if found is not None:
+            return found
+    return None
+
+
+def _bars_from_fill(row: dict[str, Any], bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    fill = _fill_moment(row)
+    stamped: list[tuple[datetime, dict[str, Any]]] = []
+    for bar in bars or []:
+        if not isinstance(bar, dict):
+            continue
+        stamp = _moment(bar.get("time"))
+        if stamp is None:
+            continue
+        stamped.append((stamp, bar))
+    stamped.sort(key=lambda item: item[0])
+    if not stamped:
+        return []
+    if fill is None or stamped[0][0] > fill:
+        return [bar for _, bar in stamped]
+    start = 0
+    for index, (stamp, _bar) in enumerate(stamped):
+        if stamp <= fill:
+            start = index
+        else:
+            break
+    return [bar for _, bar in stamped[start:]]
 
 
 def swings(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -5998,91 +6054,210 @@ def note_dom(symbol: str, row: dict[str, Any] | None, bid: Any, ask: Any, market
     }
 
 
-def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]]) -> None:
-    """One line per wick. Not a line on every tick. The result is written when the target or the stop prints."""
+def _sweep_targets(row: dict[str, Any]) -> list[float]:
+    found: list[float] = []
+    for price in list(row.get("targets") or []) + [row.get("target")]:
+        try:
+            number = float(price)
+        except (TypeError, ValueError):
+            continue
+        if number > 0 and number not in found:
+            found.append(number)
+    return found
+
+
+def _sweep_px(row: dict[str, Any]) -> float | None:
+    for key in ("level", "entry"):
+        try:
+            number = float(row.get(key))
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            return round(number, 5)
+    return None
+
+
+def _sweep_ticket(state: dict[str, Any], symbol: str, side: str, row: dict[str, Any]) -> int | None:
+    for key in ("ticket", "open_ticket"):
+        try:
+            number = int(row.get(key) or 0)
+        except (TypeError, ValueError):
+            number = 0
+        if number > 0:
+            return number
+    for taken in (state.get("taken_open") or {}).values():
+        if not isinstance(taken, dict):
+            continue
+        if taken.get("symbol") == symbol and str(taken.get("chart") or "") == "SWEEP" and str(taken.get("side") or "") == side:
+            try:
+                number = int(taken.get("ticket") or 0)
+            except (TypeError, ValueError):
+                number = 0
+            if number > 0:
+                return number
+    try:
+        from zeus3.v19.desk_rules import _load_tickets
+
+        for saved in _load_tickets().values():
+            if not isinstance(saved, dict):
+                continue
+            if str(saved.get("symbol") or "") == symbol and str(saved.get("chart") or "") == "SWEEP" and str(saved.get("side") or "") == side:
+                try:
+                    number = int(saved.get("ticket") or 0)
+                except (TypeError, ValueError):
+                    number = 0
+                if number > 0:
+                    return number
+    except Exception:
+        return None
+    return None
+
+
+def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any]], now: datetime | None = None) -> None:
+    """One setup, frozen at first sight. Bars before that clock are not measured. A finished setup is not written again."""
     if symbol not in PAIRS:
         return
     state = _load_state()
     open_rows: dict[str, dict[str, Any]] = state.setdefault("sweep_open", {})
-    armed = False
+    finished = state.setdefault("sweep_finished", [])
+    if not isinstance(finished, list):
+        finished = []
+        state["sweep_finished"] = finished
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    stamp = moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     if isinstance(row, dict) and row.get("side") and row.get("entry") is not None and row.get("stop") is not None:
-        try:
-            step = float(PIP.get(symbol, 0.0) or 0.0) or 1e-8
-            wick_key = round(round(float(row["entry"]) / step) * step, 8)
-        except (TypeError, ValueError):
-            wick_key = row.get("entry")
-        for taken in (state.get("taken_open") or {}).values():
-            if (
-                isinstance(taken, dict)
-                and taken.get("symbol") == symbol
-                and str(taken.get("chart") or "") == "SWEEP"
-                and str(taken.get("side") or "") == str(row.get("side") or "")
-            ):
-                armed = True
-                break
-        key = "|".join((symbol, str(row.get("side")), str(row.get("zone")), str(wick_key)))
-        if key not in open_rows:
-            open_rows[key] = {
-                "symbol": symbol,
-                "side": row.get("side"),
-                "level": row.get("level"),
-                "zone": row.get("zone"),
-                "entry": row.get("entry"),
-                "stop": row.get("stop"),
-                "target": row.get("target"),
-                "r": row.get("r"),
-                "window": row.get("sweep_window"),
-                "button": bool(row.get("button")),
-                "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
-                "armed": armed,
-                "time": row.get("time"),
-                "mfe": 0.0,
-                "target_hit": False,
-                "stop_hit": False,
-            }
-            _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
-            if len(open_rows) > 80:
-                oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("time") or ""))[:20]
-                for item in oldest:
-                    open_rows.pop(item, None)
-        else:
-            saved_now = open_rows[key]
-            saved_now["button"] = bool(row.get("button"))
-            saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
-            saved_now["armed"] = bool(saved_now.get("armed") or armed)
-            saved_now["target"] = row.get("target")
-            saved_now["r"] = row.get("r")
-            saved_now["stop"] = row.get("stop")
+        side = str(row.get("side") or "")
+        swing = _sweep_px(row)
+        if swing is not None and side in {"BUY", "SELL"}:
+            key = "|".join((symbol, side, str(swing)))
+            ticket = _sweep_ticket(state, symbol, side, row)
+            if key in finished:
+                pass
+            elif key not in open_rows:
+                targets = _sweep_targets(row)
+                try:
+                    entry = float(row.get("entry"))
+                    stop = float(row.get("stop"))
+                except (TypeError, ValueError):
+                    entry = None
+                    stop = None
+                if entry is not None and stop is not None and entry > 0 and stop > 0:
+                    armed = False
+                    for taken in (state.get("taken_open") or {}).values():
+                        if (
+                            isinstance(taken, dict)
+                            and taken.get("symbol") == symbol
+                            and str(taken.get("chart") or "") == "SWEEP"
+                            and str(taken.get("side") or "") == side
+                        ):
+                            armed = True
+                            break
+                    open_rows[key] = {
+                        "id": key,
+                        "symbol": symbol,
+                        "side": side,
+                        "level": swing,
+                        "zone": row.get("zone"),
+                        "entry": entry,
+                        "stop": stop,
+                        "target": targets[0] if targets else None,
+                        "targets": targets,
+                        "r": row.get("r"),
+                        "window": row.get("sweep_window"),
+                        "button": bool(row.get("button")),
+                        "off": "" if row.get("button") else str(row.get("sweep_off") or ""),
+                        "armed": armed,
+                        "time": stamp,
+                        "at": stamp,
+                        "ticket": ticket,
+                        "mfe": 0.0,
+                        "mae": 0.0,
+                        "mfe_r": None,
+                        "mae_r": None,
+                        "target_hit": False,
+                        "stop_hit": False,
+                    }
+                    _append({"event": "SWEEP", "symbol": symbol, **open_rows[key]})
+                    if len(open_rows) > 80:
+                        oldest = sorted(open_rows, key=lambda item: str(open_rows[item].get("at") or ""))[:20]
+                        for item in oldest:
+                            if item != key:
+                                open_rows.pop(item, None)
+            else:
+                saved_now = open_rows[key]
+                saved_now["button"] = bool(row.get("button"))
+                saved_now["off"] = "" if row.get("button") else str(row.get("sweep_off") or "")
+                saved_now["armed"] = bool(saved_now.get("armed"))
+                if ticket:
+                    saved_now["ticket"] = ticket
     done = []
     for key, saved in open_rows.items():
-        if saved.get("symbol") != symbol:
+        if saved.get("symbol") != symbol or key in finished or saved.get("done"):
             continue
         try:
             entry = float(saved["entry"])
             stop = float(saved["stop"])
-            target = float(saved["target"]) if saved.get("target") is not None else None
         except (TypeError, ValueError):
             continue
+        target = None
+        try:
+            if saved.get("target") is not None:
+                target = float(saved["target"])
+        except (TypeError, ValueError):
+            target = None
         side = str(saved.get("side") or "")
-        furthest = float(saved.get("mfe") or 0.0)
+        seen = _moment(saved.get("at") or saved.get("time"))
+        risk = abs(entry - stop)
+        mfe = 0.0
+        mae = 0.0
+        which = ""
+        ordered: list[tuple[datetime, dict[str, Any]]] = []
         for bar in bars or []:
-            if str(_time(bar) or "") < str(saved.get("time") or ""):
+            if not isinstance(bar, dict):
                 continue
-            high = _num(bar, "high")
-            low = _num(bar, "low")
-            reached = high - entry if side == "BUY" else entry - low
-            if reached > furthest:
-                furthest = reached
-            if target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target)):
-                saved["target_hit"] = True
-            if (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop):
+            bar_time = _moment(bar.get("time"))
+            if bar_time is None:
+                continue
+            ordered.append((bar_time, bar))
+        ordered.sort(key=lambda item: item[0])
+        for bar_time, bar in ordered:
+            if seen is None or bar_time <= seen:
+                continue
+            try:
+                high = float(bar["high"])
+                low = float(bar["low"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            favorable = high - entry if side == "BUY" else entry - low
+            adverse = entry - low if side == "BUY" else high - entry
+            mfe = max(mfe, favorable)
+            mae = max(mae, adverse)
+            stop_hit = (side == "BUY" and low <= stop) or (side == "SELL" and high >= stop)
+            target_hit = target is not None and ((side == "BUY" and high >= target) or (side == "SELL" and low <= target))
+            if stop_hit:
+                which = "stop"
                 saved["stop_hit"] = True
-        saved["mfe"] = round(furthest, 5)
-        if saved.get("target_hit") or saved.get("stop_hit"):
-            _append({"event": "SWEEP_DONE", **saved})
-            done.append(key)
+                break
+            if target_hit:
+                which = "target"
+                saved["target_hit"] = True
+                break
+        saved["mfe"] = round(mfe, 5)
+        saved["mae"] = round(mae, 5)
+        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
+        saved["mae_r"] = None if risk <= 0 else round(mae / risk, 4)
+        if not which:
+            continue
+        saved["which"] = which
+        saved["done"] = True
+        finished.append(key)
+        _append({"event": "SWEEP_DONE", **saved})
+        done.append(key)
     for key in done:
         open_rows.pop(key, None)
+    state["sweep_finished"] = finished[-500:]
     _save_state(state)
 
 
@@ -7132,6 +7307,12 @@ def note_placed(row: dict[str, Any]) -> None:
         "delta_60s": row.get("delta_60s"),
         "note": note,
     }
+    try:
+        from zeus3.v19.desk_rules import trade_context
+
+        sent["context"] = trade_context({"side": row.get("side"), "market": market, "trend": trend, "session": row.get("session"), "book": row.get("book")})
+    except Exception:
+        sent["context"] = {"trend": "", "alignment": "unknown", "session": "", "book": ""}
     if ticket_id <= 0:
         note_live(dict(sent, event="ZERO", why="The send came back with ticket 0. It was not stored."))
         try:
@@ -7301,7 +7482,7 @@ def _empty_bucket() -> dict[str, int]:
 
 def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
     """How far a trade went before the stop or the first target. A print after the stop is not green."""
-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
+    later = _bars_from_fill(row, bars)
     try:
         entry = float(row["entry"])
         stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
@@ -7396,7 +7577,7 @@ def _track_dip(state: dict[str, Any], symbol: str, bid: float | None, ask: float
 
 def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
     """The first target is the winner. A bar that also hits the stop is both, not a win."""
-    later = [bar for bar in bars if _time(bar) >= str(row.get("time") or "")]
+    later = _bars_from_fill(row, bars)
     entry = float(row["entry"])
     stop = float(row["stop"])
     targets = [float(price) for price in (row.get("targets") or []) if price is not None]
@@ -7440,6 +7621,15 @@ def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float,
             if back and favorable < abs(target - entry):
                 be_result = "SCRATCH"
     return result, be_result, round(mfe, 5), hit
+
+
+def _booked_r(result: str, planned: float | None) -> float | None:
+    """The exit R only. A trade that touches 1R and then hits the stop is -1R. The touch is the MFE, not the result."""
+    if result == "WIN" and planned is not None:
+        return planned
+    if result in {"LOSS", "BOTH"}:
+        return -1.0
+    return None
 
 
 def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
@@ -7512,14 +7702,7 @@ def _finish(state: dict[str, Any], store: str, summary_name: str, bars_by_chart:
         except (TypeError, ValueError):
             planned_r = None
         reached = bool(extremes.get("reached_1r"))
-        if result == "WIN" and planned_r is not None:
-            booked_r = planned_r
-        elif result == "LOSS" and reached:
-            booked_r = 1.0
-        elif result == "LOSS":
-            booked_r = -1.0
-        else:
-            booked_r = None
+        booked_r = _booked_r(result, planned_r)
         _append({
             "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
             "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
@@ -8104,6 +8287,198 @@ def scan_watch(state: dict[str, Any], symbol: str, bid: float | None, ask: float
             plan["done"] = True
 
 
+PAPER_LOG = Path("signal_paper.jsonl")
+PAPER_EXPIRE_HOURS = 24
+
+
+def _paper_write(row: dict[str, Any]) -> None:
+    with PAPER_LOG.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(row, default=str) + "\n")
+
+
+def _paper_key(symbol: str, row: dict[str, Any], entry: float, stop: float, target: float) -> str:
+    return "|".join((
+        symbol,
+        str(row.get("chart") or ""),
+        str(row.get("side") or ""),
+        str(round(entry, 5)),
+        str(round(stop, 5)),
+        str(round(target, 5)),
+    ))
+
+
+def _paper_hit(side: str, entry: float, stop: float, target: float, bar: dict[str, Any], spread: float) -> tuple[str, float, float]:
+    """Bars are bid. A sell is closed on the ask, so the spread is in the exit. Stop wins a shared bar."""
+    high = float(bar["high"])
+    low = float(bar["low"])
+    if side == "BUY":
+        favor = high - entry
+        if low <= stop:
+            return "stop", stop, favor
+        if high >= target:
+            return "target", target, favor
+        return "", 0.0, favor
+    favor = entry - (low + spread)
+    if high + spread >= stop:
+        return "stop", stop, favor
+    if low + spread <= target:
+        return "target", target, favor
+    return "", 0.0, favor
+
+
+def note_paper(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    bars: list[dict[str, Any]],
+    bid: float | None = None,
+    ask: float | None = None,
+    now: str = "",
+    book: dict[str, Any] | None = None,
+) -> None:
+    """One paper trade per ready row. A new price is a new paper trade. The old one keeps its own levels.
+
+    This is not log_desk and not the state-tape shadow. Those do not score a fill, a spread, and an expiry.
+    Results are written to signal_paper.jsonl. Real CLOSED lines stay in signal_live.jsonl.
+    """
+    if symbol not in PAIRS:
+        return
+    state = _load_state()
+    open_rows: dict[str, dict[str, Any]] = state.setdefault("paper_open", {})
+    done_keys = state.setdefault("paper_done", [])
+    if not isinstance(done_keys, list):
+        done_keys = []
+        state["paper_done"] = done_keys
+    moment = _moment(now) or datetime.now(timezone.utc)
+    stamp = moment.strftime("%Y-%m-%d %H:%M:%S")
+    spread = 0.0
+    try:
+        if bid is not None and ask is not None:
+            spread = abs(float(ask) - float(bid))
+    except (TypeError, ValueError):
+        spread = 0.0
+    for row in rows or []:
+        if not isinstance(row, dict) or row.get("button") is not True:
+            continue
+        side = str(row.get("side") or "")
+        if side not in {"BUY", "SELL"}:
+            continue
+        try:
+            entry = float(row.get("entry"))
+            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        targets = _sweep_targets(row)
+        if not targets or entry <= 0 or stop <= 0 or entry == stop:
+            continue
+        target = targets[0]
+        key = _paper_key(symbol, row, entry, stop, target)
+        if key in open_rows or key in done_keys:
+            continue
+        from zeus3.v19.desk_rules import trade_context
+
+        context = trade_context({**row, "side": side, "book": (book or {}).get("state") if isinstance(book, dict) else row.get("book")}, moment)
+        stored = {
+            "id": key,
+            "symbol": symbol,
+            "chart": row.get("chart") or "",
+            "side": side,
+            "entry": entry,
+            "stop": stop,
+            "target": target,
+            "targets": targets,
+            "at": stamp,
+            "spread": spread,
+            "mfe": 0.0,
+            "context": context,
+        }
+        open_rows[key] = stored
+        _paper_write({"event": "PAPER_OPEN", **stored, "note": "Paper. Filled at the signal price. Not a broker order."})
+    finished = []
+    for key, saved in list(open_rows.items()):
+        if str(saved.get("symbol") or "") != symbol:
+            continue
+        try:
+            entry = float(saved["entry"])
+            stop = float(saved["stop"])
+            target = float(saved["target"])
+        except (TypeError, ValueError):
+            continue
+        side = str(saved.get("side") or "")
+        opened = _moment(saved.get("at"))
+        risk = abs(entry - stop)
+        use_spread = float(saved.get("spread") or 0.0)
+        mfe = 0.0
+        which = ""
+        exit_price = None
+        exit_at = ""
+        ordered: list[tuple[datetime, dict[str, Any]]] = []
+        for bar in bars or []:
+            if not isinstance(bar, dict):
+                continue
+            bar_time = _moment(bar.get("time"))
+            if bar_time is None:
+                continue
+            ordered.append((bar_time, bar))
+        ordered.sort(key=lambda item: item[0])
+        start = 0
+        if opened is not None and ordered and ordered[0][0] <= opened:
+            for index, (bar_time, _bar) in enumerate(ordered):
+                if bar_time <= opened:
+                    start = index
+                else:
+                    break
+        for bar_time, bar in ordered[start:]:
+            try:
+                hit, price, favor = _paper_hit(side, entry, stop, target, bar, use_spread)
+            except (TypeError, ValueError, KeyError):
+                continue
+            mfe = max(mfe, favor)
+            if hit:
+                which = hit
+                exit_price = price
+                exit_at = bar_time.strftime("%Y-%m-%d %H:%M:%S")
+                break
+        saved["mfe"] = round(mfe, 5)
+        saved["mfe_r"] = None if risk <= 0 else round(mfe / risk, 4)
+        if not which and opened is not None and (moment - opened).total_seconds() >= PAPER_EXPIRE_HOURS * 3600:
+            which = "expired"
+            exit_at = stamp
+        if not which:
+            continue
+        result_r = None
+        if which == "stop":
+            result_r = -1.0
+        elif which == "target" and risk > 0 and exit_price is not None:
+            moved = (float(exit_price) - entry) if side == "BUY" else (entry - float(exit_price))
+            result_r = round(moved / risk, 4)
+        line = {
+            "event": "PAPER",
+            "which": which,
+            "symbol": symbol,
+            "chart": saved.get("chart"),
+            "side": side,
+            "entry": entry,
+            "stop": stop,
+            "target": target,
+            "at": exit_at or stamp,
+            "opened": saved.get("at"),
+            "exit_price": exit_price,
+            "r": result_r,
+            "mfe": saved["mfe"],
+            "mfe_r": saved["mfe_r"],
+            "spread": use_spread,
+            "context": saved.get("context") or {},
+            "note": "Paper result. Not a broker close.",
+        }
+        _paper_write(line)
+        done_keys.append(key)
+        finished.append(key)
+    for key in finished:
+        open_rows.pop(key, None)
+    state["paper_done"] = done_keys[-500:]
+    _save_state(state)
+
+
 def record(
     symbol: str,
     rows: list[dict[str, Any]],
@@ -8146,6 +8521,10 @@ def record(
         log_desk(state, symbol, rows, book, bid, ask, now)
     except Exception as exc:
         log_error = str(exc)
+    try:
+        note_paper(symbol, rows, (bars_by_chart or {}).get("M1") or [], bid, ask, now, book if isinstance(book, dict) else None)
+    except Exception:
+        pass
     for row in rows:
         if not row.get("legacy_if_taken"):
             continue

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
@@ -1449,6 +1450,227 @@ def _ticket_hits(saved: dict[str, Any], bid: float | None, ask: float | None) ->
     saved["hit"] = hit
 
 
+CLOSE_WAIT_SECONDS = 600
+
+
+def _deal_field(deal: Any, *names: str) -> Any:
+    for name in names:
+        if isinstance(deal, dict):
+            if name in deal:
+                return deal.get(name)
+            continue
+        if hasattr(deal, name):
+            value = getattr(deal, name)
+            if value is not None:
+                return value
+    return None
+
+
+def _deal_side(deal: Any) -> str:
+    """out is an exit. in is the fill. An entry deal is never an exit."""
+    raw = _deal_field(deal, "entry")
+    if isinstance(raw, str):
+        text = raw.strip().lower()
+        if text in {"out", "out_by", "1"}:
+            return "out"
+        if text in {"in", "0", "inout"}:
+            return "in" if text != "inout" else ""
+        return ""
+    try:
+        number = int(raw)
+    except (TypeError, ValueError):
+        return ""
+    if number == 1:
+        return "out"
+    if number == 0:
+        return "in"
+    return ""
+
+
+def _deal_number(deal: Any, *names: str) -> float | None:
+    value = _deal_field(deal, *names)
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _deal_clock(deal: Any) -> str:
+    raw = _deal_field(deal, "time")
+    if raw in (None, ""):
+        raw = _deal_field(deal, "time_msc")
+        try:
+            if raw not in (None, "") and float(raw) > 10_000_000_000:
+                raw = float(raw) / 1000.0
+        except (TypeError, ValueError):
+            raw = None
+    if isinstance(raw, datetime):
+        moment = raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and float(raw) > 1_000_000_000:
+            return datetime.fromtimestamp(float(raw), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError, OSError):
+        return ""
+    text = str(raw or "").strip().replace("T", " ").replace("Z", "")
+    if len(text) >= 19:
+        return text[:19]
+    return ""
+
+
+def _deal_kind(deal: Any) -> str | None:
+    try:
+        reason = int(_deal_field(deal, "reason") or -1)
+    except (TypeError, ValueError):
+        reason = -1
+    comment = str(_deal_field(deal, "comment") or "").lower()
+    if reason == 4 or "sl" in comment:
+        return "stop"
+    if reason == 5 or "[tp" in comment or comment.startswith("tp"):
+        return "target"
+    if reason == 3:
+        return "banked"
+    return None
+
+
+def exit_from_deals(deals: list[Any] | None, ticket: int) -> dict[str, Any]:
+    """Exit deals only. Profit, swap, commission, and fees are summed. The price is the volume-weighted average.
+
+    An entry deal is never used as the exit. No exit deal means the history is not ready.
+    """
+    empty = {
+        "price": None,
+        "dollars": None,
+        "kind": None,
+        "ready": False,
+        "exit_count": 0,
+        "fill_price": None,
+        "fill_time": "",
+        "exit_time": "",
+    }
+    try:
+        wanted = int(ticket or 0)
+    except (TypeError, ValueError):
+        return empty
+    if wanted <= 0:
+        return empty
+    exits = []
+    entries = []
+    for deal in deals or []:
+        try:
+            position_id = int(_deal_field(deal, "position_id", "position") or 0)
+        except (TypeError, ValueError):
+            continue
+        if position_id != wanted:
+            continue
+        kind = _deal_side(deal)
+        if kind == "out":
+            exits.append(deal)
+        elif kind == "in":
+            entries.append(deal)
+    if not exits:
+        return empty
+    weighted = 0.0
+    volume = 0.0
+    prices: list[float] = []
+    dollars = 0.0
+    last = None
+    last_clock = ""
+    for deal in exits:
+        price = _deal_number(deal, "price")
+        size = _deal_number(deal, "volume")
+        if price is not None and price > 0:
+            prices.append(price)
+            if size is not None and size > 0:
+                weighted += price * size
+                volume += size
+        for name in ("profit", "swap", "commission", "fee", "fees"):
+            part = _deal_number(deal, name)
+            if part is not None:
+                dollars += part
+        clock = _deal_clock(deal)
+        if clock >= last_clock:
+            last_clock = clock
+            last = deal
+    if volume > 0:
+        exit_price = weighted / volume
+    elif prices:
+        exit_price = sum(prices) / len(prices)
+    else:
+        return empty
+    fill_weighted = 0.0
+    fill_volume = 0.0
+    fill_prices: list[float] = []
+    fill_time = ""
+    for deal in entries:
+        price = _deal_number(deal, "price")
+        size = _deal_number(deal, "volume")
+        if price is not None and price > 0:
+            fill_prices.append(price)
+            if size is not None and size > 0:
+                fill_weighted += price * size
+                fill_volume += size
+        clock = _deal_clock(deal)
+        if clock and (not fill_time or clock < fill_time):
+            fill_time = clock
+    fill_price = None
+    if fill_volume > 0:
+        fill_price = fill_weighted / fill_volume
+    elif fill_prices:
+        fill_price = sum(fill_prices) / len(fill_prices)
+    return {
+        "price": exit_price,
+        "dollars": round(dollars, 2),
+        "kind": _deal_kind(last) if last is not None else None,
+        "ready": True,
+        "exit_count": len(exits),
+        "fill_price": None if fill_price is None else float(fill_price),
+        "fill_time": fill_time,
+        "exit_time": last_clock,
+    }
+
+
+def trade_context(row: dict[str, Any] | None, moment: datetime | None = None) -> dict[str, str]:
+    """Trend, alignment, session, and book at this moment. Empty when that fact is not known. Nothing is blocked on it."""
+    source = row if isinstance(row, dict) else {}
+    trend = str(source.get("trend") or source.get("market") or "").strip().upper()
+    if trend not in {"BULLISH", "BEARISH", "RANGE"}:
+        trend = ""
+    side = str(source.get("side") or "")
+    align = "unknown"
+    if trend and side in {"BUY", "SELL"}:
+        try:
+            from zeus3.v19.manager_book import alignment
+
+            word = alignment(side, trend)
+        except Exception:
+            word = "unknown"
+        align = {"with": "with", "counter": "against"}.get(word, "unknown")
+    session = str(source.get("session") or "").strip()
+    if not session:
+        try:
+            from zeus3.v19.session_clock import operational_session_key
+
+            session = operational_session_key(moment or datetime.now(timezone.utc)) or ""
+        except Exception:
+            session = ""
+    book = str(source.get("book") or "").strip().lower()
+    if book not in {"defend", "against", "missing", "hitting", "quiet", "turned", "pushing"}:
+        book = ""
+    return {"trend": trend, "alignment": align, "session": session, "book": book}
+
+
+def _stamp_age(start: str, now: str) -> float | None:
+    try:
+        opened = datetime.strptime(str(start), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        current = datetime.strptime(str(now), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return (current - opened).total_seconds()
+
+
 def _close_kind(saved: dict[str, Any], info: dict[str, Any]) -> str:
     kind = str(info.get("kind") or "")
     if kind in {"stop", "target", "banked", "cancelled"}:
@@ -1487,7 +1709,10 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
     which = _which(len(hit), total)
     try:
         entry = float(saved.get("entry"))
-        stop = float(saved.get("stop"))
+        stop_raw = saved.get("original_stop")
+        if stop_raw is None:
+            stop_raw = saved.get("stop")
+        stop = float(stop_raw)
         risk = abs(entry - stop)
     except (TypeError, ValueError):
         entry = None
@@ -1498,7 +1723,7 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
         if entry is not None and risk > 0 and price is not None:
             closed = float(price)
             reward = closed - entry if str(saved.get("side") or "") == "BUY" else entry - closed
-            result_r = round(reward / risk, 2)
+            result_r = round(reward / risk, 4)
     except (TypeError, ValueError):
         result_r = None
     favor = saved.get("favor")
@@ -1526,7 +1751,9 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
         except (TypeError, ValueError):
             favor_dollars = None
     against = _against_text(adverse, adverse_r)
-    if kind == "cancelled":
+    if info.get("gave_up"):
+        note = "history not ready after retries"
+    elif kind == "cancelled":
         note = "The limit was cancelled. It was not a fill."
     elif kind == "stop" and not hit and favor is None:
         note = "Stop. No target. How far it went was not measured. " + against
@@ -1551,13 +1778,14 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
     line = {
         "event": "CLOSED",
         "order": kind,
-        "fill": True,
+        "fill": False if kind == "cancelled" else True,
         "symbol": saved.get("symbol"),
         "at": now,
         "chart": saved.get("chart"),
         "side": saved.get("side"),
         "entry": saved.get("entry"),
         "stop": saved.get("stop"),
+        "original_stop": saved.get("original_stop") if saved.get("original_stop") is not None else saved.get("stop"),
         "ticket": saved.get("ticket"),
         "lot": saved.get("lot"),
         "which": which,
@@ -1566,11 +1794,15 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
         "price": price,
         "dollars": info.get("dollars"),
         "r": result_r,
+        "fill_time": info.get("fill_time") or "",
+        "fill_price": info.get("fill_price"),
+        "exit_time": info.get("exit_time") or "",
         "favor": favor,
         "favor_r": favor_r,
         "adverse": adverse,
         "adverse_r": adverse_r,
         "broker_read": bool(info.get("broker_read")),
+        "context": trade_context(saved),
         "note": note,
     }
     if kind == "stop" and favor is not None:
@@ -1629,6 +1861,24 @@ def note_tickets(symbol: str, positions: list[dict[str, Any]], bid: float | None
                 found = None
             if isinstance(found, dict):
                 info = found
+        ready = bool(info.get("ready"))
+        limit_gone = str(saved.get("working") or "") == "limit" and info.get("broker_read") is True and not ready
+        if limit_gone:
+            info = dict(info)
+            info["kind"] = "cancelled"
+            info["ready"] = True
+            info["price"] = None
+            ready = True
+        if not ready:
+            since = str(saved.get("close_since") or now)
+            saved["close_since"] = since
+            age = _stamp_age(since, now)
+            if age is None or age < CLOSE_WAIT_SECONDS:
+                continue
+            info = dict(info)
+            info["gave_up"] = True
+            info["price"] = None
+            info["ready"] = True
         _write_close(saved, info, now)
         saved["closed"] = True
     if changed:
