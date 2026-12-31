@@ -693,8 +693,8 @@ def other_modifiers() -> list[str]:
     """Every path that can still change a broker position. Shadow mode does not turn these off."""
     return [
         "private_book: close, partial, aim, and break-even on its own tickets",
-        "signals_page._run_manage: close, partial, and target change only when the row's open_ticket is this ticket, and only while MANAGE is on. It no longer takes the nearest same-side row. It skips a ticket this manager owns.",
-        "signals_page._protect_quick: break-even on scalp, extreme, and responsive only when open_ticket matches. It skips a ticket this manager owns.",
+        "signals_page._run_manage: advice only. It does not close, partial, or move a stop.",
+        "signals_page._protect_quick: advice only. It does not send a break-even.",
         "signals_page._sweep_restop: moves a stop and target by ticket, and if that fails it can aim a nearby same-side position",
         "signals_page._sweep_scratch_fill: closes a same-side position near the sweep price",
         "signals_page._switch_adds: opens another third",
@@ -760,7 +760,10 @@ def read_broker_history(host: Any, symbol: str, now: datetime) -> dict[str, Any]
     """Deals and orders for this symbol. No terminal is not a failure. A thrown read is a failure. Rate limited."""
     hook = getattr(host, "history", None)
     if callable(hook):
-        got = hook(symbol)
+        try:
+            got = hook(symbol)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "deals": [], "orders": []}
         return got if isinstance(got, dict) else {"ok": False, "error": "history hook failed", "deals": [], "orders": []}
     name = str(symbol or "").upper()
     prior = _HISTORY_AT.get(name)
@@ -782,12 +785,12 @@ def read_broker_history(host: Any, symbol: str, now: datetime) -> dict[str, Any]
         orders_raw = mt5.history_orders_get(start, now) if hasattr(mt5, "history_orders_get") else []
     except Exception as exc:
         return {"ok": False, "error": str(exc), "deals": [], "orders": []}
-    if deals_raw is None and orders_raw is None:
+    if deals_raw is None:
         try:
             err = str(mt5.last_error())
         except Exception:
             err = "history returned nothing"
-        return {"ok": False, "error": err, "deals": [], "orders": []}
+        return {"ok": False, "error": err or "history returned nothing", "deals": [], "orders": []}
     deals: list[dict[str, Any]] = []
     for deal in list(deals_raw or []):
         try:
@@ -1203,7 +1206,10 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
         for pos in positions or []:
             if isinstance(pos, dict):
                 seen_positions.append(pos)
-        history = read_broker_history(host, symbol, moment)
+        try:
+            history = read_broker_history(host, symbol, moment)
+        except Exception as exc:
+            history = {"ok": False, "error": str(exc), "deals": [], "orders": []}
         if history.get("ok") is False:
             history_failed = True
         pending_here = [pos for pos in positions or [] if isinstance(pos, dict) and str(pos.get("working") or "") == "limit"]

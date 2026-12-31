@@ -7491,6 +7491,7 @@ def _sweep_switch(
             "target": target,
             "targets": _switch_targets(row),
             "time": row.get("time") or "",
+            "market": payload.get("market") if isinstance(payload, dict) else "",
             "ticket": sent,
             "lot": lot,
             "order": "LIMIT",
@@ -8995,7 +8996,16 @@ def _fast_lot_send(mt5: Any, symbol: str, side: str, volume: float) -> dict[str,
     comment = str(getattr(result, "comment", "") or "")
     if ret not in done:
         return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
-    return {"ok": True, "submitted": True, "message": comment or "Request executed", "volume": sized}
+    ticket = 0
+    for key in ("position_id", "position", "ticket", "deal", "order", "order_id"):
+        try:
+            number = int(getattr(result, key, 0) or 0)
+        except (TypeError, ValueError):
+            number = 0
+        if number > 0:
+            ticket = number
+            break
+    return {"ok": True, "submitted": True, "message": comment or "Request executed", "volume": sized, "ticket": ticket}
 
 
 async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
@@ -9036,6 +9046,9 @@ async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
                 "entry": None,
                 "stop": None,
                 "target": None,
+                "ticket": payload.get("ticket"),
+                "order": "MARKET",
+                "owner": "manual",
                 "note": "ZEUS FAST LOT",
             })
         except Exception:

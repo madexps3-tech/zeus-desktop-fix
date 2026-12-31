@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_engine.py	2026-12-10 20:19:06.090000000 +0000
-+++ /tmp/zeus_stage0/src/zeus3/v19/signals_engine.py	2026-12-31 06:57:19.806128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2026-12-31 07:01:51.622128726 +0000
 @@ -28,20 +28,149 @@
      "NG-C": 0.01,
      "GER40": 1.0,
@@ -2794,7 +2794,7 @@
 +    when = str(row.get("time") or "").strip() or now
 +    from zeus3.v19.desk_rules import _ticket_owner
 +
-+    owner = _ticket_owner({"owner": row.get("owner"), "note": note, "chart": chart})
++    owner = _ticket_owner({"owner": row.get("owner"), "note": note, "chart": chart, "who": who})
 +    try:
 +        ticket_id = int(ticket or 0)
 +    except (TypeError, ValueError):

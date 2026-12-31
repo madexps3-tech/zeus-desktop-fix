@@ -1,5 +1,5 @@
 --- /dev/null	2026-12-31 06:49:24.874128726 +0000
-+++ /tmp/zeus_stage0/src/zeus3/v19/part_owners.py	2026-12-31 06:57:19.806128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/part_owners.py	2026-12-31 06:55:17.066128726 +0000
 @@ -0,0 +1,299 @@
 +"""Five owners. No owner places a trade. None is done until the desk file shows the proof."""
 +

@@ -533,6 +533,46 @@ def test_legacy_manage_does_not_send() -> None:
     assert 'return PAGE.replace("ZEUS_MANAGER_MARK", "ZEUS " + VERSION + " · MANAGER " + MANAGER_MODE)' in source
 
 
+def test_manual_order_outside_the_rows_is_manual(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _paths(tmp_path, monkeypatch)
+    from zeus3.v19.signals_engine import note_placed
+
+    note_placed({"who": "manual", "symbol": "XAUUSD", "chart": "", "side": "BUY", "reason": "OWNER", "entry": 3500, "stop": 3496, "target": 3512, "ticket": 91, "order": "MARKET", "note": "OWNER ORDER"})
+    stored = json.loads((tmp_path / "signal_tickets.json").read_text())["91"]
+    assert stored["owner"] == "manual"
+    assert book.owns(stored) == "manual"
+    old = {"ticket": 92, "chart": "", "symbol": "XAUUSD", "side": "BUY"}
+    assert book.owns(old) == "ignored"
+
+
+def test_history_error_does_not_log_an_orphan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _paths(tmp_path, monkeypatch)
+    (tmp_path / "signal_tickets.json").write_text(json.dumps({
+        "42": {"ticket": 42, "chart": "UNFINISHED", "owner": "manager", "symbol": "NAS100", "side": "SELL"}
+    }))
+
+    class Host:
+        def history(self, _symbol: str) -> dict:
+            raise RuntimeError("history down")
+
+    book.tend(Host(), lambda _s: [], lambda _s: (1, 1.1, {"fresh": True}, {"state": "missing"}), datetime(2026, 12, 31, tzinfo=timezone.utc))
+    text = (tmp_path / "manager_log.jsonl").read_text() if (tmp_path / "manager_log.jsonl").exists() else ""
+    assert "ORPHAN" not in text
+
+
+def test_fast_and_owner_order_prefer_the_position_id() -> None:
+    page = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
+    fast = page[page.index("async def signals_fast_lot"):page.index("async def signals_ticket")]
+    assert '"ticket": payload.get("ticket")' in fast
+    assert '"owner": "manual"' in fast
+    send = page[page.index("def _fast_lot_send"):page.index("async def signals_fast_lot")]
+    assert send.index("position_id") < send.index("order_id")
+    web = Path("/workspace/zeus_build/src/zeus3/v19/web.py").read_text(encoding="utf-8")
+    owner = web[web.index("async def owner_order_submit"):web.index("async def owner_manual_live_management")]
+    assert owner.index('"position_id"') < owner.index('"order_id"')
+    assert '"owner": "manual"' in owner
+
+
 def test_part_owners_names_manual_orders() -> None:
     from zeus3.v19.part_owners import OWNERS
 

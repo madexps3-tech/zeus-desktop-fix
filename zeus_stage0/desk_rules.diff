@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/desk_rules.py	2026-12-10 20:19:06.686000000 +0000
-+++ /tmp/zeus_stage0/src/zeus3/v19/desk_rules.py	2026-12-31 06:57:19.806128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/desk_rules.py	2026-12-31 07:01:51.098128726 +0000
 @@ -5,9 +5,14 @@
  from typing import Any
  
@@ -568,7 +568,7 @@
              _refuse(row, "Entry is late. Not an order.")
              continue
          if not row.get("side") or row.get("entry") is None:
-@@ -511,73 +766,1022 @@
+@@ -511,73 +766,1027 @@
              _refuse(row, "Not a trade.")
              continue
          entry, stop, target = prices
@@ -1171,7 +1171,12 @@
 +        return explicit
 +    if "ZEUS PRIVATE" in str(row.get("note") or ""):
 +        return "private"
-+    return chart_role(str(row.get("chart") or ""))
++    role = chart_role(str(row.get("chart") or ""))
++    if role:
++        return role
++    if str(row.get("who") or "").strip().lower() == "manual":
++        return "manual"
++    return ""
 +
 +
 +def remember_ticket(row: dict[str, Any]) -> None:
@@ -1634,7 +1639,7 @@
  def log_desk(
      state: dict[str, Any],
      symbol: str,
-@@ -587,11 +1791,12 @@
+@@ -587,11 +1796,12 @@
      ask: float | None,
      now: str,
  ) -> None:
@@ -1650,7 +1655,7 @@
      for row in rows:
          if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None:
              continue
-@@ -608,54 +1813,154 @@
+@@ -608,54 +1818,154 @@
          except (TypeError, ValueError):
              target_num = None
          fact = book_fact(symbol, book, bid, ask, side, entry, target_num)

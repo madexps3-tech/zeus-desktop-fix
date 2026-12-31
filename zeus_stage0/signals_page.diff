@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_page.py	2026-12-10 20:19:06.399000000 +0000
-+++ /tmp/zeus_stage0/src/zeus3/v19/signals_page.py	2026-12-31 06:57:19.806128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 07:02:03.970128726 +0000
 @@ -31,16 +31,19 @@
      place_yen,
      place_value,
@@ -3013,7 +3013,7 @@
  _AUTO_HOST: Any = None
  _AUTO_THREAD: threading.Thread | None = None
  _AUTO_GUARD = threading.Lock()
-@@ -4795,22 +6599,1153 @@
+@@ -4795,22 +6599,1154 @@
      return False
  
  
@@ -3104,12 +3104,11 @@
 +    want = "BUY" if side == "BUY" else "SELL"
 +    for row in _positions(host, symbol):
 +        if row.get("working") != "limit" or want not in str(row.get("side") or ""):
-             continue
--        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
++            continue
 +        price = _switch_float(row.get("price_open"))
 +        if price is None:
              continue
--        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
+-        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
 +        if abs(price - entry) <= max(abs(entry) * 1e-5, 0.02):
 +            return int(row.get("ticket") or 0)
 +    return 0
@@ -3121,13 +3120,14 @@
 +    for job in jobs:
 +        if job.get("symbol") != symbol:
              continue
--        if str(row.get("side") or "") not in {"BUY", "SELL"}:
+-        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
 +        price = _switch_float(job.get("entry"))
 +        if price is not None and abs(price - entry) <= pad:
 +            return True
 +    for row in payload.get("positions") or []:
 +        if not isinstance(row, dict) or side not in str(row.get("side") or ""):
              continue
+-        if str(row.get("side") or "") not in {"BUY", "SELL"}:
 +        price = _switch_float(row.get("price_open"))
 +        if price is not None and abs(price - entry) <= pad:
 +            return True
@@ -3231,8 +3231,7 @@
 +        except (TypeError, ValueError):
 +            return None
 +        account = _account(host)
-         try:
--            if float(row.get("stop") or 0) <= 0 or float(row.get("target") or row.get("targets", [0])[0] or 0) <= 0:
++        try:
 +            equity = float(account.get("equity") or account.get("balance") or 0)
 +        except (TypeError, ValueError):
 +            equity = 0.0
@@ -3267,8 +3266,9 @@
 +    plan = execution.get("plan") if isinstance(execution.get("plan"), dict) else {}
 +    for source in (execution, plan):
 +        if not isinstance(source, dict):
-+            continue
-+        try:
+             continue
+         try:
+-            if float(row.get("stop") or 0) <= 0 or float(row.get("target") or row.get("targets", [0])[0] or 0) <= 0:
 +            volume = float(source.get("volume"))
 +        except (TypeError, ValueError):
 +            continue
@@ -3355,7 +3355,8 @@
 +            ticket = int(item.get("ticket") or 0)
 +            if ticket <= 0 or not _switch_cancel(host, ticket):
 +                return True
-+            continue
+             continue
+-        return row
 +        return True
 +    for item in removable:
 +        ticket = int(item.get("ticket") or 0)
@@ -3776,8 +3777,7 @@
 +def _sweep_pending(payload: dict[str, Any], ticket: int) -> bool:
 +    for pos in payload.get("positions") or []:
 +        if not isinstance(pos, dict):
-             continue
--        return row
++            continue
 +        try:
 +            found = int(pos.get("ticket") or 0)
 +        except (TypeError, ValueError):
@@ -3918,6 +3918,7 @@
 +            "target": target,
 +            "targets": _switch_targets(row),
 +            "time": row.get("time") or "",
++            "market": payload.get("market") if isinstance(payload, dict) else "",
 +            "ticket": sent,
 +            "lot": lot,
 +            "order": "LIMIT",
@@ -4176,7 +4177,7 @@
      return None
  
  
-@@ -4843,7 +7778,8 @@
+@@ -4843,7 +7779,8 @@
              continue
          remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
          open_risk += float(remembered.get("risk_usd") or risk_usd)
@@ -4186,7 +4187,7 @@
      if not chosen_symbols:
          _auto_say(cfg, "Auto is on. No symbol is selected.")
          return
-@@ -4905,22 +7841,72 @@
+@@ -4905,22 +7842,72 @@
          _auto_say(cfg, "Looking. Nothing new to send.")
  
  
@@ -4267,7 +4268,7 @@
  
  
  def _auto_view(host: Any) -> dict[str, Any]:
-@@ -5157,7 +8143,9 @@
+@@ -5157,7 +8144,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4277,7 +4278,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5248,7 +8236,9 @@
+@@ -5248,7 +8237,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4287,7 +4288,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5299,7 +8289,9 @@
+@@ -5299,7 +8290,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4297,7 +4298,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5355,7 +8347,7 @@
+@@ -5355,7 +8348,7 @@
    const acct=state.account||{};
    document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
    const rows=state.positions||[];
@@ -4306,7 +4307,7 @@
    document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
  }
  async function save(armed){
-@@ -5526,6 +8518,25 @@
+@@ -5526,6 +8519,25 @@
      return None, None
  
  
@@ -4332,7 +4333,7 @@
  def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
      """Close, break even, and the target go through the account that is logged in."""
      mt5 = _execution_mt5(host)
-@@ -5599,9 +8610,13 @@
+@@ -5599,9 +8611,13 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = float(getattr(info, "volume_step", 0) or 0)
@@ -4347,7 +4348,7 @@
          point = float(getattr(info, "point", 0) or 0)
          spread_points = int(round((ask - bid) / point)) if point > 0 else 0
          request = {
-@@ -5698,13 +8713,19 @@
+@@ -5698,13 +8714,19 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = 0.01
@@ -4369,7 +4370,7 @@
              if lot > volume:
                  lot = volume
          request = {
-@@ -5749,6 +8770,49 @@
+@@ -5749,6 +8771,49 @@
  
  def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
      """Close, partial, and stop edits go out on the account that is logged in."""
@@ -4419,3 +4420,31 @@
      live = _manage_live(host, ticket, action, partial, stop, targets)
      if live is not None:
          return live
+@@ -5931,7 +8996,16 @@
+     comment = str(getattr(result, "comment", "") or "")
+     if ret not in done:
+         return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
+-    return {"ok": True, "submitted": True, "message": comment or "Request executed", "volume": sized}
++    ticket = 0
++    for key in ("position_id", "position", "ticket", "deal", "order", "order_id"):
++        try:
++            number = int(getattr(result, key, 0) or 0)
++        except (TypeError, ValueError):
++            number = 0
++        if number > 0:
++            ticket = number
++            break
++    return {"ok": True, "submitted": True, "message": comment or "Request executed", "volume": sized, "ticket": ticket}
+ 
+ 
+ async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
+@@ -5972,6 +9046,9 @@
+                 "entry": None,
+                 "stop": None,
+                 "target": None,
++                "ticket": payload.get("ticket"),
++                "order": "MARKET",
++                "owner": "manual",
+                 "note": "ZEUS FAST LOT",
+             })
+         except Exception:

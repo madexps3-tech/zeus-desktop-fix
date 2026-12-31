@@ -7100,7 +7100,7 @@ def note_placed(row: dict[str, Any]) -> None:
     when = str(row.get("time") or "").strip() or now
     from zeus3.v19.desk_rules import _ticket_owner
 
-    owner = _ticket_owner({"owner": row.get("owner"), "note": note, "chart": chart})
+    owner = _ticket_owner({"owner": row.get("owner"), "note": note, "chart": chart, "who": who})
     try:
         ticket_id = int(ticket or 0)
     except (TypeError, ValueError):

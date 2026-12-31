@@ -20,6 +20,7 @@ FILES = (
     "src/zeus3/v19/signals_page.py",
     "src/zeus3/v19/private_book.py",
     "src/zeus3/v19/part_owners.py",
+    "src/zeus3/v19/web.py",
 )
 VERSION = "2026.12.31-stage0b"
 

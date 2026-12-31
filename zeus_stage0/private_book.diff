@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/private_book.py	2026-12-10 20:19:05.624000000 +0000
-+++ /tmp/zeus_stage0/src/zeus3/v19/private_book.py	2026-12-31 06:57:19.806128726 +0000
++++ /workspace/zeus_build/src/zeus3/v19/private_book.py	2026-12-31 06:17:35.545672528 +0000
 @@ -13,21 +13,66 @@
  
  ROWS = {

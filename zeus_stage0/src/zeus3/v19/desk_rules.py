@@ -1322,7 +1322,12 @@ def _ticket_owner(row: dict[str, Any]) -> str:
         return explicit
     if "ZEUS PRIVATE" in str(row.get("note") or ""):
         return "private"
-    return chart_role(str(row.get("chart") or ""))
+    role = chart_role(str(row.get("chart") or ""))
+    if role:
+        return role
+    if str(row.get("who") or "").strip().lower() == "manual":
+        return "manual"
+    return ""
 
 
 def remember_ticket(row: dict[str, Any]) -> None:
