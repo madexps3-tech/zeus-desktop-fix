@@ -1,0 +1,1070 @@
+diff --git a/stage0/STAGE4_REPORT.md b/stage0/STAGE4_REPORT.md
+new file mode 100644
+index 0000000..9c200c5
+--- /dev/null
++++ b/stage0/STAGE4_REPORT.md
+@@ -0,0 +1,13 @@
++# Stage 4 — the desk knows the market
++
++Base: c0859ef. VERSION 2026.12.31-stage4. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed. A row is not hidden and its button is not changed. Against the M15 is recorded. It does not refuse a trade and it does not change the size.
++
++One brief per symbol per session (Asia, London, New York) in market_brief.json. The same session is not written again. The weekly brief is kept until the next week. A missing book is "unknown". No flip and no pull in five minutes is "no one confirmed".
++
++Every row's market field is the M15 headline the manager reads. Older than 120 seconds is unknown. Alignment is with, against, or unknown, from the manager's rule. It is shown on the row.
++
++A ready row stores context.reason on the SENT line and the paper line: "with the M15", "against the M15", or "M15 unknown", plus buyers, sellers, wall, flip, or none.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage4 · MANAGER shadow.
+diff --git a/stage0/install_stage0.py b/stage0/install_stage0.py
+index fa41bf9..bb848f5 100755
+--- a/stage0/install_stage0.py
++++ b/stage0/install_stage0.py
+@@ -26,8 +26,9 @@ FILES = (
+     "src/zeus3/v19/native_auto_dispatcher.py",
+     "src/zeus3/v19/v1_demo_execution_bridge.py",
+     "src/zeus3/v19/trailing_runtime.py",
++    "src/zeus3/v19/market_brief.py",
+ )
+-VERSION = "2026.12.31-stage3"
++VERSION = "2026.12.31-stage4"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index 8a6cd68..b288608 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,63 +3,66 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 56 items
++collecting ... collected 59 items
+ 
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  1%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  3%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [  5%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [  7%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [  8%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 10%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 12%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 14%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 16%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 17%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 19%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 21%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 23%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 25%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 26%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 28%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 30%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 32%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 33%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 35%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 37%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 39%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 41%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 42%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 44%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 46%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 48%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 50%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 51%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 53%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 55%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 57%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 58%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 60%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 62%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 64%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 66%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 67%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 69%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 71%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 73%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 75%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 76%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 78%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 80%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 82%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 83%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 85%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 87%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  1%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  3%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  5%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  6%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  8%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 10%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 11%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 13%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 15%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 16%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 18%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 20%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 22%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 23%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 25%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 27%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 28%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 30%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 32%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 33%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 35%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 37%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 38%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 40%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 42%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 44%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 45%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 47%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 49%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 50%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 52%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 54%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 55%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 57%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 59%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 61%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 62%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 64%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 66%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 67%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 69%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 71%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 72%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 74%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 76%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 77%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 79%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 81%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 83%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 84%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 86%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 88%]
+ tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 56 passed in 0.60s ==============================
++============================== 59 passed in 0.60s ==============================
+diff --git a/stage0/tests/test_manager_replacement.py b/stage0/tests/test_manager_replacement.py
+index dde1e66..bcd8b55 100755
+--- a/stage0/tests/test_manager_replacement.py
++++ b/stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage3" in text
++    assert "2026.12.31-stage4" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/stage0/tests/test_stage4_brief.py b/stage0/tests/test_stage4_brief.py
+new file mode 100644
+index 0000000..509f2ca
+--- /dev/null
++++ b/stage0/tests/test_stage4_brief.py
+@@ -0,0 +1,135 @@
++"""Stage 4. The desk records the market. It does not block a trade or change a size."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++from zeus3.v19.desk_rules import conviction_line, stamp_market
++from zeus3.v19.manager_book import MANAGER_MODE, alignment, publish_trend
++from zeus3.v19.market_brief import note_actor, who_line, write_brief
++from zeus3.v19.signals_engine import AUTO_STOP, note_paper, note_placed
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    london = datetime(2026, 12, 31, 8, 30, tzinfo=timezone.utc)
++    later = london + timedelta(minutes=20)
++    york = datetime(2026, 12, 31, 14, 0, tzinfo=timezone.utc)
++    publish_trend("XAUUSD", "BULLISH", "2026-12-31 08:30:00")
++    book = {"fresh": True, "poc": 100.0, "levels": [{"price": 100, "bid_contracts": 10, "ask_contracts": 4}]}
++    first = write_brief("XAUUSD", london, 100.0, True, book)
++    again = write_brief("XAUUSD", later, 130.0, True, book)
++    assert first["session"] == "London"
++    assert again["lines"] == first["lines"]
++    assert again["at"] == first["at"]
++    assert first["lines"]["moved"] == "unknown"
++    stored = json.loads((tmp_path / "market_brief.json").read_text(encoding="utf-8"))
++    weekly = stored["XAUUSD"]["weekly"]["lines"]
++    publish_trend("XAUUSD", "BULLISH", "2026-12-31 14:00:00")
++    note_actor("XAUUSD", "flip_up", "", york)
++    second = write_brief("XAUUSD", york, 102.0, True, {"fresh": True, "poc": 102.0})
++    assert second["session"] == "New York"
++    assert second["lines"]["moved"] == "Price is up 1.0R."
++    assert second["lines"]["who"] == "flip"
++    assert second["lines"]["where"].startswith("Near the point of control")
++    assert "with that move" in second["lines"]["where"]
++    assert second["lines"]["outlook"] == "The M15 swing is up and the book is with it."
++    kept = json.loads((tmp_path / "market_brief.json").read_text(encoding="utf-8"))
++    assert kept["XAUUSD"]["weekly"]["lines"] == weekly
++    assert kept["XAUUSD"]["weekly"]["key"] == first["weekly"]
++    quiet = write_brief("NAS100", york, 20000.0, True, {"fresh": True, "poc": 20000.0})
++    assert quiet["lines"]["who"] == "no one confirmed"
++    missing = write_brief("XAGUSD", london, 30.0, True, None)
++    assert missing["lines"]["who"] == "unknown"
++    assert missing["lines"]["where"] == "unknown"
++    assert missing["lines"]["outlook"] == "unknown"
++    old = york - timedelta(minutes=6)
++    note_actor("WTI", "flip_down", "", old)
++    assert who_line("WTI", {"fresh": True}, york) == "no one confirmed"
++
++
++def test_alignment_matches_the_manager_and_a_row_is_not_hidden() -> None:
++    assert alignment("BUY", "BULLISH") == "with"
++    assert alignment("SELL", "BEARISH") == "with"
++    assert alignment("BUY", "BEARISH") == "counter"
++    assert alignment("BUY", "RANGE") == "range"
++    row = {
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "button": True,
++        "tradeable": True,
++        "state": "READY",
++        "note": "From 100 the stop stays 98.",
++        "market": "BEARISH",
++    }
++    waiting = {"chart": "SCALP", "side": "SELL", "button": False, "tradeable": False, "state": "WAIT", "note": "Not a trade."}
++    rows = [row, waiting]
++    stamp_market(row, "BULLISH", "buyers")
++    stamp_market(waiting, "unknown", "none")
++    assert rows[0]["chart"] == "UNFINISHED"
++    assert rows[1]["chart"] == "SCALP"
++    assert row["button"] is True
++    assert row["tradeable"] is True
++    assert row["state"] == "READY"
++    assert row["note"] == "From 100 the stop stays 98."
++    assert row["market"] == "BULLISH"
++    assert row["alignment"] == "with"
++    assert row["conviction"] == "with the M15. buyers"
++    assert waiting["button"] is False
++    assert waiting["market"] == "unknown"
++    assert waiting["alignment"] == "unknown"
++    assert "conviction" not in waiting
++    bear = {"chart": "LEAVE", "side": "BUY", "button": True, "note": "stays"}
++    stamp_market(bear, "BEARISH", "wall")
++    assert bear["alignment"] == "against"
++    assert bear["button"] is True
++    assert bear["conviction"] == conviction_line("against", "wall")
++    assert alignment("BUY", "BEARISH") == "counter"
++
++
++def test_sent_and_paper_carry_the_reason_and_nothing_is_blocked(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    note_placed({
++        "who": "manual",
++        "symbol": "XAUUSD",
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "ticket": 44,
++        "order": "MARKET",
++        "market": "BULLISH",
++        "book_line": "buyers",
++        "owner": "manual",
++    })
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["context"]["reason"] == "with the M15. buyers"
++    assert sent[0]["context"]["alignment"] == "with"
++    note_paper("XAUUSD", [{
++        "chart": "UNFINISHED",
++        "button": True,
++        "side": "SELL",
++        "entry": 100,
++        "stop": 102,
++        "target": 96,
++        "targets": [96],
++        "market": "BULLISH",
++        "book_line": "sellers",
++    }], [], 100.0, 100.2, "2026-12-31 08:40:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text(encoding="utf-8").splitlines()]
++    assert paper[0]["context"]["reason"] == "against the M15. sellers"
++    assert paper[0]["context"]["alignment"] == "against"
++    page = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    assert 'id="brief"' in page
++    assert "r.alignment" in page
++    assert MANAGER_MODE == "shadow"
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)
+diff --git a/zeus_stage0/STAGE4_REPORT.md b/zeus_stage0/STAGE4_REPORT.md
+new file mode 100644
+index 0000000..9c200c5
+--- /dev/null
++++ b/zeus_stage0/STAGE4_REPORT.md
+@@ -0,0 +1,13 @@
++# Stage 4 — the desk knows the market
++
++Base: c0859ef. VERSION 2026.12.31-stage4. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed. A row is not hidden and its button is not changed. Against the M15 is recorded. It does not refuse a trade and it does not change the size.
++
++One brief per symbol per session (Asia, London, New York) in market_brief.json. The same session is not written again. The weekly brief is kept until the next week. A missing book is "unknown". No flip and no pull in five minutes is "no one confirmed".
++
++Every row's market field is the M15 headline the manager reads. Older than 120 seconds is unknown. Alignment is with, against, or unknown, from the manager's rule. It is shown on the row.
++
++A ready row stores context.reason on the SENT line and the paper line: "with the M15", "against the M15", or "M15 unknown", plus buyers, sellers, wall, flip, or none.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage4 · MANAGER shadow.
+diff --git a/zeus_stage0/install_stage0.py b/zeus_stage0/install_stage0.py
+index fa41bf9..bb848f5 100755
+--- a/zeus_stage0/install_stage0.py
++++ b/zeus_stage0/install_stage0.py
+@@ -26,8 +26,9 @@ FILES = (
+     "src/zeus3/v19/native_auto_dispatcher.py",
+     "src/zeus3/v19/v1_demo_execution_bridge.py",
+     "src/zeus3/v19/trailing_runtime.py",
++    "src/zeus3/v19/market_brief.py",
+ )
+-VERSION = "2026.12.31-stage3"
++VERSION = "2026.12.31-stage4"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/zeus_stage0/manager_book.diff b/zeus_stage0/manager_book.diff
+index bceb8d2..bd74bed 100644
+--- a/zeus_stage0/manager_book.diff
++++ b/zeus_stage0/manager_book.diff
+@@ -36,7 +36,7 @@
+ +STATS = Path("manager_flow_stats.json")
+ +OUTCOMES = Path("manager_outcomes.json")
+ +OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-+VERSION = "2026.12.31-stage3"
+++VERSION = "2026.12.31-stage4"
+ +TREND_SOURCE = "M15"
+ +MANAGER_MODE = "shadow"
+ +CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index 8a6cd68..b288608 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,63 +3,66 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 56 items
++collecting ... collected 59 items
+ 
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  1%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  3%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [  5%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [  7%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [  8%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 10%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 12%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 14%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 16%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 17%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 19%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 21%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 23%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 25%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 26%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 28%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 30%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 32%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 33%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 35%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 37%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 39%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 41%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 42%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 44%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 46%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 48%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 50%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 51%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 53%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 55%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 57%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 58%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 60%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 62%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 64%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 66%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 67%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 69%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 71%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 73%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 75%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 76%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 78%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 80%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 82%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 83%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 85%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 87%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  1%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  3%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  5%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  6%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  8%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 10%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 11%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 13%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 15%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 16%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 18%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 20%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 22%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 23%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 25%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 27%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 28%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 30%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 32%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 33%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 35%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 37%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 38%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 40%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 42%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 44%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 45%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 47%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 49%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 50%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 52%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 54%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 55%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 57%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 59%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 61%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 62%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 64%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 66%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 67%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 69%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 71%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 72%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 74%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 76%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 77%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 79%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 81%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 83%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 84%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 86%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 88%]
+ tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 56 passed in 0.60s ==============================
++============================== 59 passed in 0.60s ==============================
+diff --git a/zeus_stage0/src/zeus3/v19/desk_rules.py b/zeus_stage0/src/zeus3/v19/desk_rules.py
+index 0fb3644..5af0c92 100644
+--- a/zeus_stage0/src/zeus3/v19/desk_rules.py
++++ b/zeus_stage0/src/zeus3/v19/desk_rules.py
+@@ -1767,7 +1767,62 @@ def trade_context(row: dict[str, Any] | None, moment: datetime | None = None) ->
+     book = str(source.get("book") or "").strip().lower()
+     if book not in {"defend", "against", "missing", "hitting", "quiet", "turned", "pushing"}:
+         book = ""
+-    return {"trend": trend, "alignment": align, "session": session, "book": book}
++    return {"trend": trend, "alignment": align, "session": session, "book": book, "reason": _context_reason(source, align)}
++
++
++def book_word(kind: str, hit: str = "") -> str:
++    """buyers, sellers, wall, flip, or none. This does not decide a trade."""
++    text = str(kind or "").lower()
++    who = str(hit or "").upper()
++    if "flip" in text:
++        return "flip"
++    if text == "wall":
++        return "wall"
++    if who == "BUYERS" or text == "buyers":
++        return "buyers"
++    if who == "SELLERS" or text == "sellers":
++        return "sellers"
++    return "none"
++
++
++def conviction_line(alignment: str, book: str) -> str:
++    """Recorded when a row is ready. It does not refuse the trade and it does not change the size."""
++    head = {"with": "with the M15", "against": "against the M15"}.get(str(alignment or ""), "M15 unknown")
++    word = str(book or "none").strip().lower()
++    if word not in {"buyers", "sellers", "wall", "flip", "none"}:
++        word = "none"
++    return head + ". " + word
++
++
++def _context_reason(source: dict[str, Any], alignment: str) -> str:
++    stored = str(source.get("conviction") or "").strip()
++    if stored:
++        return stored
++    return conviction_line(alignment, str(source.get("book_line") or "none"))
++
++
++def stamp_market(row: dict[str, Any], trend: str, book_line: str = "none") -> None:
++    """Fill the market field from the M15 headline. The button, the note, and the row stay."""
++    kept = {key: row.get(key) for key in ("button", "tradeable", "state", "late", "note", "chart")}
++    word = str(trend or "").upper()
++    if word not in {"BULLISH", "BEARISH", "RANGE"}:
++        word = "unknown"
++    side = str(row.get("side") or "")
++    try:
++        from zeus3.v19.manager_book import alignment
++
++        mapped = {"with": "with", "counter": "against"}.get(alignment(side, word), "unknown")
++    except Exception:
++        mapped = "unknown"
++    if word == "unknown" or side not in {"BUY", "SELL"}:
++        mapped = "unknown"
++    row["market"] = word
++    row["alignment"] = mapped
++    if kept.get("button") is True:
++        row["conviction"] = conviction_line(mapped, book_line)
++        row["book_line"] = book_word(book_line)
++    for key, value in kept.items():
++        row[key] = value
+ 
+ 
+ def _stamp_age(start: str, now: str) -> float | None:
+diff --git a/zeus_stage0/src/zeus3/v19/manager_book.py b/zeus_stage0/src/zeus3/v19/manager_book.py
+index c9eb53e..b5f5cea 100755
+--- a/zeus_stage0/src/zeus3/v19/manager_book.py
++++ b/zeus_stage0/src/zeus3/v19/manager_book.py
+@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
+ STATS = Path("manager_flow_stats.json")
+ OUTCOMES = Path("manager_outcomes.json")
+ OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-VERSION = "2026.12.31-stage3"
++VERSION = "2026.12.31-stage4"
+ TREND_SOURCE = "M15"
+ MANAGER_MODE = "shadow"
+ CONFIRM_SECONDS = 30
+@@ -1246,6 +1246,12 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
+                 bid if isinstance(bid, (int, float)) and not isinstance(bid, bool) else None,
+                 ask if isinstance(ask, (int, float)) and not isinstance(ask, bool) else None,
+             )
++            try:
++                from zeus3.v19.market_brief import note_actor
++
++                note_actor(symbol, kind, side_pulled, moment)
++            except Exception:
++                pass
+             note_stat(symbol, "readings")
+             if kind in {"flip_up", "flip_down"}:
+                 note_stat(symbol, "flips")
+diff --git a/zeus_stage0/src/zeus3/v19/market_brief.py b/zeus_stage0/src/zeus3/v19/market_brief.py
+new file mode 100644
+index 0000000..bd82b9a
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/market_brief.py
+@@ -0,0 +1,250 @@
++"""One brief per symbol per session. It does not send and it does not size a trade."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any
++
++BRIEF = Path("market_brief.json")
++ACTORS = Path("market_actors.json")
++ACTOR_SECONDS = 300
++SESSIONS = {"ASIA": "Asia", "LONDON": "London", "NEW_YORK": "New York"}
++
++
++def _load(path: Path) -> dict[str, Any]:
++    try:
++        data = json.loads(path.read_text(encoding="utf-8"))
++    except (OSError, json.JSONDecodeError):
++        return {}
++    return data if isinstance(data, dict) else {}
++
++
++def _save(path: Path, data: dict[str, Any]) -> None:
++    path.write_text(json.dumps(data), encoding="utf-8")
++
++
++def _stamp(moment: datetime) -> str:
++    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
++
++
++def _when(text: str) -> datetime | None:
++    try:
++        return datetime.strptime(str(text or ""), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
++    except (TypeError, ValueError):
++        return None
++
++
++def note_actor(symbol: str, kind: str, pulled: str, now: datetime | None = None) -> None:
++    """Remember a raw-ladder flip or a named pull for five minutes. A quiet read only drops old ones."""
++    name = str(symbol or "").upper()
++    if not name:
++        return
++    moment = now or datetime.now(timezone.utc)
++    if moment.tzinfo is None:
++        moment = moment.replace(tzinfo=timezone.utc)
++    event = ""
++    if kind in {"flip_up", "flip_down"}:
++        event = "flip"
++    elif pulled == "bid":
++        event = "buyers"
++    elif pulled == "ask":
++        event = "sellers"
++    data = _load(ACTORS)
++    rows = [item for item in (data.get(name) or []) if isinstance(item, dict)]
++    if event:
++        rows.append({"at": _stamp(moment), "event": event})
++    kept = []
++    for item in rows:
++        when = _when(str(item.get("at") or ""))
++        if when is not None and (moment - when).total_seconds() <= ACTOR_SECONDS:
++            kept.append(item)
++    data[name] = kept
++    try:
++        _save(ACTORS, data)
++    except OSError:
++        pass
++
++
++def who_line(symbol: str, book: Any, now: datetime | None = None) -> str:
++    """The book that moved it. Missing is unknown. A quiet book is not a guess."""
++    from zeus3.v19.manager_book import book_stale
++
++    if book_stale(book):
++        return "unknown"
++    moment = now or datetime.now(timezone.utc)
++    if moment.tzinfo is None:
++        moment = moment.replace(tzinfo=timezone.utc)
++    latest = ""
++    latest_at: datetime | None = None
++    for item in _load(ACTORS).get(str(symbol or "").upper()) or []:
++        if not isinstance(item, dict):
++            continue
++        when = _when(str(item.get("at") or ""))
++        if when is None or (moment - when).total_seconds() > ACTOR_SECONDS:
++            continue
++        if latest_at is None or when >= latest_at:
++            latest_at = when
++            latest = str(item.get("event") or "")
++    if latest in {"flip", "buyers", "sellers", "wall"}:
++        return latest
++    return "no one confirmed"
++
++
++def _floor(symbol: str) -> float:
++    try:
++        from zeus3.v19.signals_engine import stop_floor
++
++        floor = float(stop_floor(symbol))
++    except Exception:
++        return 0.0
++    return floor if floor > 0 else 0.0
++
++
++def _moved(symbol: str, price: float | None, previous: float | None, bars: bool) -> str:
++    if not bars or price is None or previous is None:
++        return "unknown"
++    floor = _floor(symbol)
++    if floor <= 0:
++        return "unknown"
++    change = float(price) - float(previous)
++    size = abs(change) / floor
++    if size < 0.05:
++        return "Price is flat."
++    way = "up" if change > 0 else "down"
++    return "Price is " + way + " " + format(round(size, 1), ".1f") + "R."
++
++
++def _where(symbol: str, price: float | None, book: Any, trend: str, moved: str) -> str:
++    from zeus3.v19.manager_book import book_stale
++
++    if book_stale(book) or price is None or not isinstance(book, dict):
++        return "unknown"
++    names = (
++        ("poc", "the point of control"),
++        ("vah", "the value high"),
++        ("val", "the value low"),
++        ("unfinished_high", "the unfinished high"),
++        ("unfinished_low", "the unfinished low"),
++        ("bid_wall", "the bid wall"),
++        ("ask_wall", "the ask wall"),
++    )
++    found: list[tuple[float, str]] = []
++    for key, label in names:
++        try:
++            level = float(book.get(key))
++        except (TypeError, ValueError):
++            continue
++        if level > 0:
++            found.append((abs(float(price) - level), label))
++    floor = _floor(symbol)
++    if not found or floor <= 0:
++        return "unknown"
++    found.sort()
++    distance, label = found[0]
++    place = "Near " + label if distance <= floor + 1e-9 else "Not near " + label
++    if moved in {"unknown", "Price is flat."}:
++        lean = "The M15 read on that move is unknown."
++    elif trend == "BULLISH" and "up" in moved:
++        lean = "The M15 is with that move."
++    elif trend == "BEARISH" and "down" in moved:
++        lean = "The M15 is with that move."
++    elif trend in {"BULLISH", "BEARISH"}:
++        lean = "The M15 is against that move."
++    else:
++        lean = "The M15 read on that move is unknown."
++    return place + ". " + lean
++
++
++def _outlook(trend: str, who: str, book_missing: bool, bars: bool) -> str:
++    if book_missing or not bars:
++        return "unknown"
++    if trend == "BULLISH" and who in {"buyers", "flip"}:
++        return "The M15 swing is up and the book is with it."
++    if trend == "BEARISH" and who in {"sellers", "flip"}:
++        return "The M15 swing is down and the book is with it."
++    if trend == "BULLISH" and who == "sellers":
++        return "The M15 swing is up and the book is against it."
++    if trend == "BEARISH" and who == "buyers":
++        return "The M15 swing is down and the book is against it."
++    if trend == "BULLISH":
++        return "The M15 swing is up."
++    if trend == "BEARISH":
++        return "The M15 swing is down."
++    if trend == "RANGE":
++        return "The M15 swing is a range."
++    return "unknown"
++
++
++def _lines(symbol: str, price: float | None, previous: float | None, bars: bool, book: Any, trend: str, moment: datetime) -> dict[str, str]:
++    from zeus3.v19.manager_book import book_stale
++
++    if isinstance(book, dict):
++        book = dict(book)
++    who = who_line(symbol, book, moment)
++    moved = _moved(symbol, price, previous, bars)
++    missing = book_stale(book)
++    return {
++        "moved": moved,
++        "who": who,
++        "where": _where(symbol, price, book, trend, moved) if bars and not missing else "unknown",
++        "outlook": _outlook(trend, who, missing, bars),
++    }
++
++
++def write_brief(symbol: str, moment: datetime, price: float | None, bars: bool, book: Any) -> dict[str, Any]:
++    """Write this session once. The weekly brief stays until the next week."""
++    from zeus3.v19.manager_book import read_trend
++    from zeus3.v19.session_clock import operational_session_date, operational_session_key
++
++    name = str(symbol or "").upper()
++    if moment.tzinfo is None:
++        moment = moment.replace(tzinfo=timezone.utc)
++    key = operational_session_key(moment)
++    label = SESSIONS.get(key, "")
++    day = operational_session_date(moment) or ""
++    session_key = key + "|" + day if label and day else ""
++    trend = read_trend(name, moment)
++    data = _load(BRIEF)
++    row = data.get(name) if isinstance(data.get(name), dict) else {}
++    session = row.get("session") if isinstance(row.get("session"), dict) else {}
++    weekly = row.get("weekly") if isinstance(row.get("weekly"), dict) else {}
++    if session_key and session.get("key") == session_key:
++        shown = session
++    elif not session_key:
++        shown = session
++    else:
++        previous = session.get("price") if isinstance(session.get("price"), (int, float)) and not isinstance(session.get("price"), bool) else None
++        lines = _lines(name, price, previous, bars, book, trend, moment)
++        shown = {
++            "key": session_key,
++            "name": label,
++            "at": _stamp(moment),
++            "price": float(price) if isinstance(price, (int, float)) and not isinstance(price, bool) and float(price) > 0 else None,
++            "lines": lines,
++        }
++        session = shown
++    week = str(moment.isocalendar()[0]) + "-W" + format(moment.isocalendar()[1], "02d")
++    if not weekly or weekly.get("key") != week:
++        if shown.get("lines"):
++            weekly = {"key": week, "at": _stamp(moment), "lines": dict(shown["lines"])}
++        elif not weekly:
++            weekly = {}
++    data[name] = {"session": session, "weekly": weekly}
++    try:
++        _save(BRIEF, data)
++    except OSError:
++        pass
++    lines = shown.get("lines") if isinstance(shown.get("lines"), dict) else {}
++    return {
++        "session": str(shown.get("name") or ""),
++        "at": str(shown.get("at") or ""),
++        "lines": {
++            "moved": str(lines.get("moved") or "unknown"),
++            "who": str(lines.get("who") or "unknown"),
++            "where": str(lines.get("where") or "unknown"),
++            "outlook": str(lines.get("outlook") or "unknown"),
++        },
++        "weekly": weekly.get("key") or "",
++    }
+diff --git a/zeus_stage0/src/zeus3/v19/signals_engine.py b/zeus_stage0/src/zeus3/v19/signals_engine.py
+index 69b1fc9..5a38539 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_engine.py
++++ b/zeus_stage0/src/zeus3/v19/signals_engine.py
+@@ -7311,7 +7311,15 @@ def note_placed(row: dict[str, Any]) -> None:
+     try:
+         from zeus3.v19.desk_rules import trade_context
+ 
+-        sent["context"] = trade_context({"side": row.get("side"), "market": market, "trend": trend, "session": row.get("session"), "book": row.get("book")})
++        sent["context"] = trade_context({
++            "side": row.get("side"),
++            "market": market,
++            "trend": trend,
++            "session": row.get("session"),
++            "book": row.get("book"),
++            "conviction": row.get("conviction"),
++            "book_line": row.get("book_line"),
++        })
+     except Exception:
+         sent["context"] = {"trend": "", "alignment": "unknown", "session": "", "book": ""}
+     if ticket_id <= 0:
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+index c443220..ccd050a 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -233,6 +233,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
+   <a id="bookon" href="/v19/private">ON</a>
+   <span class="muted" id="clock"></span>
+ </header>
++<div id="brief" class="muted" style="padding:4px 14px 0;font:12px Consolas,monospace"></div>
+ <script>fetch("/api/v19/private").then(function(r){return r.json()}).then(function(s){var n=document.getElementById("bookon");if(!n||!s)return;n.textContent=s.armed?"ON":"OFF";if(s.armed)n.className="here";}).catch(function(){});</script>
+ <div id="sessions" class="muted" style="padding:6px 14px 0;font:12px Consolas,monospace"></div>
+ <div class="row" style="padding:10px">
+@@ -1723,7 +1724,16 @@ function paintPlay(){
+   playDrawn=html;
+   box.innerHTML=html;
+ }
++function paintBrief(){
++  const box=$("brief");
++  if(!box) return;
++  const brief=(data&&data.brief)||{};
++  const lines=brief.lines||{};
++  if(!brief.session){box.textContent="No brief for this session.";return}
++  box.textContent=brief.session+" · "+(lines.moved||"unknown")+" · "+(lines.who||"unknown")+" · "+(lines.where||"unknown")+" · "+(lines.outlook||"unknown");
++}
+ function paint(){
++  paintBrief();
+   paintMood();
+   paintPlay();
+   paintSessions();
+@@ -1744,7 +1754,7 @@ function paint(){
+       const button=orderButtons(r);
+       const play=r.play==="open"?" lot":(r.play==="live"?" live":(r.play==="flip"?" flip":(r.play==="missed"||r.left?" gone":"")));
+       const noteCell=noteHtml(r, late);
+-      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
++      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}${r.alignment?` <span class="muted">${r.alignment}</span>`:""}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
+     }).join("");
+   const f=data.flow||{}, ladder=data.ladder||{};
+   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
+@@ -5816,9 +5826,22 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
+         "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+     }
+     try:
+-        from zeus3.v19.manager_book import publish_trend
+-
+-        publish_trend(symbol, str(payload.get("market") or ""))
++        from zeus3.v19.desk_rules import book_word, stamp_market
++        from zeus3.v19.manager_book import publish_trend, read_trend
++        from zeus3.v19.market_brief import write_brief
++        from zeus3.v19.signals_engine import _headline, swings
++
++        m15 = bars_by_chart.get("M15") or []
++        headline = _headline(swings(m15)) if m15 else ""
++        publish_trend(symbol, headline)
++        trend = read_trend(symbol)
++        view = book.get("depth_view") if isinstance(book, dict) else None
++        word = book_word(str((view or {}).get("kind") or ""), str((view or {}).get("hit") or ""))
++        for row in rows:
++            if isinstance(row, dict):
++                stamp_market(row, trend, word)
++        payload["market"] = trend
++        payload["brief"] = write_brief(symbol, datetime.now(timezone.utc), bid, bool(m15), book if isinstance(book, dict) else None)
+     except Exception:
+         pass
+     try:
+diff --git a/zeus_stage0/tests/test_manager_replacement.py b/zeus_stage0/tests/test_manager_replacement.py
+index dde1e66..bcd8b55 100755
+--- a/zeus_stage0/tests/test_manager_replacement.py
++++ b/zeus_stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage3" in text
++    assert "2026.12.31-stage4" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/zeus_stage0/tests/test_stage4_brief.py b/zeus_stage0/tests/test_stage4_brief.py
+new file mode 100644
+index 0000000..509f2ca
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage4_brief.py
+@@ -0,0 +1,135 @@
++"""Stage 4. The desk records the market. It does not block a trade or change a size."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++from zeus3.v19.desk_rules import conviction_line, stamp_market
++from zeus3.v19.manager_book import MANAGER_MODE, alignment, publish_trend
++from zeus3.v19.market_brief import note_actor, who_line, write_brief
++from zeus3.v19.signals_engine import AUTO_STOP, note_paper, note_placed
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    london = datetime(2026, 12, 31, 8, 30, tzinfo=timezone.utc)
++    later = london + timedelta(minutes=20)
++    york = datetime(2026, 12, 31, 14, 0, tzinfo=timezone.utc)
++    publish_trend("XAUUSD", "BULLISH", "2026-12-31 08:30:00")
++    book = {"fresh": True, "poc": 100.0, "levels": [{"price": 100, "bid_contracts": 10, "ask_contracts": 4}]}
++    first = write_brief("XAUUSD", london, 100.0, True, book)
++    again = write_brief("XAUUSD", later, 130.0, True, book)
++    assert first["session"] == "London"
++    assert again["lines"] == first["lines"]
++    assert again["at"] == first["at"]
++    assert first["lines"]["moved"] == "unknown"
++    stored = json.loads((tmp_path / "market_brief.json").read_text(encoding="utf-8"))
++    weekly = stored["XAUUSD"]["weekly"]["lines"]
++    publish_trend("XAUUSD", "BULLISH", "2026-12-31 14:00:00")
++    note_actor("XAUUSD", "flip_up", "", york)
++    second = write_brief("XAUUSD", york, 102.0, True, {"fresh": True, "poc": 102.0})
++    assert second["session"] == "New York"
++    assert second["lines"]["moved"] == "Price is up 1.0R."
++    assert second["lines"]["who"] == "flip"
++    assert second["lines"]["where"].startswith("Near the point of control")
++    assert "with that move" in second["lines"]["where"]
++    assert second["lines"]["outlook"] == "The M15 swing is up and the book is with it."
++    kept = json.loads((tmp_path / "market_brief.json").read_text(encoding="utf-8"))
++    assert kept["XAUUSD"]["weekly"]["lines"] == weekly
++    assert kept["XAUUSD"]["weekly"]["key"] == first["weekly"]
++    quiet = write_brief("NAS100", york, 20000.0, True, {"fresh": True, "poc": 20000.0})
++    assert quiet["lines"]["who"] == "no one confirmed"
++    missing = write_brief("XAGUSD", london, 30.0, True, None)
++    assert missing["lines"]["who"] == "unknown"
++    assert missing["lines"]["where"] == "unknown"
++    assert missing["lines"]["outlook"] == "unknown"
++    old = york - timedelta(minutes=6)
++    note_actor("WTI", "flip_down", "", old)
++    assert who_line("WTI", {"fresh": True}, york) == "no one confirmed"
++
++
++def test_alignment_matches_the_manager_and_a_row_is_not_hidden() -> None:
++    assert alignment("BUY", "BULLISH") == "with"
++    assert alignment("SELL", "BEARISH") == "with"
++    assert alignment("BUY", "BEARISH") == "counter"
++    assert alignment("BUY", "RANGE") == "range"
++    row = {
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "button": True,
++        "tradeable": True,
++        "state": "READY",
++        "note": "From 100 the stop stays 98.",
++        "market": "BEARISH",
++    }
++    waiting = {"chart": "SCALP", "side": "SELL", "button": False, "tradeable": False, "state": "WAIT", "note": "Not a trade."}
++    rows = [row, waiting]
++    stamp_market(row, "BULLISH", "buyers")
++    stamp_market(waiting, "unknown", "none")
++    assert rows[0]["chart"] == "UNFINISHED"
++    assert rows[1]["chart"] == "SCALP"
++    assert row["button"] is True
++    assert row["tradeable"] is True
++    assert row["state"] == "READY"
++    assert row["note"] == "From 100 the stop stays 98."
++    assert row["market"] == "BULLISH"
++    assert row["alignment"] == "with"
++    assert row["conviction"] == "with the M15. buyers"
++    assert waiting["button"] is False
++    assert waiting["market"] == "unknown"
++    assert waiting["alignment"] == "unknown"
++    assert "conviction" not in waiting
++    bear = {"chart": "LEAVE", "side": "BUY", "button": True, "note": "stays"}
++    stamp_market(bear, "BEARISH", "wall")
++    assert bear["alignment"] == "against"
++    assert bear["button"] is True
++    assert bear["conviction"] == conviction_line("against", "wall")
++    assert alignment("BUY", "BEARISH") == "counter"
++
++
++def test_sent_and_paper_carry_the_reason_and_nothing_is_blocked(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    note_placed({
++        "who": "manual",
++        "symbol": "XAUUSD",
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "ticket": 44,
++        "order": "MARKET",
++        "market": "BULLISH",
++        "book_line": "buyers",
++        "owner": "manual",
++    })
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["context"]["reason"] == "with the M15. buyers"
++    assert sent[0]["context"]["alignment"] == "with"
++    note_paper("XAUUSD", [{
++        "chart": "UNFINISHED",
++        "button": True,
++        "side": "SELL",
++        "entry": 100,
++        "stop": 102,
++        "target": 96,
++        "targets": [96],
++        "market": "BULLISH",
++        "book_line": "sellers",
++    }], [], 100.0, 100.2, "2026-12-31 08:40:00")
++    paper = [json.loads(line) for line in (tmp_path / "signal_paper.jsonl").read_text(encoding="utf-8").splitlines()]
++    assert paper[0]["context"]["reason"] == "against the M15. sellers"
++    assert paper[0]["context"]["alignment"] == "against"
++    page = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    assert 'id="brief"' in page
++    assert "r.alignment" in page
++    assert MANAGER_MODE == "shadow"
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)

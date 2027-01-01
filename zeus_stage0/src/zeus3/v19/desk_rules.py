@@ -1767,7 +1767,62 @@ def trade_context(row: dict[str, Any] | None, moment: datetime | None = None) ->
     book = str(source.get("book") or "").strip().lower()
     if book not in {"defend", "against", "missing", "hitting", "quiet", "turned", "pushing"}:
         book = ""
-    return {"trend": trend, "alignment": align, "session": session, "book": book}
+    return {"trend": trend, "alignment": align, "session": session, "book": book, "reason": _context_reason(source, align)}
+
+
+def book_word(kind: str, hit: str = "") -> str:
+    """buyers, sellers, wall, flip, or none. This does not decide a trade."""
+    text = str(kind or "").lower()
+    who = str(hit or "").upper()
+    if "flip" in text:
+        return "flip"
+    if text == "wall":
+        return "wall"
+    if who == "BUYERS" or text == "buyers":
+        return "buyers"
+    if who == "SELLERS" or text == "sellers":
+        return "sellers"
+    return "none"
+
+
+def conviction_line(alignment: str, book: str) -> str:
+    """Recorded when a row is ready. It does not refuse the trade and it does not change the size."""
+    head = {"with": "with the M15", "against": "against the M15"}.get(str(alignment or ""), "M15 unknown")
+    word = str(book or "none").strip().lower()
+    if word not in {"buyers", "sellers", "wall", "flip", "none"}:
+        word = "none"
+    return head + ". " + word
+
+
+def _context_reason(source: dict[str, Any], alignment: str) -> str:
+    stored = str(source.get("conviction") or "").strip()
+    if stored:
+        return stored
+    return conviction_line(alignment, str(source.get("book_line") or "none"))
+
+
+def stamp_market(row: dict[str, Any], trend: str, book_line: str = "none") -> None:
+    """Fill the market field from the M15 headline. The button, the note, and the row stay."""
+    kept = {key: row.get(key) for key in ("button", "tradeable", "state", "late", "note", "chart")}
+    word = str(trend or "").upper()
+    if word not in {"BULLISH", "BEARISH", "RANGE"}:
+        word = "unknown"
+    side = str(row.get("side") or "")
+    try:
+        from zeus3.v19.manager_book import alignment
+
+        mapped = {"with": "with", "counter": "against"}.get(alignment(side, word), "unknown")
+    except Exception:
+        mapped = "unknown"
+    if word == "unknown" or side not in {"BUY", "SELL"}:
+        mapped = "unknown"
+    row["market"] = word
+    row["alignment"] = mapped
+    if kept.get("button") is True:
+        row["conviction"] = conviction_line(mapped, book_line)
+        row["book_line"] = book_word(book_line)
+    for key, value in kept.items():
+        row[key] = value
 
 
 def _stamp_age(start: str, now: str) -> float | None:

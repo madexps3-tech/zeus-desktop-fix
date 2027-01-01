@@ -7311,7 +7311,15 @@ def note_placed(row: dict[str, Any]) -> None:
     try:
         from zeus3.v19.desk_rules import trade_context
 
-        sent["context"] = trade_context({"side": row.get("side"), "market": market, "trend": trend, "session": row.get("session"), "book": row.get("book")})
+        sent["context"] = trade_context({
+            "side": row.get("side"),
+            "market": market,
+            "trend": trend,
+            "session": row.get("session"),
+            "book": row.get("book"),
+            "conviction": row.get("conviction"),
+            "book_line": row.get("book_line"),
+        })
     except Exception:
         sent["context"] = {"trend": "", "alignment": "unknown", "session": "", "book": ""}
     if ticket_id <= 0:

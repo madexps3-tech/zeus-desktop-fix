@@ -233,6 +233,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   <a id="bookon" href="/v19/private">ON</a>
   <span class="muted" id="clock"></span>
 </header>
+<div id="brief" class="muted" style="padding:4px 14px 0;font:12px Consolas,monospace"></div>
 <script>fetch("/api/v19/private").then(function(r){return r.json()}).then(function(s){var n=document.getElementById("bookon");if(!n||!s)return;n.textContent=s.armed?"ON":"OFF";if(s.armed)n.className="here";}).catch(function(){});</script>
 <div id="sessions" class="muted" style="padding:6px 14px 0;font:12px Consolas,monospace"></div>
 <div class="row" style="padding:10px">
@@ -1723,7 +1724,16 @@ function paintPlay(){
   playDrawn=html;
   box.innerHTML=html;
 }
+function paintBrief(){
+  const box=$("brief");
+  if(!box) return;
+  const brief=(data&&data.brief)||{};
+  const lines=brief.lines||{};
+  if(!brief.session){box.textContent="No brief for this session.";return}
+  box.textContent=brief.session+" · "+(lines.moved||"unknown")+" · "+(lines.who||"unknown")+" · "+(lines.where||"unknown")+" · "+(lines.outlook||"unknown");
+}
 function paint(){
+  paintBrief();
   paintMood();
   paintPlay();
   paintSessions();
@@ -1744,7 +1754,7 @@ function paint(){
       const button=orderButtons(r);
       const play=r.play==="open"?" lot":(r.play==="live"?" live":(r.play==="flip"?" flip":(r.play==="missed"||r.left?" gone":"")));
       const noteCell=noteHtml(r, late);
-      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
+      return `<tr class="${r.chart===pickedRow?"pick":""}${play}" onclick="pickedRow='${r.chart}';paint()"><td>${r.chart}${r.alignment?` <span class="muted">${r.alignment}</span>`:""}</td><td>${stateCell}</td><td class="big">${side}</td><td class="big">${r.entry??"—"}</td><td class="big">${r.stop??"—"}</td><td class="big">${targets}</td><td>${harvest}</td><td>${noteCell}</td><td>${button}</td></tr>`;
     }).join("");
   const f=data.flow||{}, ladder=data.ladder||{};
   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
@@ -5816,9 +5826,22 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
     }
     try:
-        from zeus3.v19.manager_book import publish_trend
+        from zeus3.v19.desk_rules import book_word, stamp_market
+        from zeus3.v19.manager_book import publish_trend, read_trend
+        from zeus3.v19.market_brief import write_brief
+        from zeus3.v19.signals_engine import _headline, swings
 
-        publish_trend(symbol, str(payload.get("market") or ""))
+        m15 = bars_by_chart.get("M15") or []
+        headline = _headline(swings(m15)) if m15 else ""
+        publish_trend(symbol, headline)
+        trend = read_trend(symbol)
+        view = book.get("depth_view") if isinstance(book, dict) else None
+        word = book_word(str((view or {}).get("kind") or ""), str((view or {}).get("hit") or ""))
+        for row in rows:
+            if isinstance(row, dict):
+                stamp_market(row, trend, word)
+        payload["market"] = trend
+        payload["brief"] = write_brief(symbol, datetime.now(timezone.utc), bid, bool(m15), book if isinstance(book, dict) else None)
     except Exception:
         pass
     try:

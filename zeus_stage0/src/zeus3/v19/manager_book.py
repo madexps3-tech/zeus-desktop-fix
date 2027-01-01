@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
 STATS = Path("manager_flow_stats.json")
 OUTCOMES = Path("manager_outcomes.json")
 OUTCOME_LOG = Path("manager_outcomes.jsonl")
-VERSION = "2026.12.31-stage3"
+VERSION = "2026.12.31-stage4"
 TREND_SOURCE = "M15"
 MANAGER_MODE = "shadow"
 CONFIRM_SECONDS = 30
@@ -1246,6 +1246,12 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                 bid if isinstance(bid, (int, float)) and not isinstance(bid, bool) else None,
                 ask if isinstance(ask, (int, float)) and not isinstance(ask, bool) else None,
             )
+            try:
+                from zeus3.v19.market_brief import note_actor
+
+                note_actor(symbol, kind, side_pulled, moment)
+            except Exception:
+                pass
             note_stat(symbol, "readings")
             if kind in {"flip_up", "flip_down"}:
                 note_stat(symbol, "flips")
