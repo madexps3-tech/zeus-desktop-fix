@@ -1035,6 +1035,20 @@ function draw(){
     const reach=Math.max(span*4, Math.abs(candleMid)*0.004, 1e-6);
     if(Math.abs(price-candleMid)<=reach){lo=Math.min(lo, price); hi=Math.max(hi, price);}
   });
+  const sessionKeys=["ASIA","LONDON","NEW_YORK","YESTERDAY"];
+  function sessionKey(level){
+    const name=String((level&&level.name)||"").replace(/^PREVIOUS /,"");
+    const key=name.split(" ")[0];
+    return sessionKeys.indexOf(key)>=0?key:"";
+  }
+  levels.forEach(level=>{
+    if(level.kind!=="RANGE"||!sessionKey(level)) return;
+    [Number(level.high), Number(level.low)].forEach(price=>{
+      if(!isFinite(price)||price<=0) return;
+      const reach=Math.max(span*8, Math.abs(candleMid)*0.02, 1e-6);
+      if(Math.abs(price-candleMid)<=reach){lo=Math.min(lo, price); hi=Math.max(hi, price);}
+    });
+  });
   const nextHighs=uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>candleHi)).sort((a,b)=>a-b).slice(0,6);
   const nextLows=uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price<candleLo)).sort((a,b)=>b-a).slice(0,6);
   const pad=Math.max(hi-lo, 0.00001)*0.08; lo-=pad; hi+=pad;
@@ -1080,8 +1094,23 @@ function draw(){
     ctx.strokeRect(x0, boxTop, Math.max(8, plotR-x0), boxH);
     placeText(name, x0+4, Math.max(plotT+11, boxTop-3), color);
   };
+  function paintSessionLevel(price, label, color){
+    const level=Number(price);
+    if(!isFinite(level)||level<=0) return;
+    let yy=y(level), text=label+" "+level;
+    if(level>hi){yy=plotT+10; text=label+" "+level+" ABOVE";}
+    else if(level<lo){yy=plotB-8; text=label+" "+level+" BELOW";}
+    ctx.setLineDash([5,4]); ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(plotL, yy); ctx.lineTo(plotR, yy); ctx.stroke();
+    ctx.setLineDash([]);
+    placeText(text, plotL+4, Math.min(plotB-6, Math.max(plotT+12, yy-4)), color);
+  }
+  levels.filter(level=>level.kind==="RANGE"&&sessionKey(level)).forEach(level=>{
+    const color=LEVEL_COLOR[sessionKey(level)]||"#8ea3b8";
+    paintSessionLevel(level.high, (level.name||sessionKey(level))+" HIGH", color);
+    paintSessionLevel(level.low, (level.name||sessionKey(level))+" LOW", color);
+  });
   if(showZones){
-    levels.filter(level=>level.kind==="RANGE").forEach(level=>{
+    levels.filter(level=>level.kind==="RANGE"&&!sessionKey(level)).forEach(level=>{
       const high=Number(level.high), lowP=Number(level.low);
       const color=LEVEL_COLOR[(level.name||"").split(" ")[0]]||"#8ea3b8";
       const band=bandFor(high-lowP);
@@ -1117,12 +1146,15 @@ function draw(){
     });
   }
   const flowNow=data.flow||{};
-  [["#f0c956", flowNow.poc, "POC"], ["#8ea3b8", flowNow.vah, "VALUE HIGH"], ["#8ea3b8", flowNow.val, "VALUE LOW"]].forEach(line=>{
-    const price=Number(line[1]);
-    if(!isFinite(price)||price<lo||price>hi) return;
-    ctx.setLineDash([2,4]); ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle=line[0]; placeText(line[2]+" "+price, plotL+4, y(price)-4, line[0]);
-  });
+  const pocN=Number(flowNow.poc), vahN=Number(flowNow.vah), valN=Number(flowNow.val);
+  if(isFinite(pocN)&&pocN>0&&isFinite(vahN)&&vahN>0&&isFinite(valN)&&valN>0){
+    [["#f0c956", pocN, "POC"], ["#8ea3b8", vahN, "VALUE HIGH"], ["#8ea3b8", valN, "VALUE LOW"]].forEach(line=>{
+      const price=Number(line[1]);
+      if(!isFinite(price)||price<lo||price>hi) return;
+      ctx.setLineDash([2,4]); ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle=line[0]; placeText(line[2]+" "+price, plotL+4, y(price)-4, line[0]);
+    });
+  }
   const magnetHigh=Number(flowNow.unfinished_high), magnetLow=Number(flowNow.unfinished_low);
   ctx.save();
   ctx.lineWidth=3;
@@ -1756,6 +1788,7 @@ function paintBrief(){
   if(!box) return;
   const brief=(data&&data.brief)||{};
   const lines=brief.lines||{};
+  if(brief.error){box.textContent=String(brief.error);return}
   if(!brief.session){box.textContent="No brief for this session.";return}
   box.textContent=brief.session+" · "+(lines.moved||"unknown")+" · "+(lines.who||"unknown")+" · "+(lines.where||"unknown")+" · "+(lines.outlook||"unknown");
 }
@@ -1767,7 +1800,11 @@ function paint(){
   paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
-  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY"&&r.chart!=="PRIOR"&&r.chart!=="BALANCE");
+  let rows=(data.rows||[]).filter(r=>r&&r.chart!=="INTRADAY"&&r.chart!=="PRIOR"&&r.chart!=="BALANCE");
+  if(!rows.length){
+    const why=String((data&&data.row_reason)||((data&&data.partial)?"Candles are up. Reading the rows.":"No row was returned."));
+    rows=[{chart:"ROWS", state:"SHOWN", side:"", note:why.indexOf("No row.")===0?why:("No row. "+why)}];
+  }
   if(pickedRow==="INTRADAY") pickedRow="INTERDAY";
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
     rows.map(r=>{
@@ -1785,6 +1822,7 @@ function paint(){
     }).join("");
   const f=data.flow||{}, ladder=data.ladder||{};
   $("flow").innerHTML=`<div class="muted">ORDER FLOW · THIS PAIR</div>
+    ${f.mbo_line?`<div>${f.mbo_line}</div>`:""}
     <div>DELTA 5s</div><b>${f.delta_5s??"not in this book"}</b>
     <div>DELTA 60s</div><b>${f.delta_60s??"not in this book"}</b>
     ${f.ts_records!=null?`<div class="muted">${f.ts_records} time and sales records. ${f.ts_used||0} counted.</div>`:""}
@@ -1805,7 +1843,6 @@ function paint(){
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
     <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(((data.depth_book&&data.depth_book.levels)||[]).length?"The futures book is on the chart. It is not this quote.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))))}</div>
-    ${f.mbo_line?`<div class="muted">${f.mbo_line}</div>`:""}
     <div class="muted">${f.note||""}</div>`;
   const stateBox=$("statetape");
   if(stateBox){
@@ -5743,7 +5780,25 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if line_low is not None and y_low and abs(line_low - y_low) <= max(abs(line_low) * 1e-4, 1e-8):
         line_low = None
     pools = liquidity(levels, bars_by_chart)
-    rows = build_rows(symbol, bars_by_chart, book, spread, levels, bid, ask)
+    row_reason = ""
+    try:
+        rows = build_rows(symbol, bars_by_chart, book, spread, levels, bid, ask)
+    except Exception as exc:
+        rows = []
+        row_reason = str(exc) or exc.__class__.__name__
+    if not rows:
+        reason = row_reason or "build_rows returned nothing."
+        rows = [{
+            "chart": "ROWS",
+            "state": "SHOWN",
+            "side": "",
+            "note": "No row. " + reason,
+            "button": False,
+            "entry": None,
+            "stop": None,
+            "target": None,
+            "tradeable": False,
+        }]
     from zeus3.v19.signals_engine import mark_swing_hit
 
     for row in rows:
@@ -5970,7 +6025,6 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     try:
         from zeus3.v19.desk_rules import book_word, stamp_market
         from zeus3.v19.manager_book import publish_trend, read_trend
-        from zeus3.v19.market_brief import write_brief
 
         m15 = bars_by_chart.get("M15") or []
         headline = _headline(swings(m15)) if m15 else ""
@@ -5982,9 +6036,25 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             if isinstance(row, dict):
                 stamp_market(row, trend, word)
         payload["market"] = trend
-        payload["brief"] = write_brief(symbol, datetime.now(timezone.utc), bid, bool(m15), book if isinstance(book, dict) else None)
     except Exception:
         pass
+    try:
+        from zeus3.v19.market_brief import write_brief
+
+        m15 = bars_by_chart.get("M15") or []
+        brief = write_brief(symbol, datetime.now(timezone.utc), bid, bool(m15), book if isinstance(book, dict) else None)
+        if not isinstance(brief, dict):
+            brief = {"session": "", "lines": {}, "error": "Brief failed: the brief was not a page."}
+        elif m15 and not str(brief.get("session") or "") and not brief.get("error"):
+            brief = dict(brief)
+            brief["error"] = "No brief for this session."
+        payload["brief"] = brief
+    except Exception as exc:
+        payload["brief"] = {
+            "session": "",
+            "lines": {},
+            "error": "Brief failed: " + str(exc) + ".",
+        }
     try:
         from zeus3.v19.state_tape import record as tape_record
 
@@ -6518,6 +6588,26 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
         return None
     bid = float(getattr(quote, "bid", 0) or 0) if quote is not None else 0.0
     ask = float(getattr(quote, "ask", 0) or 0) if quote is not None else 0.0
+    flow: dict[str, Any] = {}
+    try:
+        if _read_raw(symbol) is None:
+            flow["mbo_line"] = _mbo_missing_line()
+    except Exception as exc:
+        flow["mbo_line"] = "No zeus_mbo file for this symbol. Looked in " + str(exc) + "."
+    pools: list[dict[str, Any]] = []
+    try:
+        cached_m15 = _CACHE.get(symbol + "|M15")
+        m15_bars = list(cached_m15[1]) if cached_m15 and cached_m15[1] else []
+        if not m15_bars and chart == "M15":
+            m15_bars = list(candles)
+        if m15_bars:
+            day_levels = session_levels(m15_bars)
+            pools = [
+                pool for pool in liquidity(day_levels, {"M15": m15_bars})
+                if str(pool.get("kind") or "") == "RANGE"
+            ]
+    except Exception:
+        pools = []
     return {
         "ok": True,
         "symbol": symbol,
@@ -6525,9 +6615,10 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
         "candles": candles,
         "quote": {"bid": bid, "ask": ask},
         "rows": [],
-        "flow": {},
+        "row_reason": "Candles are up. Reading the rows.",
+        "flow": flow,
         "positions": [],
-        "pools": [],
+        "pools": pools,
         "broker": symbol,
         "symbol_rows": _symbol_rows(),
         "switches": row_switches(),

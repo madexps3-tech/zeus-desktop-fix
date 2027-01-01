@@ -27,6 +27,7 @@ FILES = (
     "src/zeus3/v19/v1_demo_execution_bridge.py",
     "src/zeus3/v19/trailing_runtime.py",
     "src/zeus3/v19/market_brief.py",
+    "src/zeus3/v19/session_clock.py",
     "src/zeus3/v19/report.py",
     "src/zeus3/v19/adviser.py",
     "src/gold_shadow/mbo_book.py",
