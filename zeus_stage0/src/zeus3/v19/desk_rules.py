@@ -1331,6 +1331,114 @@ def _ticket_owner(row: dict[str, Any]) -> str:
     return ""
 
 
+OWNED_NOTE = "Advice. The manager owns this ticket. Nothing was sent."
+WIDER_NOTE = "Refused. The stop would be wider. Nothing was sent."
+
+
+def manager_owns_ticket(ticket: int) -> bool:
+    """True when this ticket is in signal_tickets.json for the manager.
+
+    An explicit owner is kept. An old ticket with no owner field is the manager's
+    only when the chart is on the allow-list. Manual, private, blank, and a ticket
+    that is not in the file are not the manager's.
+    """
+    try:
+        number = int(ticket or 0)
+    except (TypeError, ValueError):
+        return False
+    if number <= 0:
+        return False
+    row = _load_tickets().get(str(number))
+    if not isinstance(row, dict):
+        return False
+    if "owner" in row and str(row.get("owner") or "").strip():
+        return str(row.get("owner")).strip().lower() == "manager"
+    if "ZEUS PRIVATE" in str(row.get("note") or ""):
+        return False
+    return chart_role(str(row.get("chart") or "")) == "manager"
+
+
+def stop_is_wider(side: str, entry: Any, current: Any, proposed: Any) -> bool:
+    """True when the proposed stop is farther from the entry than the stop on the ticket now."""
+    del side
+    try:
+        entry_n = float(entry)
+        current_n = float(current)
+        proposed_n = float(proposed)
+    except (TypeError, ValueError):
+        return False
+    if current_n <= 0 or proposed_n <= 0:
+        return False
+    return abs(proposed_n - entry_n) > abs(current_n - entry_n) + 1e-9
+
+
+def _refuse_seen(key: str, note: str) -> bool:
+    """True the first time this ticket and reason are written."""
+    import json
+    from pathlib import Path
+    from threading import Lock
+
+    lock = getattr(_refuse_seen, "lock", None)
+    if lock is None:
+        lock = Lock()
+        setattr(_refuse_seen, "lock", lock)
+    path = Path("manager_refuse.json")
+    with lock:
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        if key in saved:
+            return False
+        saved[key] = note
+        if len(saved) > 500:
+            for old in list(saved)[: len(saved) - 500]:
+                saved.pop(old, None)
+        try:
+            path.write_text(json.dumps(saved), encoding="utf-8")
+        except OSError:
+            pass
+    return True
+
+
+def note_owned(ticket: int, reason: str) -> None:
+    """One line per ticket per reason. The sentence does not change."""
+    try:
+        number = int(ticket or 0)
+    except (TypeError, ValueError):
+        return
+    if number <= 0 or not reason:
+        return
+    if not _refuse_seen(str(number) + "|" + str(reason), OWNED_NOTE):
+        return
+    _live_write({"event": "ADVICE", "ticket": number, "reason": str(reason), "note": OWNED_NOTE})
+
+
+def refuse_wider(ticket: int, side: str, entry: Any, current: Any, proposed: Any) -> bool:
+    """True when the stop is not sent. Logged once per ticket and the two prices."""
+    if not stop_is_wider(side, entry, current, proposed):
+        return False
+    try:
+        number = int(ticket or 0)
+        current_n = float(current)
+        proposed_n = float(proposed)
+    except (TypeError, ValueError):
+        return True
+    key = "|".join(("wider", str(number), format(current_n, ".5f"), format(proposed_n, ".5f")))
+    if number > 0 and _refuse_seen(key, WIDER_NOTE):
+        _live_write({
+            "event": "ADVICE",
+            "ticket": number,
+            "reason": "wider",
+            "stop": current_n,
+            "proposed": proposed_n,
+            "note": WIDER_NOTE,
+        })
+    return True
+
+
 def remember_ticket(row: dict[str, Any]) -> None:
     """A ticket Zeus opened. An older ticket is not added, so it is not given a made-up best price."""
     try:

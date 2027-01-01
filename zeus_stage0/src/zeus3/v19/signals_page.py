@@ -2513,7 +2513,7 @@ async function leaveTick(){
     job.busy=true;
     try{
       if(!job.trail){
-        await closeTicket(ticket);
+        await leaveModify(ticket, {action:"CLOSE"});
         leaveJob=null;
         setStatus("LEAVE · the first target is banked. The day was already spent. No trail.", 12000);
         return;
@@ -2533,7 +2533,7 @@ async function leaveTick(){
   }
   if(close>0&&(job.side==="BUY"?close<=job.edge:close>=job.edge)){
     job.busy=true;
-    try{await closeTicket(ticket);}catch(e){}
+    try{await leaveModify(ticket, {action:"CLOSE"});}catch(e){}
     leaveJob=null;
     setStatus("LEAVE · closed. Price closed back inside value.", 12000);
     return;
@@ -6216,6 +6216,11 @@ def protect_extreme_tickets(host: Any, positions: list[dict[str, Any]]) -> None:
             locked = extreme_buffer_stop(symbol, side, entry, current, float(mark), bid, ask, current)
             if locked is None:
                 continue
+            from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
+
+            if manager_owns_ticket(ticket):
+                note_owned(ticket, "extreme")
+                continue
             result = _ticket_by_volume(host, ticket, "BREAK_EVEN", None, None, None)
             management = result.get("management") if isinstance(result, dict) else {}
             if isinstance(management, dict) and management.get("ok"):
@@ -7199,28 +7204,43 @@ def _sweep_held_target(row: dict[str, Any]) -> float | None:
 
 
 def _sweep_restop(host: Any, job: dict[str, Any], stop: float, target: float) -> bool:
-    """Move the stop out with the wick. A pending limit is modified. A fill is aimed."""
+    """Move the stop out with the wick. A manager-owned ticket is not touched. A wider stop is not sent."""
+    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned, refuse_wider
+    from zeus3.v19.private_book import _HostBook
+
     ticket = int(job.get("ticket") or 0)
     entry = _switch_float(job.get("entry"))
     if entry is None:
         return False
-    from zeus3.v19.private_book import _HostBook
-
-    link = _HostBook(host)
-    if ticket > 0 and link.modify(ticket, float(entry), float(stop), float(target)):
-        return True
-    if ticket > 0 and link.aim(ticket, float(stop), float(target)):
-        return True
-    symbol = str(job.get("symbol") or "")
     side = str(job.get("side") or "")
-    pad = max(abs(entry) * 1e-4, 0.5)
+    link = _HostBook(host)
+    current = _switch_float(job.get("stop"))
+
+    def _held(number: int, now_stop: float | None) -> bool:
+        if number <= 0:
+            return False
+        if manager_owns_ticket(number):
+            note_owned(number, "sweep_restop")
+            return True
+        if refuse_wider(number, side, entry, now_stop, stop):
+            return True
+        return False
+
+    if not _held(ticket, current):
+        if ticket > 0 and link.modify(ticket, float(entry), float(stop), float(target)):
+            return True
+        if ticket > 0 and link.aim(ticket, float(stop), float(target)):
+            return True
+    symbol = str(job.get("symbol") or "")
     for pos in _positions(host, symbol):
         if str(pos.get("working") or "") != "position" or not str(pos.get("side") or "").startswith(side):
             continue
         price = _switch_float(pos.get("price_open"))
-        if price is None or abs(price - entry) > max(pad, abs(entry) * 1e-3):
+        if price is None or abs(price - entry) > max(abs(entry) * 1e-4, 0.5, abs(entry) * 1e-3):
             continue
         found = int(pos.get("ticket") or 0)
+        if _held(found, _switch_float(pos.get("stop_loss"))):
+            continue
         if found > 0 and link.aim(found, float(stop), float(target)):
             job["ticket"] = found
             return True
@@ -7228,13 +7248,14 @@ def _sweep_restop(host: Any, job: dict[str, Any], stop: float, target: float) ->
 
 
 def _sweep_scratch_fill(host: Any, cfg: dict[str, Any], payload: dict[str, Any], symbol: str, row: dict[str, Any], label: str) -> None:
-    """The bar closed outside the swing. A fill is closed. It is not held to the wick."""
+    """The bar closed outside the swing. A fill the manager does not own is closed. A manager ticket stays."""
+    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
+    from zeus3.v19.private_book import _HostBook
+
     entry = _switch_float(row.get("entry"))
     side = str(row.get("side") or "")
     if entry is None or side not in {"BUY", "SELL"}:
         return
-    from zeus3.v19.private_book import _HostBook
-
     link = _HostBook(host)
     pad = max(abs(entry) * 1e-4, 0.5)
     for pos in payload.get("positions") or []:
@@ -7247,6 +7268,9 @@ def _sweep_scratch_fill(host: Any, cfg: dict[str, Any], payload: dict[str, Any],
             continue
         ticket = int(pos.get("ticket") or 0)
         if ticket <= 0:
+            continue
+        if manager_owns_ticket(ticket):
+            note_owned(ticket, "sweep_scratch")
             continue
         if link.close_ticket(ticket, pos):
             _auto_say(cfg, label + " sweep closed. The bar closed outside.")
@@ -8602,6 +8626,10 @@ def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, t
             new_stop = float(stop)
         if targets:
             new_target = float(targets[0])
+        from zeus3.v19.desk_rules import refuse_wider
+
+        if float(new_stop or 0) > 0 and refuse_wider(int(ticket), side, entry, current_stop, float(new_stop)):
+            return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
         request = {
             "action": int(getattr(mt5, "TRADE_ACTION_SLTP", 6)),
             "symbol": symbol,
@@ -8699,6 +8727,11 @@ def _chart_ticket(host: Any, ticket: int, action: str, partial: Any, stop: Any, 
             new_stop = float(stop)
         if targets:
             new_target = float(targets[0])
+        from zeus3.v19.desk_rules import refuse_wider
+
+        entry = float(getattr(pos, "price_open", 0) or 0)
+        if float(new_stop or 0) > 0 and refuse_wider(int(ticket), side, entry, float(getattr(pos, "stop_loss", 0) or 0), float(new_stop)):
+            return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
         request = {"action": 6, "symbol": symbol, "position": int(ticket), "sl": float(new_stop or 0), "tp": float(new_target or 0)}
     else:
         return None
@@ -8747,6 +8780,13 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
                 new_stop = float(getattr(order, "sl", 0) or 0)
             if new_target is None:
                 new_target = float(getattr(order, "tp", 0) or 0)
+            from zeus3.v19.desk_rules import refuse_wider
+
+            current = float(getattr(order, "sl", 0) or 0)
+            kind = int(getattr(order, "type", 0) or 0)
+            order_side = "BUY" if kind % 2 == 0 else "SELL"
+            if new_stop is not None and refuse_wider(int(ticket), order_side, price, current, float(new_stop)):
+                return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
             ok = price > 0 and link.modify(int(ticket), price, float(new_stop or 0), float(new_target or 0))
             return {"management": {"ok": bool(ok), "reason": "" if ok else str(getattr(link, "last_error", "") or "The limit was not moved.")}, "broker_writes": 1 if ok else 0}
         if new_stop is not None and new_target is not None and link.aim(int(ticket), new_stop, new_target):
@@ -8790,6 +8830,14 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
         if price is None:
             return {"management": {"ok": False, "reason": why}, "broker_writes": 0}
         stop = price
+    if mapped in {"BE", "MODIFY"} and stop not in {None, ""}:
+        located = found if mapped == "BE" else _ticket_symbol(host, ticket)
+        if located is not None:
+            _symbol, pos = located
+            from zeus3.v19.desk_rules import refuse_wider
+
+            if refuse_wider(int(ticket), str(pos.get("side") or ""), pos.get("price_open"), pos.get("stop_loss"), stop):
+                return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
     bridge = host.runtime._ensure_owner_manual_clean_bridge()
     worker = bridge.worker
     payload: dict[str, Any] = {
@@ -9002,6 +9050,28 @@ async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
     return web.json_response(payload, status=status)
 
 
+def _owned_block(ticket: int, action: str, reason: str) -> dict[str, Any] | None:
+    """The leave trail and the page sweep restop do not move a ticket the manager owns."""
+    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
+
+    text = str(reason or "").strip().upper()
+    name = str(action or "").strip().upper()
+    if text == "LEAVE TRAIL":
+        why = "leave_trail"
+    elif text == "SWEEP" and name in {"MODIFY_LIMIT", "MODIFY_POSITION", "BREAK_EVEN", "BE"}:
+        why = "sweep_restop"
+    else:
+        return None
+    if not manager_owns_ticket(ticket):
+        return None
+    note_owned(ticket, why)
+    return {
+        "ok": False,
+        "management": {"ok": False, "reason": "Advice. The manager owns this ticket. Nothing was sent."},
+        "broker_writes": 0,
+    }
+
+
 async def signals_ticket(host: Any, request: web.Request) -> web.Response:
     """Close, partial, break-even, and edits. A partial is volume. Manage can be off."""
     started = monotonic()
@@ -9016,6 +9086,10 @@ async def signals_ticket(host: Any, request: web.Request) -> web.Response:
     except (TypeError, ValueError):
         return web.json_response({"ok": False, "message": "ticket is required", "management": {"ok": False, "reason": "ticket is required"}}, status=400)
     action = str(body.get("action") or "")
+    reason = str(body.get("reason") or "")
+    blocked = _owned_block(ticket, action, reason)
+    if blocked is not None:
+        return web.json_response(blocked)
     partial = body.get("partial_pct")
     stop = body.get("stop_loss")
     targets = tuple(body.get("take_profits") or ())

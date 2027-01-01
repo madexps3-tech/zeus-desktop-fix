@@ -585,6 +585,38 @@ def _terminal_main(conn: Any, terminal_path: str, login: int, server: str) -> No
             pass
 
 
+def _refuse_open_stop(mt5: Any, ticket: int, proposed: Any) -> str:
+    """A wider stop is not sent. Empty means this stop may go."""
+    from zeus3.v19.desk_rules import refuse_wider
+
+    rows = None
+    try:
+        if callable(getattr(mt5, "positions_get", None)):
+            rows = mt5.positions_get(ticket=int(ticket))
+    except Exception:
+        rows = None
+    if not rows:
+        try:
+            if callable(getattr(mt5, "orders_get", None)):
+                rows = mt5.orders_get(ticket=int(ticket))
+        except Exception:
+            rows = None
+    if not rows:
+        return ""
+    row = rows[0]
+    try:
+        current = float(getattr(row, "sl", 0) or 0)
+        entry = float(getattr(row, "price_open", 0) or 0)
+        kind = int(getattr(row, "type", 0) or 0)
+        proposed_n = float(proposed)
+    except (TypeError, ValueError):
+        return ""
+    side = "BUY" if kind % 2 == 0 else "SELL"
+    if refuse_wider(int(ticket), side, entry, current, proposed_n):
+        return "Refused. The stop would be wider. Nothing was sent."
+    return ""
+
+
 def _trade_full(native: Any, info: Any) -> bool:
     try:
         mode = int(getattr(info, "trade_mode", -1))
@@ -691,6 +723,9 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
     if op == "aim":
         stop = payload.get("stop")
+        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), stop)
+        if refused:
+            return {"ok": False, "reason": refused}
         result = native.modify_position(
             int(payload.get("ticket") or 0),
             stop_loss=float(stop) if isinstance(stop, (int, float)) and not isinstance(stop, bool) and float(stop) > 0 else None,
@@ -698,9 +733,15 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
         )
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
     if op == "protect":
+        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), payload.get("stop"))
+        if refused:
+            return {"ok": False, "reason": refused}
         result = native.modify_position(int(payload.get("ticket") or 0), stop_loss=float(payload.get("stop")), take_profit=None)
         return {"ok": bool(result.success), "reason": str(result.comment or "")}
     if op == "modify":
+        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), payload.get("stop"))
+        if refused:
+            return {"ok": False, "reason": refused}
         result = native.modify_pending(
             int(payload.get("ticket") or 0),
             price=float(payload.get("price")),
@@ -957,6 +998,10 @@ class _HostBook:
         mt5 = _execution_mt5(self.host)
         if mt5 is None:
             self.last_error = "MetaTrader is not connected."
+            return False
+        refused = _refuse_open_stop(mt5, int(ticket), stop)
+        if refused:
+            self.last_error = refused
             return False
         try:
             result = mt5.order_send({

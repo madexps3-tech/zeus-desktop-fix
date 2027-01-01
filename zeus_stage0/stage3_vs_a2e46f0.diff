@@ -1,0 +1,2167 @@
+diff --git a/stage0/STAGE3_REPORT.md b/stage0/STAGE3_REPORT.md
+new file mode 100644
+index 0000000..b0015f4
+--- /dev/null
++++ b/stage0/STAGE3_REPORT.md
+@@ -0,0 +1,20 @@
++# Stage 3 — no other path moves a ticket the manager owns
++
++Base: a2e46f0. VERSION 2026.12.31-stage3. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed.
++
++These refuse a ticket in signal_tickets.json whose owner is manager, or an allow-list chart that still has no owner field. Manual, private, blank, and a ticket that is not in the file are not the manager's. The line, once per ticket per reason, is: Advice. The manager owns this ticket. Nothing was sent.
++
++- signals_page._sweep_restop
++- signals_page._sweep_scratch_fill
++- signals_page.protect_extreme_tickets
++- the leave trail (reason LEAVE TRAIL, including its close)
++- the page sweepRestop (reason SWEEP on a modify)
++- trailing_runtime, when the lifecycle has a ticket id. An armed trail is not disarmed.
++
++A stop farther from the entry than the current stop is refused everywhere, including the manager when it is later turned live. The line is: Refused. The stop would be wider. Nothing was sent.
++
++Still send: a row click, the send box, a clicked partial, break-even, or close, a Telegram CONFIRM, and private_book on its own tickets. A wider stop is still refused on those stop edits.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage3 · MANAGER shadow.
+diff --git a/stage0/install_stage0.py b/stage0/install_stage0.py
+index 77ec789..fa41bf9 100755
+--- a/stage0/install_stage0.py
++++ b/stage0/install_stage0.py
+@@ -25,8 +25,9 @@ FILES = (
+     "src/zeus3/v19/telegram_alert.py",
+     "src/zeus3/v19/native_auto_dispatcher.py",
+     "src/zeus3/v19/v1_demo_execution_bridge.py",
++    "src/zeus3/v19/trailing_runtime.py",
+ )
+-VERSION = "2026.12.31-stage2"
++VERSION = "2026.12.31-stage3"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index 563a0ea..8a6cd68 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,58 +3,63 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 51 items
++collecting ... collected 56 items
+ 
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [  1%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [  3%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [  5%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [  7%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [  9%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 11%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 13%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 15%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 17%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 19%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 21%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 23%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 25%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 27%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 29%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 31%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 33%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 35%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 37%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 39%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 41%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 43%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 45%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 47%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 49%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 50%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 52%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 54%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 56%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 58%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 60%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 62%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 64%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 66%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 68%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 70%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 72%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 74%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 76%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 78%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 80%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 82%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 84%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 86%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 88%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 90%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  1%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  3%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [  5%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [  7%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [  8%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 10%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 12%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 14%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 16%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 17%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 19%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 21%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 23%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 25%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 26%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 28%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 30%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 32%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 33%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 35%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 37%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 39%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 41%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 42%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 44%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 46%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 48%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 50%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 51%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 53%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 55%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 57%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 58%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 60%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 62%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 64%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 66%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 67%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 69%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 71%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 73%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 75%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 76%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 78%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 80%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 82%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 83%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 85%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 87%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+ tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 51 passed in 0.69s ==============================
++============================== 56 passed in 0.60s ==============================
+diff --git a/stage0/tests/test_manager_replacement.py b/stage0/tests/test_manager_replacement.py
+index e1f534e..dde1e66 100755
+--- a/stage0/tests/test_manager_replacement.py
++++ b/stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage2" in text
++    assert "2026.12.31-stage3" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/stage0/tests/test_stage3_owned.py b/stage0/tests/test_stage3_owned.py
+new file mode 100644
+index 0000000..090423d
+--- /dev/null
++++ b/stage0/tests/test_stage3_owned.py
+@@ -0,0 +1,332 @@
++"""Stage 3. No other path moves a ticket the manager owns. Shadow stays shadow."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import sys
++import types
++from datetime import datetime, timezone
++from pathlib import Path
++
++import pytest
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules and hasattr(sys.modules["aiohttp"], "web"):
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda payload=None, status=200: payload
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19.desk_rules import manager_owns_ticket, note_owned, refuse_wider, stop_is_wider
++from zeus3.v19.manager_book import MANAGER_MODE, other_modifiers
++from zeus3.v19.trailing_runtime import V19TrailingManager
++
++
++OWNED = "Advice. The manager owns this ticket. Nothing was sent."
++WIDER = "Refused. The stop would be wider. Nothing was sent."
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _store(tmp: Path, rows: dict) -> None:
++    (tmp / "signal_tickets.json").write_text(json.dumps(rows), encoding="utf-8")
++
++
++class _Link:
++    calls: list[tuple] = []
++
++    def __init__(self, host: object) -> None:
++        self.host = host
++        self.last_error = ""
++
++    def modify(self, ticket: int, price: float, stop: float, target: float) -> bool:
++        self.calls.append(("modify", int(ticket), float(stop)))
++        return True
++
++    def aim(self, ticket: int, stop: float, target: float) -> bool:
++        self.calls.append(("aim", int(ticket), float(stop)))
++        return True
++
++    def close_ticket(self, ticket: int, row: dict) -> bool:
++        self.calls.append(("close", int(ticket)))
++        return True
++
++
++def _use_link(monkeypatch: pytest.MonkeyPatch) -> None:
++    _Link.calls = []
++    monkeypatch.setattr("zeus3.v19.private_book._HostBook", _Link)
++
++
++def test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _use_link(monkeypatch)
++    monkeypatch.setattr(page, "_positions", lambda host, symbol: [])
++    _store(tmp_path, {
++        "10": {"ticket": 10, "symbol": "XAUUSD", "chart": "SWEEP", "owner": "manager", "side": "BUY"},
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "FAST", "owner": "manual", "side": "BUY"},
++        "12": {"ticket": 12, "symbol": "XAUUSD", "chart": "UNFINISHED", "side": "BUY"},
++    })
++    assert manager_owns_ticket(10) is True
++    assert manager_owns_ticket(12) is True
++    assert manager_owns_ticket(11) is False
++    assert manager_owns_ticket(99) is False
++
++    assert page._sweep_restop(object(), {"ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is False
++    assert page._sweep_restop(object(), {"ticket": 12, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is False
++    assert page._sweep_restop(object(), {"ticket": 11, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is True
++    page._sweep_scratch_fill(object(), {"log": []}, {"positions": [
++        {"working": "position", "side": "BUY", "price_open": 100, "ticket": 10},
++        {"working": "position", "side": "BUY", "price_open": 100, "ticket": 11},
++    ]}, "XAUUSD", {"side": "BUY", "entry": 100}, "GOLD")
++    page._sweep_restop(object(), {"ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110)
++    kinds = [name for name, *_rest in _Link.calls]
++    assert "modify" not in [name for name, ticket, *_rest in _Link.calls if ticket == 10]
++    assert ("modify", 11, 99.0) in _Link.calls
++    assert ("close", 11) in _Link.calls
++    assert ("close", 10) not in _Link.calls
++    notes = [row for row in _live(tmp_path) if row.get("note") == OWNED]
++    assert {row["ticket"] for row in notes} >= {10, 12}
++    assert len([row for row in notes if row["ticket"] == 10 and row["reason"] == "sweep_restop"]) == 1
++    assert any(row["reason"] == "sweep_scratch" and row["ticket"] == 10 for row in notes)
++
++
++def test_a_wider_stop_is_refused_on_every_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    assert stop_is_wider("BUY", 100, 98, 90) is True
++    assert stop_is_wider("BUY", 100, 98, 99) is False
++    assert stop_is_wider("SELL", 100, 102, 106) is True
++    assert stop_is_wider("SELL", 100, 102, 101) is False
++    assert stop_is_wider("BUY", 100, 0, 90) is False
++
++    _use_link(monkeypatch)
++    monkeypatch.setattr(page, "_positions", lambda host, symbol: [])
++    _store(tmp_path, {"11": {"ticket": 11, "chart": "FAST", "owner": "manual", "side": "BUY"}})
++    assert page._sweep_restop(object(), {"ticket": 11, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 90, 110) is False
++    assert _Link.calls == []
++    assert _live(tmp_path)[-1]["note"] == WIDER
++
++    sent: list[dict] = []
++
++    class _Pos:
++        symbol = "XAUUSD"
++        volume = 1.0
++        price_open = 100.0
++        sl = 98.0
++        tp = 110.0
++        type = 0
++
++    class _Info:
++        point = 0.01
++        volume_step = 0.01
++        volume_min = 0.01
++
++    class _Tick:
++        bid = 101.0
++        ask = 101.2
++
++    class _MT5:
++        TRADE_ACTION_SLTP = 6
++        TRADE_ACTION_DEAL = 1
++        TRADE_RETCODE_DONE = 10009
++
++        def positions_get(self, ticket: int):
++            return [_Pos()]
++
++        def symbol_select(self, *args, **kwargs):
++            return True
++
++        def symbol_info(self, symbol: str):
++            return _Info()
++
++        def symbol_info_tick(self, symbol: str):
++            return _Tick()
++
++        def order_send(self, request: dict):
++            sent.append(request)
++            return types.SimpleNamespace(retcode=10009, comment="ok")
++
++    monkeypatch.setattr(page, "_execution_mt5", lambda host: _MT5())
++    refused = page._manage_live(object(), 11, "MODIFY_POSITION", None, 90, None)
++    assert refused["broker_writes"] == 0
++    assert refused["management"]["reason"] == WIDER
++    assert sent == []
++    allowed = page._manage_live(object(), 11, "MODIFY_POSITION", None, 99, None)
++    assert allowed["management"]["ok"] is True
++    assert sent and sent[0]["sl"] == 99
++
++    import zeus3.v19.manager_book as book
++
++    class Link:
++        def __init__(self, host: object) -> None:
++            self.last_error = ""
++            self.aims: list[float] = []
++
++        def partial(self, ticket: int, row: dict, percent: float) -> bool:
++            return True
++
++        def aim(self, ticket: int, stop: float, target: float) -> bool:
++            self.aims.append(stop)
++            return True
++
++        def close_ticket(self, ticket: int, row: dict) -> bool:
++            return True
++
++        def read_volume(self, ticket: int) -> float:
++            return 1.0
++
++    holder: dict = {}
++
++    class Tracking(Link):
++        def __init__(self, host: object) -> None:
++            super().__init__(host)
++            holder["link"] = self
++
++    monkeypatch.setattr(book, "MANAGER_MODE", "live")
++    monkeypatch.setattr(book, "decide", lambda *args, **kwargs: {
++        "action": "part", "why": "test", "partial": 50, "stop": 90, "target": 110, "r": 1, "way": 1, "trend": "with",
++    })
++    monkeypatch.setattr("zeus3.v19.private_book._HostBook", Tracking)
++    _store(tmp_path, {
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY", "entry": 100, "stop": 98, "original_stop": 98, "targets": [110]},
++    })
++    book.publish_trend("XAUUSD", "BULLISH", "2026-12-31 00:00:00")
++    pos = {"ticket": 11, "working": "position", "side": "BUY", "price_open": 100, "stop_loss": 98, "volume": 1.0, "volume_step": 0.01, "volume_min": 0.01}
++    book.tend(object(), lambda symbol: [pos] if symbol == "XAUUSD" else [], lambda _s: (101, 101.2, {}, {"state": "defend", "hit": "BUYERS", "thin": True}), datetime(2026, 12, 31, tzinfo=timezone.utc))
++    assert holder["link"].aims == []
++    logged = (tmp_path / "manager_log.jsonl").read_text(encoding="utf-8")
++    assert WIDER in logged
++
++
++def test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _store(tmp_path, {
++        "10": {"ticket": 10, "symbol": "XAUUSD", "chart": "EXTREME", "owner": "manager", "side": "BUY"},
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "", "owner": "manual", "side": "BUY"},
++    })
++    calls: list[int] = []
++    monkeypatch.setattr(page, "_ticket_by_volume", lambda *args, **kwargs: calls.append(args[1]) or {"management": {"ok": True}})
++    monkeypatch.setattr(page, "_broker_quote", lambda host, symbol: (102.0, 102.2))
++    monkeypatch.setattr("zeus3.v19.private_book.extreme_buffer_stop", lambda *args, **kwargs: 100.2)
++    (tmp_path / "extreme_guards.json").write_text(json.dumps([{
++        "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98,
++        "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "done": False,
++    }]), encoding="utf-8")
++    positions = [
++        {"symbol": "XAUUSD", "side": "BUY", "stop_loss": 98, "price_open": 100, "ticket": 10},
++        {"symbol": "XAUUSD", "side": "BUY", "stop_loss": 98, "price_open": 100, "ticket": 11},
++    ]
++    page.protect_extreme_tickets(object(), positions)
++    page.protect_extreme_tickets(object(), positions)
++    assert calls == [11]
++    owned = [row for row in _live(tmp_path) if row.get("note") == OWNED and row.get("reason") == "extreme"]
++    assert len(owned) == 1 and owned[0]["ticket"] == 10
++
++    blocked = page._owned_block(10, "PARTIAL", "LEAVE TRAIL")
++    assert blocked is not None and blocked["broker_writes"] == 0
++    assert blocked["management"]["reason"] == OWNED
++    assert page._owned_block(10, "PARTIAL", "LEAVE TRAIL")["management"]["reason"] == OWNED
++    assert len([row for row in _live(tmp_path) if row.get("reason") == "leave_trail"]) == 1
++    assert page._owned_block(11, "CLOSE", "LEAVE TRAIL") is None
++    assert page._owned_block(10, "CLOSE", "SIGNALS PAGE") is None
++    assert page._owned_block(10, "MODIFY_LIMIT", "SWEEP")["broker_writes"] == 0
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    trail = source[source.index("async function leaveTick"):source.index("async function trade")]
++    assert "LEAVE TRAIL" in source[source.index("async function leaveModify"):source.index("async function leaveTick")]
++    assert trail.count('leaveModify(ticket, {action:"CLOSE"})') == 2
++    assert "closeTicket" not in trail
++
++    class Runtime:
++        def __init__(self, ticket: int) -> None:
++            self.ticket = ticket
++            self.writes = 0
++
++        def reconcile_physical_plan(self, plan_id: str) -> dict:
++            return {"lifecycle": {
++                "status": "OPEN", "fill_price": 100, "initial_stop": 98, "current_stop": 99,
++                "side": "BUY", "canonical_symbol": "XAUUSD", "broker_position_id": self.ticket,
++            }}
++
++        def quote_snapshot(self, symbol: str, ensure_fresh: bool = True) -> dict:
++            return {"bid": 104, "ask": 104.2}
++
++        def _ensure_physical_execution_bridge(self, require_acceptance_armed: bool = False):
++            runtime = self
++
++            class Bridge:
++                def authority_snapshot(self, refresh: bool = True) -> dict:
++                    return {"management_effective": True}
++
++                def manage(self, **kwargs):
++                    runtime.writes += 1
++                    return {"ok": True, "broker_writes": 1, "reason": "moved"}
++
++            return Bridge()
++
++    trail_mgr = V19TrailingManager(root=tmp_path / "trail")
++    trail_mgr.configure(plan_id="p1", mode="ACHIEVED_R_PROTECTION", achieved_r_locks=[(1.0, -1.0)])
++    trail_mgr.arm(plan_id="p1", armed=True)
++    owned_runtime = Runtime(10)
++    refused = trail_mgr.evaluate_plan(owned_runtime, "p1")
++    assert refused.status == "ADVICE"
++    assert refused.broker_writes == 0
++    assert owned_runtime.writes == 0
++    assert trail_mgr.snapshot()["plans"]["p1"]["armed"] is True
++    manual = Runtime(11)
++    # A lock of -1R from a stop already at 99 is farther from the entry. Refused, and the plan stays armed.
++    wider = trail_mgr.evaluate_plan(manual, "p1")
++    assert wider.status == "REFUSED_WIDER"
++    assert wider.broker_writes == 0
++    assert manual.writes == 0
++    assert any(row.get("note") == WIDER for row in _live(tmp_path))
++
++
++def test_a_manual_click_still_sends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _store(tmp_path, {"10": {"ticket": 10, "chart": "UNFINISHED", "owner": "manager", "side": "BUY"}})
++    sent: list[tuple] = []
++
++    def _send(host, ticket, action, partial, stop, targets):
++        sent.append((ticket, action, partial))
++        return {"management": {"ok": True, "reason": "sent"}, "broker_writes": 1}
++
++    monkeypatch.setattr(page, "_ticket_by_volume", _send)
++    monkeypatch.setattr(page.web, "json_response", lambda payload=None, status=200: payload)
++
++    class Request:
++        async def json(self) -> dict:
++            return {"owner_approved": True, "ticket": 10, "action": "CLOSE", "reason": "SIGNALS PAGE"}
++
++    out = asyncio.run(page.signals_ticket(object(), Request()))
++    assert sent == [(10, "CLOSE", None)]
++    assert out["management"]["ok"] is True
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    start = source.index("async function manage")
++    click = source[start:start + 400]
++    assert 'reason:"SIGNALS PAGE"' in click
++    assert MANAGER_MODE == "shadow"
++    assert "live" not in MANAGER_MODE
++    joined = "\n".join(other_modifiers())
++    assert "does not move a ticket the manager owns" in joined
++    assert "advice only on a ticket the manager owns" in joined
++
++
++def test_manager_mode_stays_shadow() -> None:
++    assert MANAGER_MODE == "shadow"
++    assert note_owned.__doc__
++    assert refuse_wider(0, "BUY", 100, 98, 99) is False
+diff --git a/zeus_stage0/STAGE3_REPORT.md b/zeus_stage0/STAGE3_REPORT.md
+new file mode 100644
+index 0000000..b0015f4
+--- /dev/null
++++ b/zeus_stage0/STAGE3_REPORT.md
+@@ -0,0 +1,20 @@
++# Stage 3 — no other path moves a ticket the manager owns
++
++Base: a2e46f0. VERSION 2026.12.31-stage3. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed.
++
++These refuse a ticket in signal_tickets.json whose owner is manager, or an allow-list chart that still has no owner field. Manual, private, blank, and a ticket that is not in the file are not the manager's. The line, once per ticket per reason, is: Advice. The manager owns this ticket. Nothing was sent.
++
++- signals_page._sweep_restop
++- signals_page._sweep_scratch_fill
++- signals_page.protect_extreme_tickets
++- the leave trail (reason LEAVE TRAIL, including its close)
++- the page sweepRestop (reason SWEEP on a modify)
++- trailing_runtime, when the lifecycle has a ticket id. An armed trail is not disarmed.
++
++A stop farther from the entry than the current stop is refused everywhere, including the manager when it is later turned live. The line is: Refused. The stop would be wider. Nothing was sent.
++
++Still send: a row click, the send box, a clicked partial, break-even, or close, a Telegram CONFIRM, and private_book on its own tickets. A wider stop is still refused on those stop edits.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage3 · MANAGER shadow.
+diff --git a/zeus_stage0/install_stage0.py b/zeus_stage0/install_stage0.py
+index 77ec789..fa41bf9 100755
+--- a/zeus_stage0/install_stage0.py
++++ b/zeus_stage0/install_stage0.py
+@@ -25,8 +25,9 @@ FILES = (
+     "src/zeus3/v19/telegram_alert.py",
+     "src/zeus3/v19/native_auto_dispatcher.py",
+     "src/zeus3/v19/v1_demo_execution_bridge.py",
++    "src/zeus3/v19/trailing_runtime.py",
+ )
+-VERSION = "2026.12.31-stage2"
++VERSION = "2026.12.31-stage3"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/zeus_stage0/manager_book.diff b/zeus_stage0/manager_book.diff
+index 20f0fd6..bceb8d2 100644
+--- a/zeus_stage0/manager_book.diff
++++ b/zeus_stage0/manager_book.diff
+@@ -36,7 +36,7 @@
+ +STATS = Path("manager_flow_stats.json")
+ +OUTCOMES = Path("manager_outcomes.json")
+ +OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-+VERSION = "2026.12.31-stage2"
+++VERSION = "2026.12.31-stage3"
+ +TREND_SOURCE = "M15"
+ +MANAGER_MODE = "shadow"
+ +CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index 563a0ea..8a6cd68 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,58 +3,63 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 51 items
++collecting ... collected 56 items
+ 
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [  1%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [  3%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [  5%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [  7%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [  9%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 11%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 13%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 15%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 17%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 19%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 21%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 23%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 25%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 27%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 29%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 31%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 33%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 35%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 37%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 39%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 41%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 43%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 45%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 47%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 49%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 50%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 52%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 54%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 56%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 58%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 60%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 62%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 64%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 66%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 68%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 70%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 72%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 74%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 76%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 78%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 80%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 82%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 84%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 86%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 88%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 90%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  1%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  3%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [  5%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [  7%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [  8%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 10%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 12%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 14%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 16%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 17%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 19%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 21%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 23%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 25%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 26%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 28%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 30%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 32%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 33%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 35%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 37%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 39%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 41%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 42%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 44%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 46%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 48%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 50%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 51%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 53%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 55%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 57%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 58%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 60%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 62%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 64%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 66%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 67%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 69%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 71%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 73%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 75%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 76%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 78%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 80%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 82%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 83%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 85%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 87%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+ tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 51 passed in 0.69s ==============================
++============================== 56 passed in 0.60s ==============================
+diff --git a/zeus_stage0/src/zeus3/v19/desk_rules.py b/zeus_stage0/src/zeus3/v19/desk_rules.py
+index 46634dc..0fb3644 100644
+--- a/zeus_stage0/src/zeus3/v19/desk_rules.py
++++ b/zeus_stage0/src/zeus3/v19/desk_rules.py
+@@ -1331,6 +1331,114 @@ def _ticket_owner(row: dict[str, Any]) -> str:
+     return ""
+ 
+ 
++OWNED_NOTE = "Advice. The manager owns this ticket. Nothing was sent."
++WIDER_NOTE = "Refused. The stop would be wider. Nothing was sent."
++
++
++def manager_owns_ticket(ticket: int) -> bool:
++    """True when this ticket is in signal_tickets.json for the manager.
++
++    An explicit owner is kept. An old ticket with no owner field is the manager's
++    only when the chart is on the allow-list. Manual, private, blank, and a ticket
++    that is not in the file are not the manager's.
++    """
++    try:
++        number = int(ticket or 0)
++    except (TypeError, ValueError):
++        return False
++    if number <= 0:
++        return False
++    row = _load_tickets().get(str(number))
++    if not isinstance(row, dict):
++        return False
++    if "owner" in row and str(row.get("owner") or "").strip():
++        return str(row.get("owner")).strip().lower() == "manager"
++    if "ZEUS PRIVATE" in str(row.get("note") or ""):
++        return False
++    return chart_role(str(row.get("chart") or "")) == "manager"
++
++
++def stop_is_wider(side: str, entry: Any, current: Any, proposed: Any) -> bool:
++    """True when the proposed stop is farther from the entry than the stop on the ticket now."""
++    del side
++    try:
++        entry_n = float(entry)
++        current_n = float(current)
++        proposed_n = float(proposed)
++    except (TypeError, ValueError):
++        return False
++    if current_n <= 0 or proposed_n <= 0:
++        return False
++    return abs(proposed_n - entry_n) > abs(current_n - entry_n) + 1e-9
++
++
++def _refuse_seen(key: str, note: str) -> bool:
++    """True the first time this ticket and reason are written."""
++    import json
++    from pathlib import Path
++    from threading import Lock
++
++    lock = getattr(_refuse_seen, "lock", None)
++    if lock is None:
++        lock = Lock()
++        setattr(_refuse_seen, "lock", lock)
++    path = Path("manager_refuse.json")
++    with lock:
++        try:
++            saved = json.loads(path.read_text(encoding="utf-8"))
++        except (OSError, json.JSONDecodeError):
++            saved = {}
++        if not isinstance(saved, dict):
++            saved = {}
++        if key in saved:
++            return False
++        saved[key] = note
++        if len(saved) > 500:
++            for old in list(saved)[: len(saved) - 500]:
++                saved.pop(old, None)
++        try:
++            path.write_text(json.dumps(saved), encoding="utf-8")
++        except OSError:
++            pass
++    return True
++
++
++def note_owned(ticket: int, reason: str) -> None:
++    """One line per ticket per reason. The sentence does not change."""
++    try:
++        number = int(ticket or 0)
++    except (TypeError, ValueError):
++        return
++    if number <= 0 or not reason:
++        return
++    if not _refuse_seen(str(number) + "|" + str(reason), OWNED_NOTE):
++        return
++    _live_write({"event": "ADVICE", "ticket": number, "reason": str(reason), "note": OWNED_NOTE})
++
++
++def refuse_wider(ticket: int, side: str, entry: Any, current: Any, proposed: Any) -> bool:
++    """True when the stop is not sent. Logged once per ticket and the two prices."""
++    if not stop_is_wider(side, entry, current, proposed):
++        return False
++    try:
++        number = int(ticket or 0)
++        current_n = float(current)
++        proposed_n = float(proposed)
++    except (TypeError, ValueError):
++        return True
++    key = "|".join(("wider", str(number), format(current_n, ".5f"), format(proposed_n, ".5f")))
++    if number > 0 and _refuse_seen(key, WIDER_NOTE):
++        _live_write({
++            "event": "ADVICE",
++            "ticket": number,
++            "reason": "wider",
++            "stop": current_n,
++            "proposed": proposed_n,
++            "note": WIDER_NOTE,
++        })
++    return True
++
++
+ def remember_ticket(row: dict[str, Any]) -> None:
+     """A ticket Zeus opened. An older ticket is not added, so it is not given a made-up best price."""
+     try:
+diff --git a/zeus_stage0/src/zeus3/v19/manager_book.py b/zeus_stage0/src/zeus3/v19/manager_book.py
+index 77cbba0..c9eb53e 100755
+--- a/zeus_stage0/src/zeus3/v19/manager_book.py
++++ b/zeus_stage0/src/zeus3/v19/manager_book.py
+@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
+ STATS = Path("manager_flow_stats.json")
+ OUTCOMES = Path("manager_outcomes.json")
+ OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-VERSION = "2026.12.31-stage2"
++VERSION = "2026.12.31-stage3"
+ TREND_SOURCE = "M15"
+ MANAGER_MODE = "shadow"
+ CONFIRM_SECONDS = 30
+@@ -692,23 +692,34 @@ def bar_outcome(side: str, entry: float, stop: float, targets: list[float], bars
+ def other_modifiers() -> list[str]:
+     """Every path that can still change a broker position. Shadow mode does not turn these off."""
+     return [
+-        "private_book: close, partial, aim, and break-even on its own tickets",
++        "private_book: close, partial, aim, and break-even on its own tickets. A wider stop is refused.",
+         "signals_page._run_manage: advice only. It does not close, partial, or move a stop.",
+         "signals_page._protect_quick: advice only. It does not send a break-even.",
+-        "signals_page._sweep_restop: moves a stop and target by ticket, and if that fails it can aim a nearby same-side position",
+-        "signals_page._sweep_scratch_fill: closes a same-side position near the sweep price",
+-        "signals_page._switch_adds: opens another third",
+-        "the page sweepRestop: modify limit by ticket",
+-        "signals_page.protect_extreme_tickets: break-even",
+-        "the row buttons and leave trail: partial, break-even, close, and a trailed stop, through /api/v19/signals/ticket",
+-        "signals_page._ticket_by_volume and order_send: the broker write used by the paths above",
+-        "telegram_alert: cancel, and partial or close after CONFIRM",
+-        "trailing_runtime: can move a stop when a trail plan is armed, through the lifecycle bridge",
+-        "native_auto_dispatcher: can submit a new demo order when acceptance is armed. It is not this manager.",
+-        "web.py owner-order submit: a manual order",
++        "signals_page._sweep_restop: does not move a ticket the manager owns. A wider stop is refused. A manual ticket can still be aimed.",
++        "signals_page._sweep_scratch_fill: does not close a ticket the manager owns. A manual ticket can still be closed.",
++        "the page sweepRestop: does not modify a ticket the manager owns. A wider stop is refused.",
++        "signals_page.protect_extreme_tickets: advice only on a ticket the manager owns. Another ticket can still be locked.",
++        "the leave trail: advice only on a ticket the manager owns. Another ticket can still partial, close, or trail.",
++        "trailing_runtime: an armed trail keeps running. It does not widen a stop and it does not act on a ticket the manager owns.",
++        "a clicked partial, break-even, close, or stop edit still sends. A wider stop is refused.",
++        "telegram_alert: cancel, and partial or close after CONFIRM, still send.",
++        "the manager, when it is later turned live, can close, partial, or aim its own ticket. A wider stop is refused. Shadow sends nothing.",
++        "signals_page._ticket_by_volume and order_send: the broker write. A wider stop is refused before the send.",
++        "web.py owner-order submit: a manual order still sends.",
+     ]
+ 
+ 
++def _move_stop(link: Any, ticket: int, side: str, entry: float, current: float | None, proposed: Any, target: Any) -> tuple[bool, bool]:
++    """(moved, refused). A wider stop is not sent. This is the check the live manager uses."""
++    from zeus3.v19.desk_rules import refuse_wider
++
++    if proposed is not None and target is not None and refuse_wider(ticket, side, entry, current, proposed):
++        return False, True
++    if proposed is None or target is None:
++        return False, False
++    return bool(link.aim(ticket, float(proposed), float(target))), False
++
++
+ def _seconds(since: str, now: datetime) -> float:
+     moment = _when(since)
+     if moment is None:
+@@ -1298,6 +1309,8 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
+             else:
+                 link.last_error = ""
+                 ok = False
++                refused_wider = False
++                current_stop = broker_stop if broker_stop not in (None, 0) else original
+                 if action == "bank":
+                     ok = bool(link.close_ticket(ticket, pos))
+                     done = "Closed." if ok else "The close was not accepted."
+@@ -1305,8 +1318,10 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
+                     if prior.get("partial_done"):
+                         moved = False
+                         if call.get("stop") is not None and call.get("target") is not None:
+-                            moved = bool(link.aim(ticket, float(call["stop"]), float(call["target"])))
+-                        if moved:
++                            moved, refused_wider = _move_stop(link, ticket, side, fill, current_stop, call.get("stop"), call.get("target"))
++                        if refused_wider:
++                            done = "Refused. The stop would be wider. Nothing was sent."
++                        elif moved:
+                             prior["stop_moved"] = True
+                             ok = True
+                             done = "The stop moved. The half was not sent again."
+@@ -1326,8 +1341,11 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
+                                 prior["partial_at"] = stamp
+                                 moved = False
+                                 if call.get("stop") is not None and call.get("target") is not None:
+-                                    moved = bool(link.aim(ticket, float(call["stop"]), float(call["target"])))
+-                                if moved:
++                                    moved, refused_wider = _move_stop(link, ticket, side, fill, current_stop, call.get("stop"), call.get("target"))
++                                if refused_wider:
++                                    ok = False
++                                    done = "Half off. Refused. The stop would be wider. Nothing was sent."
++                                elif moved:
+                                     prior["stop_moved"] = True
+                                     done = "Half off. The stop and the target moved."
+                                 else:
+@@ -1344,7 +1362,9 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
+                                     done = "The half was not accepted."
+                 else:
+                     done = "Left."
+-                if ok:
++                if refused_wider:
++                    pass
++                elif ok:
+                     accepted = True
+                     fails = 0
+                     if action == "part":
+diff --git a/zeus_stage0/src/zeus3/v19/private_book.py b/zeus_stage0/src/zeus3/v19/private_book.py
+index 9307a26..2ab81bd 100644
+--- a/zeus_stage0/src/zeus3/v19/private_book.py
++++ b/zeus_stage0/src/zeus3/v19/private_book.py
+@@ -585,6 +585,38 @@ def _terminal_main(conn: Any, terminal_path: str, login: int, server: str) -> No
+             pass
+ 
+ 
++def _refuse_open_stop(mt5: Any, ticket: int, proposed: Any) -> str:
++    """A wider stop is not sent. Empty means this stop may go."""
++    from zeus3.v19.desk_rules import refuse_wider
++
++    rows = None
++    try:
++        if callable(getattr(mt5, "positions_get", None)):
++            rows = mt5.positions_get(ticket=int(ticket))
++    except Exception:
++        rows = None
++    if not rows:
++        try:
++            if callable(getattr(mt5, "orders_get", None)):
++                rows = mt5.orders_get(ticket=int(ticket))
++        except Exception:
++            rows = None
++    if not rows:
++        return ""
++    row = rows[0]
++    try:
++        current = float(getattr(row, "sl", 0) or 0)
++        entry = float(getattr(row, "price_open", 0) or 0)
++        kind = int(getattr(row, "type", 0) or 0)
++        proposed_n = float(proposed)
++    except (TypeError, ValueError):
++        return ""
++    side = "BUY" if kind % 2 == 0 else "SELL"
++    if refuse_wider(int(ticket), side, entry, current, proposed_n):
++        return "Refused. The stop would be wider. Nothing was sent."
++    return ""
++
++
+ def _trade_full(native: Any, info: Any) -> bool:
+     try:
+         mode = int(getattr(info, "trade_mode", -1))
+@@ -691,6 +723,9 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
+         return {"ok": bool(result.success), "reason": str(result.comment or "")}
+     if op == "aim":
+         stop = payload.get("stop")
++        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), stop)
++        if refused:
++            return {"ok": False, "reason": refused}
+         result = native.modify_position(
+             int(payload.get("ticket") or 0),
+             stop_loss=float(stop) if isinstance(stop, (int, float)) and not isinstance(stop, bool) and float(stop) > 0 else None,
+@@ -698,9 +733,15 @@ def _terminal_op(native: Any, op: str, payload: dict[str, Any], order_record: An
+         )
+         return {"ok": bool(result.success), "reason": str(result.comment or "")}
+     if op == "protect":
++        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), payload.get("stop"))
++        if refused:
++            return {"ok": False, "reason": refused}
+         result = native.modify_position(int(payload.get("ticket") or 0), stop_loss=float(payload.get("stop")), take_profit=None)
+         return {"ok": bool(result.success), "reason": str(result.comment or "")}
+     if op == "modify":
++        refused = _refuse_open_stop(mt5, int(payload.get("ticket") or 0), payload.get("stop"))
++        if refused:
++            return {"ok": False, "reason": refused}
+         result = native.modify_pending(
+             int(payload.get("ticket") or 0),
+             price=float(payload.get("price")),
+@@ -958,6 +999,10 @@ class _HostBook:
+         if mt5 is None:
+             self.last_error = "MetaTrader is not connected."
+             return False
++        refused = _refuse_open_stop(mt5, int(ticket), stop)
++        if refused:
++            self.last_error = refused
++            return False
+         try:
+             result = mt5.order_send({
+                 "action": int(getattr(mt5, "TRADE_ACTION_MODIFY", 7)),
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+index a57ca53..c443220 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -2513,7 +2513,7 @@ async function leaveTick(){
+     job.busy=true;
+     try{
+       if(!job.trail){
+-        await closeTicket(ticket);
++        await leaveModify(ticket, {action:"CLOSE"});
+         leaveJob=null;
+         setStatus("LEAVE · the first target is banked. The day was already spent. No trail.", 12000);
+         return;
+@@ -2533,7 +2533,7 @@ async function leaveTick(){
+   }
+   if(close>0&&(job.side==="BUY"?close<=job.edge:close>=job.edge)){
+     job.busy=true;
+-    try{await closeTicket(ticket);}catch(e){}
++    try{await leaveModify(ticket, {action:"CLOSE"});}catch(e){}
+     leaveJob=null;
+     setStatus("LEAVE · closed. Price closed back inside value.", 12000);
+     return;
+@@ -6216,6 +6216,11 @@ def protect_extreme_tickets(host: Any, positions: list[dict[str, Any]]) -> None:
+             locked = extreme_buffer_stop(symbol, side, entry, current, float(mark), bid, ask, current)
+             if locked is None:
+                 continue
++            from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
++
++            if manager_owns_ticket(ticket):
++                note_owned(ticket, "extreme")
++                continue
+             result = _ticket_by_volume(host, ticket, "BREAK_EVEN", None, None, None)
+             management = result.get("management") if isinstance(result, dict) else {}
+             if isinstance(management, dict) and management.get("ok"):
+@@ -7199,28 +7204,43 @@ def _sweep_held_target(row: dict[str, Any]) -> float | None:
+ 
+ 
+ def _sweep_restop(host: Any, job: dict[str, Any], stop: float, target: float) -> bool:
+-    """Move the stop out with the wick. A pending limit is modified. A fill is aimed."""
++    """Move the stop out with the wick. A manager-owned ticket is not touched. A wider stop is not sent."""
++    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned, refuse_wider
++    from zeus3.v19.private_book import _HostBook
++
+     ticket = int(job.get("ticket") or 0)
+     entry = _switch_float(job.get("entry"))
+     if entry is None:
+         return False
+-    from zeus3.v19.private_book import _HostBook
+-
++    side = str(job.get("side") or "")
+     link = _HostBook(host)
+-    if ticket > 0 and link.modify(ticket, float(entry), float(stop), float(target)):
+-        return True
+-    if ticket > 0 and link.aim(ticket, float(stop), float(target)):
+-        return True
++    current = _switch_float(job.get("stop"))
++
++    def _held(number: int, now_stop: float | None) -> bool:
++        if number <= 0:
++            return False
++        if manager_owns_ticket(number):
++            note_owned(number, "sweep_restop")
++            return True
++        if refuse_wider(number, side, entry, now_stop, stop):
++            return True
++        return False
++
++    if not _held(ticket, current):
++        if ticket > 0 and link.modify(ticket, float(entry), float(stop), float(target)):
++            return True
++        if ticket > 0 and link.aim(ticket, float(stop), float(target)):
++            return True
+     symbol = str(job.get("symbol") or "")
+-    side = str(job.get("side") or "")
+-    pad = max(abs(entry) * 1e-4, 0.5)
+     for pos in _positions(host, symbol):
+         if str(pos.get("working") or "") != "position" or not str(pos.get("side") or "").startswith(side):
+             continue
+         price = _switch_float(pos.get("price_open"))
+-        if price is None or abs(price - entry) > max(pad, abs(entry) * 1e-3):
++        if price is None or abs(price - entry) > max(abs(entry) * 1e-4, 0.5, abs(entry) * 1e-3):
+             continue
+         found = int(pos.get("ticket") or 0)
++        if _held(found, _switch_float(pos.get("stop_loss"))):
++            continue
+         if found > 0 and link.aim(found, float(stop), float(target)):
+             job["ticket"] = found
+             return True
+@@ -7228,13 +7248,14 @@ def _sweep_restop(host: Any, job: dict[str, Any], stop: float, target: float) ->
+ 
+ 
+ def _sweep_scratch_fill(host: Any, cfg: dict[str, Any], payload: dict[str, Any], symbol: str, row: dict[str, Any], label: str) -> None:
+-    """The bar closed outside the swing. A fill is closed. It is not held to the wick."""
++    """The bar closed outside the swing. A fill the manager does not own is closed. A manager ticket stays."""
++    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
++    from zeus3.v19.private_book import _HostBook
++
+     entry = _switch_float(row.get("entry"))
+     side = str(row.get("side") or "")
+     if entry is None or side not in {"BUY", "SELL"}:
+         return
+-    from zeus3.v19.private_book import _HostBook
+-
+     link = _HostBook(host)
+     pad = max(abs(entry) * 1e-4, 0.5)
+     for pos in payload.get("positions") or []:
+@@ -7248,6 +7269,9 @@ def _sweep_scratch_fill(host: Any, cfg: dict[str, Any], payload: dict[str, Any],
+         ticket = int(pos.get("ticket") or 0)
+         if ticket <= 0:
+             continue
++        if manager_owns_ticket(ticket):
++            note_owned(ticket, "sweep_scratch")
++            continue
+         if link.close_ticket(ticket, pos):
+             _auto_say(cfg, label + " sweep closed. The bar closed outside.")
+         else:
+@@ -8602,6 +8626,10 @@ def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, t
+             new_stop = float(stop)
+         if targets:
+             new_target = float(targets[0])
++        from zeus3.v19.desk_rules import refuse_wider
++
++        if float(new_stop or 0) > 0 and refuse_wider(int(ticket), side, entry, current_stop, float(new_stop)):
++            return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
+         request = {
+             "action": int(getattr(mt5, "TRADE_ACTION_SLTP", 6)),
+             "symbol": symbol,
+@@ -8699,6 +8727,11 @@ def _chart_ticket(host: Any, ticket: int, action: str, partial: Any, stop: Any,
+             new_stop = float(stop)
+         if targets:
+             new_target = float(targets[0])
++        from zeus3.v19.desk_rules import refuse_wider
++
++        entry = float(getattr(pos, "price_open", 0) or 0)
++        if float(new_stop or 0) > 0 and refuse_wider(int(ticket), side, entry, float(getattr(pos, "stop_loss", 0) or 0), float(new_stop)):
++            return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
+         request = {"action": 6, "symbol": symbol, "position": int(ticket), "sl": float(new_stop or 0), "tp": float(new_target or 0)}
+     else:
+         return None
+@@ -8747,6 +8780,13 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
+                 new_stop = float(getattr(order, "sl", 0) or 0)
+             if new_target is None:
+                 new_target = float(getattr(order, "tp", 0) or 0)
++            from zeus3.v19.desk_rules import refuse_wider
++
++            current = float(getattr(order, "sl", 0) or 0)
++            kind = int(getattr(order, "type", 0) or 0)
++            order_side = "BUY" if kind % 2 == 0 else "SELL"
++            if new_stop is not None and refuse_wider(int(ticket), order_side, price, current, float(new_stop)):
++                return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
+             ok = price > 0 and link.modify(int(ticket), price, float(new_stop or 0), float(new_target or 0))
+             return {"management": {"ok": bool(ok), "reason": "" if ok else str(getattr(link, "last_error", "") or "The limit was not moved.")}, "broker_writes": 1 if ok else 0}
+         if new_stop is not None and new_target is not None and link.aim(int(ticket), new_stop, new_target):
+@@ -8790,6 +8830,14 @@ def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: A
+         if price is None:
+             return {"management": {"ok": False, "reason": why}, "broker_writes": 0}
+         stop = price
++    if mapped in {"BE", "MODIFY"} and stop not in {None, ""}:
++        located = found if mapped == "BE" else _ticket_symbol(host, ticket)
++        if located is not None:
++            _symbol, pos = located
++            from zeus3.v19.desk_rules import refuse_wider
++
++            if refuse_wider(int(ticket), str(pos.get("side") or ""), pos.get("price_open"), pos.get("stop_loss"), stop):
++                return {"management": {"ok": False, "reason": "Refused. The stop would be wider. Nothing was sent."}, "broker_writes": 0}
+     bridge = host.runtime._ensure_owner_manual_clean_bridge()
+     worker = bridge.worker
+     payload: dict[str, Any] = {
+@@ -9002,6 +9050,28 @@ async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
+     return web.json_response(payload, status=status)
+ 
+ 
++def _owned_block(ticket: int, action: str, reason: str) -> dict[str, Any] | None:
++    """The leave trail and the page sweep restop do not move a ticket the manager owns."""
++    from zeus3.v19.desk_rules import manager_owns_ticket, note_owned
++
++    text = str(reason or "").strip().upper()
++    name = str(action or "").strip().upper()
++    if text == "LEAVE TRAIL":
++        why = "leave_trail"
++    elif text == "SWEEP" and name in {"MODIFY_LIMIT", "MODIFY_POSITION", "BREAK_EVEN", "BE"}:
++        why = "sweep_restop"
++    else:
++        return None
++    if not manager_owns_ticket(ticket):
++        return None
++    note_owned(ticket, why)
++    return {
++        "ok": False,
++        "management": {"ok": False, "reason": "Advice. The manager owns this ticket. Nothing was sent."},
++        "broker_writes": 0,
++    }
++
++
+ async def signals_ticket(host: Any, request: web.Request) -> web.Response:
+     """Close, partial, break-even, and edits. A partial is volume. Manage can be off."""
+     started = monotonic()
+@@ -9016,6 +9086,10 @@ async def signals_ticket(host: Any, request: web.Request) -> web.Response:
+     except (TypeError, ValueError):
+         return web.json_response({"ok": False, "message": "ticket is required", "management": {"ok": False, "reason": "ticket is required"}}, status=400)
+     action = str(body.get("action") or "")
++    reason = str(body.get("reason") or "")
++    blocked = _owned_block(ticket, action, reason)
++    if blocked is not None:
++        return web.json_response(blocked)
+     partial = body.get("partial_pct")
+     stop = body.get("stop_loss")
+     targets = tuple(body.get("take_profits") or ())
+diff --git a/zeus_stage0/src/zeus3/v19/trailing_runtime.py b/zeus_stage0/src/zeus3/v19/trailing_runtime.py
+new file mode 100644
+index 0000000..93bc99d
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/trailing_runtime.py
+@@ -0,0 +1,618 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime, timezone
++import hashlib
++import json
++import math
++import os
++from pathlib import Path
++from threading import RLock
++from typing import Any, Iterable, Mapping
++
++
++
++SCHEMA_VERSION = "ZEUS3_V19_TRAILING_V0_1"
++FIXED_DISTANCE_TRAIL = "FIXED_DISTANCE_TRAIL"
++STRUCTURAL_SWING_TRAIL = "STRUCTURAL_SWING_TRAIL"
++ACHIEVED_R_PROTECTION = "ACHIEVED_R_PROTECTION"
++DESTINATION_AWARE_TRAIL = "DESTINATION_AWARE_TRAIL"
++SIERRA_WEAKENING_STRUCTURAL_TRAIL = "SIERRA_WEAKENING_STRUCTURAL_TRAIL"
++PRICE_SIERRA_AUCTION_FAILURE_EXIT = "PRICE_SIERRA_AUCTION_FAILURE_EXIT"
++OWNER_CUSTOM_TRAIL = "OWNER_CUSTOM_TRAIL"
++TRAIL_MODES = (
++    FIXED_DISTANCE_TRAIL,
++    STRUCTURAL_SWING_TRAIL,
++    ACHIEVED_R_PROTECTION,
++    DESTINATION_AWARE_TRAIL,
++    SIERRA_WEAKENING_STRUCTURAL_TRAIL,
++    PRICE_SIERRA_AUCTION_FAILURE_EXIT,
++    OWNER_CUSTOM_TRAIL,
++)
++AUTO_EXECUTION_ELIGIBLE = {ACHIEVED_R_PROTECTION}
++SHADOW_ONLY = {
++    FIXED_DISTANCE_TRAIL,
++    STRUCTURAL_SWING_TRAIL,
++    DESTINATION_AWARE_TRAIL,
++    SIERRA_WEAKENING_STRUCTURAL_TRAIL,
++    PRICE_SIERRA_AUCTION_FAILURE_EXIT,
++    OWNER_CUSTOM_TRAIL,
++}
++OPEN_STATUSES = {"OPEN", "PARTIALLY_FILLED"}
++
++
++def _now() -> str:
++    return datetime.now(timezone.utc).isoformat()
++
++
++def _finite(value: Any) -> float | None:
++    if value in {None, ""}:
++        return None
++    try:
++        out = float(value)
++    except (TypeError, ValueError):
++        return None
++    return out if math.isfinite(out) else None
++
++
++def _normalize_side(value: Any) -> str | None:
++    side = str(value or "").upper().strip()
++    if side in {"BUY", "LONG"}:
++        return "LONG"
++    if side in {"SELL", "SHORT"}:
++        return "SHORT"
++    return None
++
++
++def _validate_locks(rows: Iterable[Iterable[Any]]) -> tuple[tuple[float, float], ...]:
++    out: list[tuple[float, float]] = []
++    previous_trigger = float("-inf")
++    previous_lock = float("-inf")
++    for raw in rows:
++        pair = tuple(raw)
++        if len(pair) != 2:
++            raise ValueError("each achieved-R lock must be [trigger_r, lock_r]")
++        trigger = _finite(pair[0])
++        lock = _finite(pair[1])
++        if trigger is None or lock is None:
++            raise ValueError("achieved-R trigger/lock values must be finite")
++        if trigger <= 0:
++            raise ValueError("achieved-R trigger must be > 0")
++        if lock >= trigger:
++            raise ValueError("achieved-R lock must remain below its trigger")
++        if trigger <= previous_trigger:
++            raise ValueError("achieved-R triggers must be strictly increasing")
++        if lock < previous_lock:
++            raise ValueError("achieved-R locks must never loosen as triggers rise")
++        previous_trigger = trigger
++        previous_lock = lock
++        out.append((trigger, lock))
++    return tuple(out)
++
++
++def _command_id(plan_id: str, trigger_r: float, lock_r: float) -> str:
++    raw = f"{SCHEMA_VERSION}|{plan_id}|{trigger_r:.12g}|{lock_r:.12g}"
++    return "V19TRAIL-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:28]
++
++
++@dataclass(frozen=True)
++class TrailEvaluation:
++    plan_id: str
++    mode: str
++    status: str
++    current_r: float | None = None
++    trigger_r: float | None = None
++    lock_r: float | None = None
++    proposed_stop: float | None = None
++    broker_writes: int = 0
++    reason: str | None = None
++    command_id: str | None = None
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "plan_id": self.plan_id,
++            "mode": self.mode,
++            "status": self.status,
++            "current_r": self.current_r,
++            "trigger_r": self.trigger_r,
++            "lock_r": self.lock_r,
++            "proposed_stop": self.proposed_stop,
++            "broker_writes": self.broker_writes,
++            "reason": self.reason,
++            "command_id": self.command_id,
++        }
++
++
++class V19TrailingManager:
++    """Persistent V1.9 trailing policy over the proven lifecycle management path.
++
++    Only deterministic achieved-R protection is auto-write eligible in V0.1.
++    Structural and destination-aware modes remain persisted research/shadow
++    selections until separately promoted by evidence. This class never creates
++    an alternative MT5 writer; broker writes go through the existing lifecycle
++    coordinator with deterministic command ids and MANAGEMENT_AUTO authority.
++    """
++
++    def __init__(self, *, root: Path | str | None = None) -> None:
++        if root is None:
++            if os.name == "nt":
++                base = Path(
++                    os.environ.get(
++                        "LOCALAPPDATA",
++                        Path.home() / "AppData" / "Local",
++                    )
++                )
++                root_path = base / "ZEUS_2_0" / "alpha4"
++            else:
++                root_path = Path(
++                    os.environ.get(
++                        "ZEUS2_DATA_HOME",
++                        Path.home() / ".zeus2" / "alpha4",
++                    )
++                )
++        else:
++            root_path = Path(root)
++        self.root = root_path
++        self.state_dir = root_path / "state"
++        self.audit_dir = root_path / "audit"
++        self.state_dir.mkdir(parents=True, exist_ok=True)
++        self.audit_dir.mkdir(parents=True, exist_ok=True)
++        self.state_path = self.state_dir / "v19_trailing_management.json"
++        self.audit_path = self.audit_dir / "v19_trailing_management.jsonl"
++        self._lock = RLock()
++        self._state = self._load()
++
++    def _load(self) -> dict[str, Any]:
++        if not self.state_path.is_file():
++            return {"schema_version": SCHEMA_VERSION, "plans": {}}
++        try:
++            raw = json.loads(self.state_path.read_text(encoding="utf-8-sig"))
++        except Exception:
++            return {"schema_version": SCHEMA_VERSION, "plans": {}}
++        plans = raw.get("plans") if isinstance(raw, Mapping) else None
++        return {
++            "schema_version": SCHEMA_VERSION,
++            "plans": dict(plans) if isinstance(plans, Mapping) else {},
++        }
++
++    def _save(self) -> None:
++        tmp = self.state_path.with_suffix(".tmp")
++        tmp.write_text(json.dumps(self._state, indent=2, sort_keys=True), encoding="utf-8")
++        tmp.replace(self.state_path)
++
++    def _audit(self, event: str, payload: Mapping[str, Any]) -> None:
++        previous_hash = None
++        if self.audit_path.is_file():
++            try:
++                last = self.audit_path.read_text(encoding="utf-8-sig").splitlines()[-1]
++                previous_hash = json.loads(last).get("record_hash")
++            except Exception:
++                previous_hash = "AUDIT_TAIL_UNREADABLE"
++        record = {
++            "schema_version": SCHEMA_VERSION,
++            "recorded_at_utc": _now(),
++            "event": str(event),
++            "previous_record_hash": previous_hash,
++            **dict(payload),
++        }
++        canonical = json.dumps(record, sort_keys=True, separators=(",", ":"))
++        record["record_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++        with self.audit_path.open("a", encoding="utf-8") as fh:
++            fh.write(json.dumps(record, sort_keys=True) + "\n")
++
++    def snapshot(self) -> dict[str, Any]:
++        with self._lock:
++            return {
++                "schema_version": SCHEMA_VERSION,
++                "auto_execution_eligible_modes": sorted(AUTO_EXECUTION_ELIGIBLE),
++                "shadow_only_modes": sorted(SHADOW_ONLY),
++                "plans": json.loads(json.dumps(self._state["plans"])),
++                "broker_writes": 0,
++            }
++
++    def configure(
++        self,
++        *,
++        plan_id: str,
++        mode: str,
++        achieved_r_locks: Iterable[Iterable[Any]] = (),
++    ) -> dict[str, Any]:
++        pid = str(plan_id or "").strip()
++        if not pid:
++            raise ValueError("plan_id is required")
++        mode_key = str(mode or "").upper().strip()
++        if mode_key not in TRAIL_MODES:
++            raise ValueError(f"unsupported trailing mode: {mode_key}")
++        locks = _validate_locks(achieved_r_locks)
++        if mode_key == ACHIEVED_R_PROTECTION and not locks:
++            raise ValueError("ACHIEVED_R_PROTECTION requires an explicit owner R-lock ladder")
++        if mode_key in SHADOW_ONLY and locks:
++            raise ValueError("achieved-R locks are only valid for ACHIEVED_R_PROTECTION")
++        with self._lock:
++            old = dict(self._state["plans"].get(pid) or {})
++            row = {
++                "plan_id": pid,
++                "mode": mode_key,
++                "achieved_r_locks": [list(x) for x in locks],
++                "armed": False,
++                "execution_status": (
++                    "OWNER_CONFIGURED_EXECUTABLE"
++                    if mode_key in AUTO_EXECUTION_ELIGIBLE
++                    else "SHADOW_ONLY_UNVALIDATED"
++                ),
++                "applied_step_indexes": [],
++                "missed_step_indexes": [],
++                "failed_step_indexes": [],
++                "last_evaluation": None,
++                "last_management_result": None,
++                "updated_at_utc": _now(),
++            }
++            if (
++                old.get("mode") == mode_key
++                and old.get("achieved_r_locks") == row["achieved_r_locks"]
++            ):
++                row["applied_step_indexes"] = list(old.get("applied_step_indexes") or [])
++                row["missed_step_indexes"] = list(old.get("missed_step_indexes") or [])
++                row["failed_step_indexes"] = list(old.get("failed_step_indexes") or [])
++            self._state["plans"][pid] = row
++            self._save()
++            self._audit(
++                "TRAIL_POLICY_CONFIGURED",
++                {
++                    "plan_id": pid,
++                    "mode": mode_key,
++                    "achieved_r_locks": row["achieved_r_locks"],
++                    "armed": False,
++                    "broker_writes": 0,
++                },
++            )
++            return dict(row)
++
++    def arm(self, *, plan_id: str, armed: bool) -> dict[str, Any]:
++        pid = str(plan_id or "").strip()
++        with self._lock:
++            row = self._state["plans"].get(pid)
++            if not isinstance(row, dict):
++                raise KeyError(f"trailing policy is not configured for plan {pid}")
++            if bool(armed) and str(row.get("mode")) in SHADOW_ONLY:
++                raise PermissionError("selected trailing mode is SHADOW_ONLY_UNVALIDATED")
++            row["armed"] = bool(armed)
++            row["updated_at_utc"] = _now()
++            self._save()
++            self._audit(
++                "TRAIL_POLICY_ARMED" if armed else "TRAIL_POLICY_DISARMED",
++                {"plan_id": pid, "mode": row.get("mode"), "broker_writes": 0},
++            )
++            return dict(row)
++
++    @staticmethod
++    def _authority_effective(bridge: Any) -> bool:
++        snap = bridge.authority_snapshot(refresh=True)
++        if not isinstance(snap, Mapping):
++            return False
++        if bool(snap.get("live_physical_lock")):
++            return False
++        if "management_effective" in snap:
++            return bool(snap.get("management_effective"))
++        commercial = snap.get("commercial")
++        if isinstance(commercial, Mapping):
++            lanes = commercial.get("lanes")
++        else:
++            lanes = snap.get("lanes")
++        row = lanes.get("MANAGEMENT_AUTO") if isinstance(lanes, Mapping) else None
++        return bool(row.get("effective")) if isinstance(row, Mapping) else False
++
++    @staticmethod
++    def _lifecycle(runtime: Any, plan_id: str) -> dict[str, Any]:
++        payload = runtime.reconcile_physical_plan(str(plan_id))
++        row = payload.get("lifecycle") if isinstance(payload, Mapping) else None
++        if not isinstance(row, Mapping):
++            raise RuntimeError("reconciliation did not return lifecycle truth")
++        return dict(row)
++
++    def _record_eval(
++        self,
++        pid: str,
++        evaluation: TrailEvaluation,
++        *,
++        management: Mapping[str, Any] | None = None,
++    ) -> None:
++        with self._lock:
++            row = self._state["plans"].get(pid)
++            if not isinstance(row, dict):
++                return
++            row["last_evaluation"] = evaluation.to_dict()
++            if management is not None:
++                row["last_management_result"] = dict(management)
++            row["updated_at_utc"] = _now()
++            self._save()
++
++    def evaluate_plan(self, runtime: Any, plan_id: str) -> TrailEvaluation:
++        pid = str(plan_id or "").strip()
++        with self._lock:
++            cfg = dict(self._state["plans"].get(pid) or {})
++        if not cfg:
++            return TrailEvaluation(pid, "UNCONFIGURED", "UNCONFIGURED", reason="NO_TRAIL_POLICY")
++        mode = str(cfg.get("mode") or "")
++        if not bool(cfg.get("armed")):
++            ev = TrailEvaluation(pid, mode, "DISARMED", reason="OWNER_TRAIL_POLICY_NOT_ARMED")
++            self._record_eval(pid, ev)
++            return ev
++        if mode in SHADOW_ONLY:
++            ev = TrailEvaluation(pid, mode, "SHADOW_ONLY", reason="MODE_NOT_PROMOTED_FOR_AUTO_EXECUTION")
++            self._record_eval(pid, ev)
++            return ev
++
++        lifecycle = self._lifecycle(runtime, pid)
++        status = str(lifecycle.get("status") or "").upper()
++        if status not in OPEN_STATUSES:
++            ev = TrailEvaluation(pid, mode, "NO_OPEN_POSITION", reason=f"LIFECYCLE_{status or 'UNKNOWN'}")
++            self._record_eval(pid, ev)
++            return ev
++
++        fill = _finite(lifecycle.get("fill_price"))
++        initial_stop = _finite(lifecycle.get("initial_stop"))
++        current_stop = _finite(lifecycle.get("current_stop"))
++        side = _normalize_side(lifecycle.get("side"))
++        symbol = str(lifecycle.get("canonical_symbol") or "").upper().strip()
++        if fill is None or initial_stop is None or side is None or not symbol:
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "BLOCKED_TRUTH_INCOMPLETE",
++                reason="FILL_INITIAL_STOP_SIDE_OR_SYMBOL_UNAVAILABLE",
++            )
++            self._record_eval(pid, ev)
++            return ev
++        risk = abs(fill - initial_stop)
++        if risk <= 0:
++            ev = TrailEvaluation(pid, mode, "BLOCKED_TRUTH_INCOMPLETE", reason="INITIAL_RISK_DISTANCE_INVALID")
++            self._record_eval(pid, ev)
++            return ev
++
++        quote = runtime.quote_snapshot(symbol, ensure_fresh=True)
++        exit_price = _finite(quote.get("bid" if side == "LONG" else "ask"))
++        if exit_price is None:
++            ev = TrailEvaluation(pid, mode, "BLOCKED_QUOTE_UNAVAILABLE", reason="EXECUTION_SIDE_QUOTE_UNAVAILABLE")
++            self._record_eval(pid, ev)
++            return ev
++        current_r = (exit_price - fill) / risk if side == "LONG" else (fill - exit_price) / risk
++
++        locks = tuple((float(a), float(b)) for a, b in (cfg.get("achieved_r_locks") or ()))
++        applied = {int(x) for x in (cfg.get("applied_step_indexes") or ())}
++        missed = {int(x) for x in (cfg.get("missed_step_indexes") or ())}
++        failed = {int(x) for x in (cfg.get("failed_step_indexes") or ())}
++        reached_failed = [
++            (idx, trigger, lock)
++            for idx, (trigger, lock) in enumerate(locks)
++            if current_r >= trigger and idx in failed
++        ]
++        if reached_failed:
++            idx, trigger_r, lock_r = reached_failed[-1]
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "FAILED_STEP_LATCHED_OWNER_ACTION_REQUIRED",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                reason="PREVIOUS_MANAGEMENT_FAILURE_OR_UNKNOWN_AFTER_ATTEMPT",
++            )
++            self._record_eval(pid, ev)
++            return ev
++        eligible = [
++            (idx, trigger, lock)
++            for idx, (trigger, lock) in enumerate(locks)
++            if current_r >= trigger
++            and idx not in applied
++            and idx not in missed
++            and idx not in failed
++        ]
++        if not eligible:
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "NO_NEW_TRIGGER",
++                current_r=current_r,
++                reason="NO_UNAPPLIED_R_LOCK_REACHED",
++            )
++            self._record_eval(pid, ev)
++            return ev
++
++        idx, trigger_r, lock_r = eligible[-1]
++        proposed = fill + lock_r * risk if side == "LONG" else fill - lock_r * risk
++        baseline = current_stop if current_stop is not None else initial_stop
++        plain = "BUY" if side == "LONG" else "SELL"
++        raw_ticket = lifecycle.get("broker_position_id") or lifecycle.get("ticket") or lifecycle.get("position_id") or 0
++        try:
++            owned_id = int(raw_ticket or 0)
++        except (TypeError, ValueError):
++            owned_id = 0
++        from zeus3.v19.desk_rules import manager_owns_ticket, note_owned, refuse_wider
++
++        if owned_id > 0 and manager_owns_ticket(owned_id):
++            note_owned(owned_id, "trail")
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "ADVICE",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                proposed_stop=proposed,
++                broker_writes=0,
++                reason="MANAGER_OWNS_TICKET",
++            )
++            self._record_eval(pid, ev)
++            return ev
++        if refuse_wider(owned_id, plain, fill, baseline, proposed):
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "REFUSED_WIDER",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                proposed_stop=proposed,
++                broker_writes=0,
++                reason="STOP_WOULD_BE_WIDER",
++            )
++            self._record_eval(pid, ev)
++            return ev
++        tightens = proposed > baseline if side == "LONG" else proposed < baseline
++        if not tightens:
++            with self._lock:
++                row = self._state["plans"][pid]
++                done = set(int(x) for x in row.get("applied_step_indexes") or ())
++                done.update(j for j, _, _ in eligible if j <= idx)
++                row["applied_step_indexes"] = sorted(done)
++                self._save()
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "ALREADY_PROTECTED",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                proposed_stop=proposed,
++                reason="BROKER_STOP_ALREADY_EQUAL_OR_TIGHTER",
++            )
++            self._record_eval(pid, ev)
++            return ev
++
++        valid_now = proposed < exit_price if side == "LONG" else proposed > exit_price
++        if not valid_now:
++            with self._lock:
++                row = self._state["plans"][pid]
++                gone = set(int(x) for x in row.get("missed_step_indexes") or ())
++                gone.add(idx)
++                row["missed_step_indexes"] = sorted(gone)
++                self._save()
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "MISSED_TRIGGER_FAIL_CLOSED",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                proposed_stop=proposed,
++                reason="PRICE_ALREADY_THROUGH_PROPOSED_STOP",
++            )
++            self._record_eval(pid, ev)
++            self._audit("TRAIL_TRIGGER_MISSED", {**ev.to_dict(), "broker_writes": 0})
++            return ev
++
++        bridge = runtime._ensure_physical_execution_bridge(require_acceptance_armed=False)
++        if not self._authority_effective(bridge):
++            ev = TrailEvaluation(
++                pid,
++                mode,
++                "WAITING_MANAGEMENT_AUTHORITY",
++                current_r=current_r,
++                trigger_r=trigger_r,
++                lock_r=lock_r,
++                proposed_stop=proposed,
++                reason="MANAGEMENT_AUTO_NOT_AUTHORIZED",
++            )
++            self._record_eval(pid, ev)
++            return ev
++
++        command_id = _command_id(pid, trigger_r, lock_r)
++        result = bridge.manage(
++            command_id=command_id,
++            plan_id=pid,
++            action="MODIFY_POSITION",
++            stop_loss=proposed,
++            reason=f"V19_TRAIL:{mode}:TRIGGER_{trigger_r:g}R_LOCK_{lock_r:g}R",
++        )
++        writes = int(result.get("broker_writes") or 0)
++        ok = bool(result.get("ok"))
++        duplicate = bool(result.get("duplicate"))
++        status_out = "APPLIED" if ok else "MANAGEMENT_FAILED_NO_AUTO_RETRY"
++        if ok:
++            with self._lock:
++                row = self._state["plans"][pid]
++                done = set(int(x) for x in row.get("applied_step_indexes") or ())
++                done.update(j for j, _, _ in eligible if j <= idx)
++                row["applied_step_indexes"] = sorted(done)
++                self._save()
++        else:
++            with self._lock:
++                row = self._state["plans"][pid]
++                latched = set(int(x) for x in row.get("failed_step_indexes") or ())
++                latched.add(idx)
++                row["failed_step_indexes"] = sorted(latched)
++                self._save()
++        ev = TrailEvaluation(
++            pid,
++            mode,
++            status_out,
++            current_r=current_r,
++            trigger_r=trigger_r,
++            lock_r=lock_r,
++            proposed_stop=proposed,
++            broker_writes=writes,
++            reason=(
++                "DUPLICATE_CONFIRMED_SUCCESS"
++                if duplicate and ok
++                else str(result.get("reason") or "")
++            ),
++            command_id=command_id,
++        )
++        self._record_eval(pid, ev, management=result)
++        self._audit(
++            "TRAIL_MANAGEMENT_RESULT",
++            {**ev.to_dict(), "management_ok": ok, "duplicate": duplicate},
++        )
++        return ev
++
++    def tick(self, runtime: Any) -> dict[str, Any]:
++        with self._lock:
++            plan_ids = [
++                str(pid)
++                for pid, row in self._state["plans"].items()
++                if isinstance(row, Mapping) and bool(row.get("armed"))
++            ]
++        results: list[dict[str, Any]] = []
++        broker_writes = 0
++        for pid in plan_ids:
++            try:
++                row = self.evaluate_plan(runtime, pid)
++            except Exception as exc:
++                cfg = self._state["plans"].get(pid) or {}
++                row = TrailEvaluation(
++                    pid,
++                    str(cfg.get("mode") or "UNKNOWN"),
++                    "EVALUATION_ERROR_FAIL_CLOSED",
++                    reason=f"{type(exc).__name__}: {exc}",
++                )
++                self._record_eval(pid, row)
++                self._audit(
++                    "TRAIL_EVALUATION_ERROR",
++                    {**row.to_dict(), "broker_writes": 0},
++                )
++            results.append(row.to_dict())
++            broker_writes += int(row.broker_writes)
++        return {
++            "schema_version": SCHEMA_VERSION,
++            "evaluated": len(results),
++            "results": results,
++            "broker_writes": broker_writes,
++        }
++
++
++__all__ = [
++    "ACHIEVED_R_PROTECTION",
++    "AUTO_EXECUTION_ELIGIBLE",
++    "FIXED_DISTANCE_TRAIL",
++    "DESTINATION_AWARE_TRAIL",
++    "SCHEMA_VERSION",
++    "SHADOW_ONLY",
++    "SIERRA_WEAKENING_STRUCTURAL_TRAIL",
++    "PRICE_SIERRA_AUCTION_FAILURE_EXIT",
++    "OWNER_CUSTOM_TRAIL",
++    "STRUCTURAL_SWING_TRAIL",
++    "TRAIL_MODES",
++    "TrailEvaluation",
++    "V19TrailingManager",
++]
+diff --git a/zeus_stage0/tests/test_manager_replacement.py b/zeus_stage0/tests/test_manager_replacement.py
+index e1f534e..dde1e66 100755
+--- a/zeus_stage0/tests/test_manager_replacement.py
++++ b/zeus_stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage2" in text
++    assert "2026.12.31-stage3" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/zeus_stage0/tests/test_stage3_owned.py b/zeus_stage0/tests/test_stage3_owned.py
+new file mode 100644
+index 0000000..090423d
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage3_owned.py
+@@ -0,0 +1,332 @@
++"""Stage 3. No other path moves a ticket the manager owns. Shadow stays shadow."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++import sys
++import types
++from datetime import datetime, timezone
++from pathlib import Path
++
++import pytest
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules and hasattr(sys.modules["aiohttp"], "web"):
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda payload=None, status=200: payload
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19.desk_rules import manager_owns_ticket, note_owned, refuse_wider, stop_is_wider
++from zeus3.v19.manager_book import MANAGER_MODE, other_modifiers
++from zeus3.v19.trailing_runtime import V19TrailingManager
++
++
++OWNED = "Advice. The manager owns this ticket. Nothing was sent."
++WIDER = "Refused. The stop would be wider. Nothing was sent."
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _store(tmp: Path, rows: dict) -> None:
++    (tmp / "signal_tickets.json").write_text(json.dumps(rows), encoding="utf-8")
++
++
++class _Link:
++    calls: list[tuple] = []
++
++    def __init__(self, host: object) -> None:
++        self.host = host
++        self.last_error = ""
++
++    def modify(self, ticket: int, price: float, stop: float, target: float) -> bool:
++        self.calls.append(("modify", int(ticket), float(stop)))
++        return True
++
++    def aim(self, ticket: int, stop: float, target: float) -> bool:
++        self.calls.append(("aim", int(ticket), float(stop)))
++        return True
++
++    def close_ticket(self, ticket: int, row: dict) -> bool:
++        self.calls.append(("close", int(ticket)))
++        return True
++
++
++def _use_link(monkeypatch: pytest.MonkeyPatch) -> None:
++    _Link.calls = []
++    monkeypatch.setattr("zeus3.v19.private_book._HostBook", _Link)
++
++
++def test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _use_link(monkeypatch)
++    monkeypatch.setattr(page, "_positions", lambda host, symbol: [])
++    _store(tmp_path, {
++        "10": {"ticket": 10, "symbol": "XAUUSD", "chart": "SWEEP", "owner": "manager", "side": "BUY"},
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "FAST", "owner": "manual", "side": "BUY"},
++        "12": {"ticket": 12, "symbol": "XAUUSD", "chart": "UNFINISHED", "side": "BUY"},
++    })
++    assert manager_owns_ticket(10) is True
++    assert manager_owns_ticket(12) is True
++    assert manager_owns_ticket(11) is False
++    assert manager_owns_ticket(99) is False
++
++    assert page._sweep_restop(object(), {"ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is False
++    assert page._sweep_restop(object(), {"ticket": 12, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is False
++    assert page._sweep_restop(object(), {"ticket": 11, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110) is True
++    page._sweep_scratch_fill(object(), {"log": []}, {"positions": [
++        {"working": "position", "side": "BUY", "price_open": 100, "ticket": 10},
++        {"working": "position", "side": "BUY", "price_open": 100, "ticket": 11},
++    ]}, "XAUUSD", {"side": "BUY", "entry": 100}, "GOLD")
++    page._sweep_restop(object(), {"ticket": 10, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 99, 110)
++    kinds = [name for name, *_rest in _Link.calls]
++    assert "modify" not in [name for name, ticket, *_rest in _Link.calls if ticket == 10]
++    assert ("modify", 11, 99.0) in _Link.calls
++    assert ("close", 11) in _Link.calls
++    assert ("close", 10) not in _Link.calls
++    notes = [row for row in _live(tmp_path) if row.get("note") == OWNED]
++    assert {row["ticket"] for row in notes} >= {10, 12}
++    assert len([row for row in notes if row["ticket"] == 10 and row["reason"] == "sweep_restop"]) == 1
++    assert any(row["reason"] == "sweep_scratch" and row["ticket"] == 10 for row in notes)
++
++
++def test_a_wider_stop_is_refused_on_every_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    assert stop_is_wider("BUY", 100, 98, 90) is True
++    assert stop_is_wider("BUY", 100, 98, 99) is False
++    assert stop_is_wider("SELL", 100, 102, 106) is True
++    assert stop_is_wider("SELL", 100, 102, 101) is False
++    assert stop_is_wider("BUY", 100, 0, 90) is False
++
++    _use_link(monkeypatch)
++    monkeypatch.setattr(page, "_positions", lambda host, symbol: [])
++    _store(tmp_path, {"11": {"ticket": 11, "chart": "FAST", "owner": "manual", "side": "BUY"}})
++    assert page._sweep_restop(object(), {"ticket": 11, "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98}, 90, 110) is False
++    assert _Link.calls == []
++    assert _live(tmp_path)[-1]["note"] == WIDER
++
++    sent: list[dict] = []
++
++    class _Pos:
++        symbol = "XAUUSD"
++        volume = 1.0
++        price_open = 100.0
++        sl = 98.0
++        tp = 110.0
++        type = 0
++
++    class _Info:
++        point = 0.01
++        volume_step = 0.01
++        volume_min = 0.01
++
++    class _Tick:
++        bid = 101.0
++        ask = 101.2
++
++    class _MT5:
++        TRADE_ACTION_SLTP = 6
++        TRADE_ACTION_DEAL = 1
++        TRADE_RETCODE_DONE = 10009
++
++        def positions_get(self, ticket: int):
++            return [_Pos()]
++
++        def symbol_select(self, *args, **kwargs):
++            return True
++
++        def symbol_info(self, symbol: str):
++            return _Info()
++
++        def symbol_info_tick(self, symbol: str):
++            return _Tick()
++
++        def order_send(self, request: dict):
++            sent.append(request)
++            return types.SimpleNamespace(retcode=10009, comment="ok")
++
++    monkeypatch.setattr(page, "_execution_mt5", lambda host: _MT5())
++    refused = page._manage_live(object(), 11, "MODIFY_POSITION", None, 90, None)
++    assert refused["broker_writes"] == 0
++    assert refused["management"]["reason"] == WIDER
++    assert sent == []
++    allowed = page._manage_live(object(), 11, "MODIFY_POSITION", None, 99, None)
++    assert allowed["management"]["ok"] is True
++    assert sent and sent[0]["sl"] == 99
++
++    import zeus3.v19.manager_book as book
++
++    class Link:
++        def __init__(self, host: object) -> None:
++            self.last_error = ""
++            self.aims: list[float] = []
++
++        def partial(self, ticket: int, row: dict, percent: float) -> bool:
++            return True
++
++        def aim(self, ticket: int, stop: float, target: float) -> bool:
++            self.aims.append(stop)
++            return True
++
++        def close_ticket(self, ticket: int, row: dict) -> bool:
++            return True
++
++        def read_volume(self, ticket: int) -> float:
++            return 1.0
++
++    holder: dict = {}
++
++    class Tracking(Link):
++        def __init__(self, host: object) -> None:
++            super().__init__(host)
++            holder["link"] = self
++
++    monkeypatch.setattr(book, "MANAGER_MODE", "live")
++    monkeypatch.setattr(book, "decide", lambda *args, **kwargs: {
++        "action": "part", "why": "test", "partial": 50, "stop": 90, "target": 110, "r": 1, "way": 1, "trend": "with",
++    })
++    monkeypatch.setattr("zeus3.v19.private_book._HostBook", Tracking)
++    _store(tmp_path, {
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY", "entry": 100, "stop": 98, "original_stop": 98, "targets": [110]},
++    })
++    book.publish_trend("XAUUSD", "BULLISH", "2026-12-31 00:00:00")
++    pos = {"ticket": 11, "working": "position", "side": "BUY", "price_open": 100, "stop_loss": 98, "volume": 1.0, "volume_step": 0.01, "volume_min": 0.01}
++    book.tend(object(), lambda symbol: [pos] if symbol == "XAUUSD" else [], lambda _s: (101, 101.2, {}, {"state": "defend", "hit": "BUYERS", "thin": True}), datetime(2026, 12, 31, tzinfo=timezone.utc))
++    assert holder["link"].aims == []
++    logged = (tmp_path / "manager_log.jsonl").read_text(encoding="utf-8")
++    assert WIDER in logged
++
++
++def test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _store(tmp_path, {
++        "10": {"ticket": 10, "symbol": "XAUUSD", "chart": "EXTREME", "owner": "manager", "side": "BUY"},
++        "11": {"ticket": 11, "symbol": "XAUUSD", "chart": "", "owner": "manual", "side": "BUY"},
++    })
++    calls: list[int] = []
++    monkeypatch.setattr(page, "_ticket_by_volume", lambda *args, **kwargs: calls.append(args[1]) or {"management": {"ok": True}})
++    monkeypatch.setattr(page, "_broker_quote", lambda host, symbol: (102.0, 102.2))
++    monkeypatch.setattr("zeus3.v19.private_book.extreme_buffer_stop", lambda *args, **kwargs: 100.2)
++    (tmp_path / "extreme_guards.json").write_text(json.dumps([{
++        "symbol": "XAUUSD", "side": "BUY", "entry": 100, "stop": 98,
++        "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), "done": False,
++    }]), encoding="utf-8")
++    positions = [
++        {"symbol": "XAUUSD", "side": "BUY", "stop_loss": 98, "price_open": 100, "ticket": 10},
++        {"symbol": "XAUUSD", "side": "BUY", "stop_loss": 98, "price_open": 100, "ticket": 11},
++    ]
++    page.protect_extreme_tickets(object(), positions)
++    page.protect_extreme_tickets(object(), positions)
++    assert calls == [11]
++    owned = [row for row in _live(tmp_path) if row.get("note") == OWNED and row.get("reason") == "extreme"]
++    assert len(owned) == 1 and owned[0]["ticket"] == 10
++
++    blocked = page._owned_block(10, "PARTIAL", "LEAVE TRAIL")
++    assert blocked is not None and blocked["broker_writes"] == 0
++    assert blocked["management"]["reason"] == OWNED
++    assert page._owned_block(10, "PARTIAL", "LEAVE TRAIL")["management"]["reason"] == OWNED
++    assert len([row for row in _live(tmp_path) if row.get("reason") == "leave_trail"]) == 1
++    assert page._owned_block(11, "CLOSE", "LEAVE TRAIL") is None
++    assert page._owned_block(10, "CLOSE", "SIGNALS PAGE") is None
++    assert page._owned_block(10, "MODIFY_LIMIT", "SWEEP")["broker_writes"] == 0
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    trail = source[source.index("async function leaveTick"):source.index("async function trade")]
++    assert "LEAVE TRAIL" in source[source.index("async function leaveModify"):source.index("async function leaveTick")]
++    assert trail.count('leaveModify(ticket, {action:"CLOSE"})') == 2
++    assert "closeTicket" not in trail
++
++    class Runtime:
++        def __init__(self, ticket: int) -> None:
++            self.ticket = ticket
++            self.writes = 0
++
++        def reconcile_physical_plan(self, plan_id: str) -> dict:
++            return {"lifecycle": {
++                "status": "OPEN", "fill_price": 100, "initial_stop": 98, "current_stop": 99,
++                "side": "BUY", "canonical_symbol": "XAUUSD", "broker_position_id": self.ticket,
++            }}
++
++        def quote_snapshot(self, symbol: str, ensure_fresh: bool = True) -> dict:
++            return {"bid": 104, "ask": 104.2}
++
++        def _ensure_physical_execution_bridge(self, require_acceptance_armed: bool = False):
++            runtime = self
++
++            class Bridge:
++                def authority_snapshot(self, refresh: bool = True) -> dict:
++                    return {"management_effective": True}
++
++                def manage(self, **kwargs):
++                    runtime.writes += 1
++                    return {"ok": True, "broker_writes": 1, "reason": "moved"}
++
++            return Bridge()
++
++    trail_mgr = V19TrailingManager(root=tmp_path / "trail")
++    trail_mgr.configure(plan_id="p1", mode="ACHIEVED_R_PROTECTION", achieved_r_locks=[(1.0, -1.0)])
++    trail_mgr.arm(plan_id="p1", armed=True)
++    owned_runtime = Runtime(10)
++    refused = trail_mgr.evaluate_plan(owned_runtime, "p1")
++    assert refused.status == "ADVICE"
++    assert refused.broker_writes == 0
++    assert owned_runtime.writes == 0
++    assert trail_mgr.snapshot()["plans"]["p1"]["armed"] is True
++    manual = Runtime(11)
++    # A lock of -1R from a stop already at 99 is farther from the entry. Refused, and the plan stays armed.
++    wider = trail_mgr.evaluate_plan(manual, "p1")
++    assert wider.status == "REFUSED_WIDER"
++    assert wider.broker_writes == 0
++    assert manual.writes == 0
++    assert any(row.get("note") == WIDER for row in _live(tmp_path))
++
++
++def test_a_manual_click_still_sends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _store(tmp_path, {"10": {"ticket": 10, "chart": "UNFINISHED", "owner": "manager", "side": "BUY"}})
++    sent: list[tuple] = []
++
++    def _send(host, ticket, action, partial, stop, targets):
++        sent.append((ticket, action, partial))
++        return {"management": {"ok": True, "reason": "sent"}, "broker_writes": 1}
++
++    monkeypatch.setattr(page, "_ticket_by_volume", _send)
++    monkeypatch.setattr(page.web, "json_response", lambda payload=None, status=200: payload)
++
++    class Request:
++        async def json(self) -> dict:
++            return {"owner_approved": True, "ticket": 10, "action": "CLOSE", "reason": "SIGNALS PAGE"}
++
++    out = asyncio.run(page.signals_ticket(object(), Request()))
++    assert sent == [(10, "CLOSE", None)]
++    assert out["management"]["ok"] is True
++    source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    start = source.index("async function manage")
++    click = source[start:start + 400]
++    assert 'reason:"SIGNALS PAGE"' in click
++    assert MANAGER_MODE == "shadow"
++    assert "live" not in MANAGER_MODE
++    joined = "\n".join(other_modifiers())
++    assert "does not move a ticket the manager owns" in joined
++    assert "advice only on a ticket the manager owns" in joined
++
++
++def test_manager_mode_stays_shadow() -> None:
++    assert MANAGER_MODE == "shadow"
++    assert note_owned.__doc__
++    assert refuse_wider(0, "BUY", 100, 98, 99) is False

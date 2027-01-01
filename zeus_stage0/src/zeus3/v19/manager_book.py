@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
 STATS = Path("manager_flow_stats.json")
 OUTCOMES = Path("manager_outcomes.json")
 OUTCOME_LOG = Path("manager_outcomes.jsonl")
-VERSION = "2026.12.31-stage2"
+VERSION = "2026.12.31-stage3"
 TREND_SOURCE = "M15"
 MANAGER_MODE = "shadow"
 CONFIRM_SECONDS = 30
@@ -692,21 +692,32 @@ def bar_outcome(side: str, entry: float, stop: float, targets: list[float], bars
 def other_modifiers() -> list[str]:
     """Every path that can still change a broker position. Shadow mode does not turn these off."""
     return [
-        "private_book: close, partial, aim, and break-even on its own tickets",
+        "private_book: close, partial, aim, and break-even on its own tickets. A wider stop is refused.",
         "signals_page._run_manage: advice only. It does not close, partial, or move a stop.",
         "signals_page._protect_quick: advice only. It does not send a break-even.",
-        "signals_page._sweep_restop: moves a stop and target by ticket, and if that fails it can aim a nearby same-side position",
-        "signals_page._sweep_scratch_fill: closes a same-side position near the sweep price",
-        "signals_page._switch_adds: opens another third",
-        "the page sweepRestop: modify limit by ticket",
-        "signals_page.protect_extreme_tickets: break-even",
-        "the row buttons and leave trail: partial, break-even, close, and a trailed stop, through /api/v19/signals/ticket",
-        "signals_page._ticket_by_volume and order_send: the broker write used by the paths above",
-        "telegram_alert: cancel, and partial or close after CONFIRM",
-        "trailing_runtime: can move a stop when a trail plan is armed, through the lifecycle bridge",
-        "native_auto_dispatcher: can submit a new demo order when acceptance is armed. It is not this manager.",
-        "web.py owner-order submit: a manual order",
+        "signals_page._sweep_restop: does not move a ticket the manager owns. A wider stop is refused. A manual ticket can still be aimed.",
+        "signals_page._sweep_scratch_fill: does not close a ticket the manager owns. A manual ticket can still be closed.",
+        "the page sweepRestop: does not modify a ticket the manager owns. A wider stop is refused.",
+        "signals_page.protect_extreme_tickets: advice only on a ticket the manager owns. Another ticket can still be locked.",
+        "the leave trail: advice only on a ticket the manager owns. Another ticket can still partial, close, or trail.",
+        "trailing_runtime: an armed trail keeps running. It does not widen a stop and it does not act on a ticket the manager owns.",
+        "a clicked partial, break-even, close, or stop edit still sends. A wider stop is refused.",
+        "telegram_alert: cancel, and partial or close after CONFIRM, still send.",
+        "the manager, when it is later turned live, can close, partial, or aim its own ticket. A wider stop is refused. Shadow sends nothing.",
+        "signals_page._ticket_by_volume and order_send: the broker write. A wider stop is refused before the send.",
+        "web.py owner-order submit: a manual order still sends.",
     ]
+
+
+def _move_stop(link: Any, ticket: int, side: str, entry: float, current: float | None, proposed: Any, target: Any) -> tuple[bool, bool]:
+    """(moved, refused). A wider stop is not sent. This is the check the live manager uses."""
+    from zeus3.v19.desk_rules import refuse_wider
+
+    if proposed is not None and target is not None and refuse_wider(ticket, side, entry, current, proposed):
+        return False, True
+    if proposed is None or target is None:
+        return False, False
+    return bool(link.aim(ticket, float(proposed), float(target))), False
 
 
 def _seconds(since: str, now: datetime) -> float:
@@ -1298,6 +1309,8 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
             else:
                 link.last_error = ""
                 ok = False
+                refused_wider = False
+                current_stop = broker_stop if broker_stop not in (None, 0) else original
                 if action == "bank":
                     ok = bool(link.close_ticket(ticket, pos))
                     done = "Closed." if ok else "The close was not accepted."
@@ -1305,8 +1318,10 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                     if prior.get("partial_done"):
                         moved = False
                         if call.get("stop") is not None and call.get("target") is not None:
-                            moved = bool(link.aim(ticket, float(call["stop"]), float(call["target"])))
-                        if moved:
+                            moved, refused_wider = _move_stop(link, ticket, side, fill, current_stop, call.get("stop"), call.get("target"))
+                        if refused_wider:
+                            done = "Refused. The stop would be wider. Nothing was sent."
+                        elif moved:
                             prior["stop_moved"] = True
                             ok = True
                             done = "The stop moved. The half was not sent again."
@@ -1326,8 +1341,11 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                                 prior["partial_at"] = stamp
                                 moved = False
                                 if call.get("stop") is not None and call.get("target") is not None:
-                                    moved = bool(link.aim(ticket, float(call["stop"]), float(call["target"])))
-                                if moved:
+                                    moved, refused_wider = _move_stop(link, ticket, side, fill, current_stop, call.get("stop"), call.get("target"))
+                                if refused_wider:
+                                    ok = False
+                                    done = "Half off. Refused. The stop would be wider. Nothing was sent."
+                                elif moved:
                                     prior["stop_moved"] = True
                                     done = "Half off. The stop and the target moved."
                                 else:
@@ -1344,7 +1362,9 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                                     done = "The half was not accepted."
                 else:
                     done = "Left."
-                if ok:
+                if refused_wider:
+                    pass
+                elif ok:
                     accepted = True
                     fails = 0
                     if action == "part":
