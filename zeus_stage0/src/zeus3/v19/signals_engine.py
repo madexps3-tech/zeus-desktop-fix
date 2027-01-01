@@ -4973,6 +4973,21 @@ def build_rows(
         high_name="SWING HIGH",
         low_name="SWING LOW",
     )
+    four_highs = _prices(highs4, "HIGH")
+    four_lows = _prices(lows4, "LOW")
+    swing_zones = (
+        _collect_zones(
+            {"levels": []},
+            four_highs,
+            four_lows,
+            spread,
+            high_name="SWING HIGH",
+            low_name="SWING LOW",
+        )
+        if four_highs or four_lows
+        else []
+    )
+    wider = four_lows + four_highs
     beyond = _prices(lows15, "LOW") + _prices(highs15, "HIGH")
     mid = None
     if isinstance(bid, (int, float)) and isinstance(ask, (int, float)):

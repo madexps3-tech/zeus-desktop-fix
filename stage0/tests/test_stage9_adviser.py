@@ -409,3 +409,12 @@ def test_risk_numbers_and_desk_auto_stay() -> None:
     assert AUTO_STOP["US30"] == (20.0, 80.0)
     assert page._auto_choose([{"chart": "SWING", "button": True}]) is None
     assert page._auto_default()["armed"] is False
+
+
+def test_swing_zones_are_built_before_the_row() -> None:
+    from zeus3.v19.signals_engine import build_rows
+
+    for symbol in PAIRS:
+        rows = build_rows(symbol, {}, None, 0.2, {"levels": []}, 100.0, 100.2)
+        assert any(row.get("chart") == "SWING" for row in rows)
+
