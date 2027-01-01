@@ -330,6 +330,7 @@ FUTURES_ROOTS = {
     "BTCUSD": ("BTC",),
     "NG-C": ("NG",),
     "GER40": ("DAX",),
+    "US30": ("YM",),
 }
 
 

@@ -1805,6 +1805,7 @@ function paint(){
     <div>PULLED</div><b>${f.pulled?"YES · no price":"no"}</b>
     <div>SWEEP</div><b>${f.sweep_consumed?"YES · no price":"no"}</b>
     <div class="muted">${ladder.place||ladder.line||(ladder.shown?"Ladder "+((ladder.levels&&ladder.levels.length)||0)+" prices. "+(ladder.hit||"Quiet")+(ladder.thick_bid!=null?" · thick bid "+ladder.thick_bid:"")+(ladder.thick_ask!=null?" · thick offer "+ladder.thick_ask:"")+".":(((data.depth_book&&data.depth_book.levels)||[]).length?"The futures book is on the chart. It is not this quote.":(ladder.reason==="NO_LADDER"?"Ladder is not in the file yet.":"Ladder not drawn. "+(ladder.reason||""))))}</div>
+    ${f.mbo_line?`<div class="muted">${f.mbo_line}</div>`:""}
     <div class="muted">${f.note||""}</div>`;
   const stateBox=$("statetape");
   if(stateBox){
@@ -3340,6 +3341,24 @@ def _chart_bars(host: Any, symbol: str, chart: str, scan: bool) -> dict[str, lis
     return found
 
 
+def _mbo_looked() -> list[str]:
+    """The Sierra data folders this process actually searched. Nothing is invented."""
+    from gold_shadow.mbo_book import _roots
+
+    found: list[str] = []
+    for folder in _roots():
+        text = str(folder)
+        if text and text not in found:
+            found.append(text)
+    return found
+
+
+def _mbo_missing_line() -> str:
+    folders = _mbo_looked()
+    listed = ", ".join(folders) if folders else "no Sierra data folder"
+    return "No zeus_mbo file for this symbol. Looked in " + listed + "."
+
+
 def _read_raw(symbol: str) -> dict[str, Any] | None:
     from gold_shadow.mbo_book import _roots
 
@@ -3452,6 +3471,8 @@ def _book(symbol: str) -> dict[str, Any]:
         book = {"fresh": False, "reason": str(exc)}
     raw = _read_raw(symbol)
     book["missing"] = raw is None and "delta_60s" not in book and "delta_5s" not in book
+    if raw is None:
+        book["mbo_line"] = _mbo_missing_line()
     if raw is not None:
         age = float(raw.get("_age") or 999)
         book.update({
@@ -5930,6 +5951,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
             "stepping": stepping,
             "walk": walk,
             "dom_day": dom_day,
+            "mbo_line": str(book.get("mbo_line") or ""),
             "note": str(book.get("reason") or ""),
         },
         "positions": positions,
@@ -5949,7 +5971,6 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         from zeus3.v19.desk_rules import book_word, stamp_market
         from zeus3.v19.manager_book import publish_trend, read_trend
         from zeus3.v19.market_brief import write_brief
-        from zeus3.v19.signals_engine import _headline, swings
 
         m15 = bars_by_chart.get("M15") or []
         headline = _headline(swings(m15)) if m15 else ""

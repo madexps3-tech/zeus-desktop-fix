@@ -29,6 +29,7 @@ FILES = (
     "src/zeus3/v19/market_brief.py",
     "src/zeus3/v19/report.py",
     "src/zeus3/v19/adviser.py",
+    "src/gold_shadow/mbo_book.py",
 )
 VERSION = "2026.12.31-stage9"
 
