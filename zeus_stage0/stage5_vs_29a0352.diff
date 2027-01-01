@@ -1,0 +1,1023 @@
+diff --git a/stage0/STAGE5_REPORT.md b/stage0/STAGE5_REPORT.md
+new file mode 100644
+index 0000000..9841972
+--- /dev/null
++++ b/stage0/STAGE5_REPORT.md
+@@ -0,0 +1,11 @@
++# Stage 5 — a row stays off until it is turned on
++
++Base: 29a0352. VERSION 2026.12.31-stage5. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed. No trend filter was added. A row is not hidden and its size is not changed because of trend.
++
++A switched row gets its button from the switch and the row rules only. The file switches are sweep, pullback, extreme, unfinished, and ice. The symbol switches are those five plus scalp and responsive. Off stays off through a rebuild. One log line: "The row stays off. It was not re-armed."
++
++A sweep with SWEEP_DONE on that swing is not armed again. A new swing can arm. The frozen stop and targets from Stage 1 are put back. They are not rewritten.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage5 · MANAGER shadow.
+diff --git a/stage0/install_stage0.py b/stage0/install_stage0.py
+index bb848f5..36344a0 100755
+--- a/stage0/install_stage0.py
++++ b/stage0/install_stage0.py
+@@ -28,7 +28,7 @@ FILES = (
+     "src/zeus3/v19/trailing_runtime.py",
+     "src/zeus3/v19/market_brief.py",
+ )
+-VERSION = "2026.12.31-stage4"
++VERSION = "2026.12.31-stage5"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index b288608..aa2c7b9 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,66 +3,68 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 59 items
++collecting ... collected 61 items
+ 
+-tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  1%]
+-tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  3%]
+-tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  5%]
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  6%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  8%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 10%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 11%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 13%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 15%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 16%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 18%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 20%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 22%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 23%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 25%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 27%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 28%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 30%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 32%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 33%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 35%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 37%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 38%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 40%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 42%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 44%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 45%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 47%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 49%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 50%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 52%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 54%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 55%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 57%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 59%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 61%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 62%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 64%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 66%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 67%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 69%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 71%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 72%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 74%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 76%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 77%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 79%]
++tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [  1%]
++tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [  3%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  4%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  6%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  8%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  9%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 11%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 13%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 14%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 16%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 18%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 19%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 21%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 22%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 24%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 26%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 27%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 29%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 31%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 32%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 34%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 36%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 37%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 39%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 40%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 42%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 44%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 45%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 47%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 49%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 50%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 52%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 54%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 55%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 57%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 59%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 60%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 62%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 63%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 65%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 67%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 68%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 70%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 72%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 73%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 75%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 77%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 78%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 80%]
+ tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 81%]
+ tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 83%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 84%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 85%]
+ tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 86%]
+ tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 88%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 90%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+ tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 95%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 59 passed in 0.60s ==============================
++============================== 61 passed in 0.68s ==============================
+diff --git a/stage0/tests/test_manager_replacement.py b/stage0/tests/test_manager_replacement.py
+index bcd8b55..943df9d 100755
+--- a/stage0/tests/test_manager_replacement.py
++++ b/stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage4" in text
++    assert "2026.12.31-stage5" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/stage0/tests/test_stage5_rearm.py b/stage0/tests/test_stage5_rearm.py
+new file mode 100644
+index 0000000..650e32a
+--- /dev/null
++++ b/stage0/tests/test_stage5_rearm.py
+@@ -0,0 +1,122 @@
++"""Stage 5. A row that is off stays off. A finished sweep is not armed again on the same swing."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++from zeus3.v19.desk_rules import STAYS_OFF, enforce_desk
++from zeus3.v19.manager_book import MANAGER_MODE
++from zeus3.v19.signals_engine import AUTO_STOP, note_sweep
++
++
++def _lines(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.is_file():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _switches(on: bool) -> None:
++    Path("row_switches.txt").write_text(
++        "sweep=" + ("on" if on else "off") + "\npullback=off\nextreme=off\nunfinished=off\n",
++        encoding="utf-8",
++    )
++
++
++def _rows(include: bool) -> None:
++    picked = ["SWEEP"] if include else []
++    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"EURUSD": picked}}), encoding="utf-8")
++
++
++def _sweep(entry: float = 1.1) -> dict:
++    risk = 0.003
++    return {
++        "chart": "SWEEP",
++        "side": "BUY",
++        "level": entry,
++        "entry": entry,
++        "stop": round(entry - risk, 5),
++        "risk_stop": round(entry - risk, 5),
++        "target": round(entry + risk, 5),
++        "targets": [round(entry + risk, 5), round(entry + risk * 2, 5)],
++        "state": "READY",
++        "tradeable": True,
++        "button": True,
++        "sweep_live": "ready",
++        "sweep_arm": True,
++        "sweep_place": True,
++    }
++
++
++def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _switches(False)
++    _rows(True)
++    row = _sweep()
++    stop = row["stop"]
++    targets = list(row["targets"])
++    rows = [row]
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row in rows
++    assert row["chart"] == "SWEEP"
++    assert row["button"] is False
++    assert row["sweep_arm"] is False
++    assert row["stop"] == stop
++    assert row["targets"] == targets
++    notes = [item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]
++    assert len(notes) == 1
++    assert notes[0]["chart"] == "SWEEP"
++    _switches(True)
++    _rows(False)
++    row["button"] = True
++    row["sweep_live"] = "ready"
++    row["sweep_arm"] = True
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row["button"] is False
++    assert len([item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]) == 1
++    _rows(True)
++    row["button"] = True
++    row["sweep_live"] = "ready"
++    row["sweep_arm"] = True
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row["button"] is True
++    assert row["stop"] == stop
++    assert MANAGER_MODE == "shadow"
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)
++
++
++def test_a_finished_sweep_is_not_rearmed_on_the_same_swing(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _switches(True)
++    _rows(True)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    first = _sweep(1.1)
++    first["ticket"] = 77
++    note_sweep("EURUSD", first, [{"time": "2026-12-31 02:01:00", "high": 1.106, "low": 1.096}], when)
++    done = [json.loads(line) for line in Path("signal_research_v2.jsonl").read_text(encoding="utf-8").splitlines()]
++    done = [row for row in done if row.get("event") == "SWEEP_DONE"]
++    assert len(done) == 1
++    assert done[0]["stop"] == first["stop"]
++    rebuilt = _sweep(1.1)
++    rebuilt["stop"] = 1.09
++    rebuilt["risk_stop"] = 1.09
++    rebuilt["target"] = 1.12
++    rebuilt["targets"] = [1.12]
++    note_sweep("EURUSD", rebuilt, [], when + timedelta(minutes=5))
++    assert rebuilt["stop"] == first["stop"]
++    assert rebuilt["targets"] == first["targets"]
++    assert rebuilt["button"] is False
++    assert rebuilt["sweep_live"] == "done"
++    same = _sweep(1.1)
++    enforce_desk("EURUSD", [same], {}, 1.101, 1.1012, 0.0002)
++    assert same["button"] is False
++    assert same["sweep_live"] == "done"
++    fresh = _sweep(1.2)
++    enforce_desk("EURUSD", [fresh], {}, 1.201, 1.2012, 0.0002)
++    assert fresh["button"] is True
++    assert fresh["sweep_live"] == "ready"
++    again = [json.loads(line) for line in Path("signal_research_v2.jsonl").read_text(encoding="utf-8").splitlines()]
++    assert len([row for row in again if row.get("event") == "SWEEP_DONE"]) == 1
+diff --git a/zeus_stage0/STAGE5_REPORT.md b/zeus_stage0/STAGE5_REPORT.md
+new file mode 100644
+index 0000000..9841972
+--- /dev/null
++++ b/zeus_stage0/STAGE5_REPORT.md
+@@ -0,0 +1,11 @@
++# Stage 5 — a row stays off until it is turned on
++
++Base: 29a0352. VERSION 2026.12.31-stage5. MANAGER_MODE shadow.
++No auto switch was turned on. No risk number was changed. No trend filter was added. A row is not hidden and its size is not changed because of trend.
++
++A switched row gets its button from the switch and the row rules only. The file switches are sweep, pullback, extreme, unfinished, and ice. The symbol switches are those five plus scalp and responsive. Off stays off through a rebuild. One log line: "The row stays off. It was not re-armed."
++
++A sweep with SWEEP_DONE on that swing is not armed again. A new swing can arm. The frozen stop and targets from Stage 1 are put back. They are not rewritten.
++
++Not the running desk. Do not run Open_ZEUS_Desktop.bat.
++Header must read ZEUS 2026.12.31-stage5 · MANAGER shadow.
+diff --git a/zeus_stage0/install_stage0.py b/zeus_stage0/install_stage0.py
+index bb848f5..36344a0 100755
+--- a/zeus_stage0/install_stage0.py
++++ b/zeus_stage0/install_stage0.py
+@@ -28,7 +28,7 @@ FILES = (
+     "src/zeus3/v19/trailing_runtime.py",
+     "src/zeus3/v19/market_brief.py",
+ )
+-VERSION = "2026.12.31-stage4"
++VERSION = "2026.12.31-stage5"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/zeus_stage0/manager_book.diff b/zeus_stage0/manager_book.diff
+index bd74bed..f524437 100644
+--- a/zeus_stage0/manager_book.diff
++++ b/zeus_stage0/manager_book.diff
+@@ -36,7 +36,7 @@
+ +STATS = Path("manager_flow_stats.json")
+ +OUTCOMES = Path("manager_outcomes.json")
+ +OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-+VERSION = "2026.12.31-stage4"
+++VERSION = "2026.12.31-stage5"
+ +TREND_SOURCE = "M15"
+ +MANAGER_MODE = "shadow"
+ +CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index b288608..aa2c7b9 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,66 +3,68 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 59 items
++collecting ... collected 61 items
+ 
+-tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  1%]
+-tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  3%]
+-tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  5%]
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  6%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [  8%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 10%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 11%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 13%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 15%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 16%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 18%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 20%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 22%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 23%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 25%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 27%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 28%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 30%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 32%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 33%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 35%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 37%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 38%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 40%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 42%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 44%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 45%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 47%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 49%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 50%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 52%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 54%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 55%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 57%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 59%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 61%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 62%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 64%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 66%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 67%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 69%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 71%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 72%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 74%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 76%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 77%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 79%]
++tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [  1%]
++tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [  3%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [  4%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [  6%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [  8%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [  9%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 11%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 13%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 14%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 16%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 18%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 19%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 21%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 22%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 24%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 26%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 27%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 29%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 31%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 32%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 34%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 36%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 37%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 39%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 40%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 42%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 44%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 45%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 47%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 49%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 50%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 52%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 54%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 55%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 57%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 59%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 60%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 62%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 63%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 65%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 67%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 68%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 70%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 72%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 73%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 75%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 77%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 78%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 80%]
+ tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 81%]
+ tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 83%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 84%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 85%]
+ tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 86%]
+ tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 88%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 89%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 90%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 91%]
+ tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 95%]
+ tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 59 passed in 0.60s ==============================
++============================== 61 passed in 0.68s ==============================
+diff --git a/zeus_stage0/src/zeus3/v19/desk_rules.py b/zeus_stage0/src/zeus3/v19/desk_rules.py
+index 5af0c92..5aace11 100644
+--- a/zeus_stage0/src/zeus3/v19/desk_rules.py
++++ b/zeus_stage0/src/zeus3/v19/desk_rules.py
+@@ -2,7 +2,9 @@
+ 
+ from __future__ import annotations
+ 
++import json
+ from datetime import datetime, timezone
++from pathlib import Path
+ from typing import Any
+ 
+ _PUSH_HELD: dict[str, dict[str, Any]] = {}
+@@ -14,6 +16,16 @@ _BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
+ AUTO_CHARTS: set[str] = set()
+ HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
+ RETIRED_CHARTS = {"PRIOR", "BALANCE", "SWING"}
++FILE_SWITCH = {
++    "SWEEP": "sweep",
++    "PULLBACK": "pullback",
++    "EXTREME": "extreme",
++    "UNFINISHED": "unfinished",
++    "ICEBERG": "ice",
++}
++USER_SWITCH = {"UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE"}
++STAYS_OFF = "The row stays off. It was not re-armed."
++_REARM_LOGGED: set[str] = set()
+ 
+ 
+ def _engine():
+@@ -661,6 +673,112 @@ def forget_send(symbol: str, chart: str, side: str, entry: float) -> None:
+     engine._save_state(state)
+ 
+ 
++def _switch_file() -> dict[str, bool]:
++    """The five auto switches. Off until the file says on. Ice uses the switch it already had."""
++    found = {"sweep": False, "pullback": False, "extreme": False, "unfinished": False, "ice": False}
++    try:
++        from zeus3.v19.telegram_alert import ice_enabled
++
++        found["ice"] = bool(ice_enabled())
++    except Exception:
++        pass
++    try:
++        for line in (Path.cwd() / "row_switches.txt").read_text(encoding="utf-8").splitlines():
++            if "=" not in line:
++                continue
++            name, value = line.split("=", 1)
++            name = name.strip().lower()
++            if name in {"sweep", "pullback", "extreme", "unfinished"}:
++                found[name] = value.strip().lower() == "on"
++    except OSError:
++        pass
++    return found
++
++
++def _user_on(symbol: str) -> list[str]:
++    try:
++        from zeus3.v19.private_book import load_config
++
++        picked = (load_config().get("symbol_rows") or {}).get(str(symbol or "").upper()) or []
++    except Exception:
++        return []
++    if isinstance(picked, str):
++        picked = [picked]
++    return [str(name) for name in picked]
++
++
++def switch_allows(symbol: str, chart: str) -> bool | None:
++    """None when this chart has no switch. False when the user or the file left it off."""
++    name = str(chart or "").upper()
++    if name not in USER_SWITCH:
++        return None
++    if name in FILE_SWITCH and not _switch_file().get(FILE_SWITCH[name]):
++        return False
++    return name in _user_on(symbol)
++
++
++def sweep_is_done(symbol: str, row: dict[str, Any]) -> bool:
++    """A SWEEP_DONE on this swing. A different swing is not this one."""
++    if str(row.get("chart") or "").upper() != "SWEEP":
++        return False
++    side = str(row.get("side") or "")
++    if side not in {"BUY", "SELL"}:
++        return False
++    engine = _engine()
++    swing = engine._sweep_px(row)
++    if swing is None:
++        return False
++    key = "|".join((str(symbol or "").upper(), side, str(swing)))
++    finished = engine._load_state().get("sweep_finished") or []
++    return key in finished
++
++
++def note_stays_off(symbol: str, chart: str) -> None:
++    """One line per row. A later pass that would have armed it does not write again."""
++    name = str(symbol or "").upper()
++    label = str(chart or "").upper()
++    key = name + "|" + label
++    if not name or not label or key in _REARM_LOGGED:
++        return
++    _REARM_LOGGED.add(key)
++    try:
++        from zeus3.v19.signals_engine import LIVE_LOG
++
++        line = {
++            "event": "OFF",
++            "symbol": name,
++            "chart": label,
++            "note": STAYS_OFF,
++            "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
++        }
++        with LIVE_LOG.open("a", encoding="utf-8") as handle:
++            handle.write(json.dumps(line) + "\n")
++    except OSError:
++        pass
++
++
++def hold_switches(symbol: str, rows: list[dict[str, Any]]) -> None:
++    """A later pass does not turn a switched-off row back on, and a finished sweep stays off."""
++    for row in rows:
++        if not isinstance(row, dict):
++            continue
++        chart = str(row.get("chart") or "")
++        allowed = switch_allows(symbol, chart)
++        done = sweep_is_done(symbol, row)
++        if allowed is not False and not done:
++            continue
++        armed = row.get("button") is True or row.get("sweep_arm") is True or str(row.get("sweep_live") or "") == "ready"
++        row["button"] = False
++        row["auto_order"] = False
++        if chart.upper() == "SWEEP":
++            row["sweep_arm"] = False
++            row["sweep_place"] = False
++            if str(row.get("sweep_live") or "") == "ready":
++                row["sweep_live"] = "done" if done else "off"
++        if allowed is False and armed:
++            note_stays_off(symbol, chart)
++
++
+ def enforce_desk(
+     symbol: str,
+     rows: list[dict[str, Any]],
+@@ -837,6 +955,11 @@ def enforce_desk(
+             row["late"] = False
+             row["missed"] = False
+             row["tradeable"] = True
++            if switch_allows(symbol, chart) is False:
++                row["button"] = False
++                row["auto_order"] = False
++                note_stays_off(symbol, chart)
++                continue
+             row["button"] = True
+             if str(row.get("state") or "") == "LATE":
+                 row["state"] = "READY"
+@@ -905,6 +1028,11 @@ def enforce_desk(
+         if already_sent(symbol, chart, str(row.get("side") or ""), entry):
+             _refuse(row, "The same signal was already sent.")
+             continue
++        if switch_allows(symbol, chart) is False:
++            row["button"] = False
++            row["auto_order"] = False
++            note_stays_off(symbol, chart)
++            continue
+         row["button"] = True
+         if chart == "ICEBERG" and symbol in engine.ICE_AUTO and row.get("ice_order") in {"limit", "market"}:
+             row["auto_order"] = True
+@@ -940,6 +1068,7 @@ def enforce_desk(
+         apply_gates(symbol, rows, book, bid, ask, spread)
+     except Exception:
+         pass
++    hold_switches(symbol, rows)
+     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
+ 
+ 
+diff --git a/zeus_stage0/src/zeus3/v19/manager_book.py b/zeus_stage0/src/zeus3/v19/manager_book.py
+index b5f5cea..dfba6ba 100755
+--- a/zeus_stage0/src/zeus3/v19/manager_book.py
++++ b/zeus_stage0/src/zeus3/v19/manager_book.py
+@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
+ STATS = Path("manager_flow_stats.json")
+ OUTCOMES = Path("manager_outcomes.json")
+ OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-VERSION = "2026.12.31-stage4"
++VERSION = "2026.12.31-stage5"
+ TREND_SOURCE = "M15"
+ MANAGER_MODE = "shadow"
+ CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/src/zeus3/v19/signals_engine.py b/zeus_stage0/src/zeus3/v19/signals_engine.py
+index 5a38539..6d97a35 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_engine.py
++++ b/zeus_stage0/src/zeus3/v19/signals_engine.py
+@@ -4765,13 +4765,20 @@ def _return_swing(
+         )
+     named = "unfinished " if kind == "unfinished" else "next "
+     named += "high." if side == "BUY" else "low."
+-    return _shown(
++    made = _shown(
+         text + " The target is the " + named + " Press limit once.",
+         "ready",
+         button=True,
+         target=float(chosen),
+         multiple=abs(float(chosen) - fill) / risk if risk > 0 else None,
+     )
++    try:
++        from zeus3.v19.desk_rules import hold_switches
++
++        hold_switches(symbol, [made])
++    except Exception:
++        pass
++    return made
+ 
+ 
+ def _candle_loc(side: str, bar: dict[str, Any] | None) -> float | None:
+@@ -5540,6 +5547,12 @@ def _sweep_row(
+     if scratch_from is not None and (scratch_from[0] != side or abs(float(scratch_from[1]) - float(entry)) > touch):
+         row["sweep_scratch_side"] = scratch_from[0]
+         row["sweep_scratch_entry"] = round(float(scratch_from[1]), 5)
++    try:
++        from zeus3.v19.desk_rules import hold_switches
++
++        hold_switches(symbol, [row])
++    except Exception:
++        pass
+     return row
+ 
+ 
+@@ -6134,7 +6147,18 @@ def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any
+             key = "|".join((symbol, side, str(swing)))
+             ticket = _sweep_ticket(state, symbol, side, row)
+             if key in finished:
+-                pass
++                frozen = (state.get("sweep_frozen") or {}).get(key)
++                if isinstance(frozen, dict):
++                    for field in ("entry", "stop", "target", "targets"):
++                        if frozen.get(field) is not None:
++                            row[field] = frozen[field]
++                    if frozen.get("stop") is not None:
++                        row["risk_stop"] = frozen["stop"]
++                row["button"] = False
++                row["auto_order"] = False
++                row["sweep_arm"] = False
++                row["sweep_place"] = False
++                row["sweep_live"] = "done"
+             elif key not in open_rows:
+                 targets = _sweep_targets(row)
+                 try:
+@@ -6253,6 +6277,12 @@ def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any
+         saved["which"] = which
+         saved["done"] = True
+         finished.append(key)
++        state.setdefault("sweep_frozen", {})[key] = {
++            "entry": saved.get("entry"),
++            "stop": saved.get("stop"),
++            "target": saved.get("target"),
++            "targets": list(saved.get("targets") or []),
++        }
+         _append({"event": "SWEEP_DONE", **saved})
+         done.append(key)
+     for key in done:
+@@ -8808,7 +8838,7 @@ def _stop_was_traded(row: dict[str, Any], bid: float | None, ask: float | None)
+     return float(live) >= stop
+ 
+ 
+-def _arm_button(row: dict[str, Any]) -> None:
++def _arm_button(row: dict[str, Any], symbol: str = "") -> None:
+     """1.5R is the floor for a fresh order. Under 1R never gets a button. A red row is not an order."""
+     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+         row["button"] = False
+@@ -8839,6 +8869,15 @@ def _arm_button(row: dict[str, Any]) -> None:
+         row["button"] = False
+         return
+     if abs(target - entry) / risk + 1e-9 >= floor:
++        try:
++            from zeus3.v19.desk_rules import note_stays_off, switch_allows
++
++            if switch_allows(symbol, chart) is False:
++                row["button"] = False
++                note_stays_off(symbol, chart)
++                return
++        except Exception:
++            pass
+         row["button"] = True
+         return
+     if chart == "SCALP":
+@@ -9063,7 +9102,7 @@ def settle_rows(
+             continue
+         elif not (row.get("tradeable") or row.get("late") or row.get("missed")):
+             continue
+-        _offer_missed(row, bid, ask, spread)
++        _offer_missed(row, bid, ask, spread, symbol)
+     for chart in charts:
+         row = by_name.get(chart)
+         if row is None or str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+@@ -9086,8 +9125,17 @@ def settle_rows(
+             and prior.get("stop") == row.get("stop")
+         )
+         if same_signal:
+-            row["button"] = True
+-        _arm_button(row)
++            try:
++                from zeus3.v19.desk_rules import note_stays_off, switch_allows
++
++                if switch_allows(symbol, str(row.get("chart") or chart)) is False:
++                    row["button"] = False
++                    note_stays_off(symbol, str(row.get("chart") or chart))
++                else:
++                    row["button"] = True
++            except Exception:
++                row["button"] = True
++        _arm_button(row, symbol)
+         if row.get("button") and row.get("side") and row.get("entry") is not None:
+             kept = _signal_snap(row)
+             kept["button"] = True
+@@ -9099,6 +9147,12 @@ def settle_rows(
+     except Exception:
+         pass
+     _show_unfinished_chase(by_name.get("UNFINISHED"), bid, ask, spread)
++    try:
++        from zeus3.v19.desk_rules import hold_switches
++
++        hold_switches(symbol, rows)
++    except Exception:
++        pass
+ 
+ 
+ def _show_unfinished_chase(
+@@ -9165,11 +9219,25 @@ def _show_unfinished_chase(
+         row["note"] = note
+ 
+ 
++def _may_arm(symbol: str, row: dict[str, Any]) -> bool:
++    """False when the switch is off. The button is not set, and the refusal is logged once."""
++    try:
++        from zeus3.v19.desk_rules import note_stays_off, switch_allows
++
++        if switch_allows(symbol, str(row.get("chart") or "")) is False:
++            note_stays_off(symbol, str(row.get("chart") or ""))
++            return False
++    except Exception:
++        return True
++    return True
++
++
+ def _offer_missed(
+     row: dict[str, Any],
+     bid: float | None,
+     ask: float | None,
+     spread: float,
++    symbol: str = "",
+ ) -> None:
+     """Swing stays an order while its first target is still 2R from the live price.
+ 
+@@ -9258,6 +9326,10 @@ def _offer_missed(
+             row["late"] = False
+             row["state"] = "READY"
+             row["tradeable"] = True
++            if not _may_arm(symbol, row):
++                row["button"] = False
++                row["auto_order"] = False
++                return
+             row["button"] = True
+             row["missed"] = False
+             row["target_passed"] = False
+@@ -9292,6 +9364,10 @@ def _offer_missed(
+         row["left"] = False
+         row["state"] = "READY"
+         row["tradeable"] = True
++        if not _may_arm(symbol, row):
++            row["button"] = False
++            row["auto_order"] = False
++            return
+         row["button"] = True
+         row["missed"] = False
+         if not live_pays(side, live, stop, first):
+@@ -9337,6 +9413,10 @@ def _offer_missed(
+     row["left"] = False
+     row["state"] = "READY"
+     row["tradeable"] = True
++    if not _may_arm(symbol, row):
++        row["button"] = False
++        row["auto_order"] = False
++        return
+     row["button"] = True
+     row["missed"] = False
+     row["note"] = (
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+index ccd050a..ac484c9 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -5286,6 +5286,12 @@ def _present_rows(
+         if str(row.get("state") or "") == "OPEN":
+             continue
+         row["button_reason"] = "Not an order."
++    try:
++        from zeus3.v19.desk_rules import hold_switches
++
++        hold_switches(symbol, rows)
++    except Exception:
++        pass
+ 
+ 
+ def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
+@@ -5415,6 +5421,13 @@ def _gold_add(
+             continue
+         if parked > 0 and abs(stop - parked) <= gap:
+             continue
++        try:
++            from zeus3.v19.desk_rules import switch_allows
++
++            if switch_allows(symbol, str(row.get("chart") or "")) is False:
++                continue
++        except Exception:
++            pass
+         row["pyramid"] = True
+         row["button"] = True
+         line = "Add. A quarter of the risk. The first stop stays."
+diff --git a/zeus_stage0/tests/test_manager_replacement.py b/zeus_stage0/tests/test_manager_replacement.py
+index bcd8b55..943df9d 100755
+--- a/zeus_stage0/tests/test_manager_replacement.py
++++ b/zeus_stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage4" in text
++    assert "2026.12.31-stage5" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/zeus_stage0/tests/test_stage5_rearm.py b/zeus_stage0/tests/test_stage5_rearm.py
+new file mode 100644
+index 0000000..650e32a
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage5_rearm.py
+@@ -0,0 +1,122 @@
++"""Stage 5. A row that is off stays off. A finished sweep is not armed again on the same swing."""
++
++from __future__ import annotations
++
++import json
++from datetime import datetime, timedelta, timezone
++from pathlib import Path
++
++from zeus3.v19.desk_rules import STAYS_OFF, enforce_desk
++from zeus3.v19.manager_book import MANAGER_MODE
++from zeus3.v19.signals_engine import AUTO_STOP, note_sweep
++
++
++def _lines(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.is_file():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++def _switches(on: bool) -> None:
++    Path("row_switches.txt").write_text(
++        "sweep=" + ("on" if on else "off") + "\npullback=off\nextreme=off\nunfinished=off\n",
++        encoding="utf-8",
++    )
++
++
++def _rows(include: bool) -> None:
++    picked = ["SWEEP"] if include else []
++    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"EURUSD": picked}}), encoding="utf-8")
++
++
++def _sweep(entry: float = 1.1) -> dict:
++    risk = 0.003
++    return {
++        "chart": "SWEEP",
++        "side": "BUY",
++        "level": entry,
++        "entry": entry,
++        "stop": round(entry - risk, 5),
++        "risk_stop": round(entry - risk, 5),
++        "target": round(entry + risk, 5),
++        "targets": [round(entry + risk, 5), round(entry + risk * 2, 5)],
++        "state": "READY",
++        "tradeable": True,
++        "button": True,
++        "sweep_live": "ready",
++        "sweep_arm": True,
++        "sweep_place": True,
++    }
++
++
++def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _switches(False)
++    _rows(True)
++    row = _sweep()
++    stop = row["stop"]
++    targets = list(row["targets"])
++    rows = [row]
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row in rows
++    assert row["chart"] == "SWEEP"
++    assert row["button"] is False
++    assert row["sweep_arm"] is False
++    assert row["stop"] == stop
++    assert row["targets"] == targets
++    notes = [item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]
++    assert len(notes) == 1
++    assert notes[0]["chart"] == "SWEEP"
++    _switches(True)
++    _rows(False)
++    row["button"] = True
++    row["sweep_live"] = "ready"
++    row["sweep_arm"] = True
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row["button"] is False
++    assert len([item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]) == 1
++    _rows(True)
++    row["button"] = True
++    row["sweep_live"] = "ready"
++    row["sweep_arm"] = True
++    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
++    assert row["button"] is True
++    assert row["stop"] == stop
++    assert MANAGER_MODE == "shadow"
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)
++
++
++def test_a_finished_sweep_is_not_rearmed_on_the_same_swing(tmp_path: Path, monkeypatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _switches(True)
++    _rows(True)
++    when = datetime(2026, 12, 31, 2, 0, tzinfo=timezone.utc)
++    first = _sweep(1.1)
++    first["ticket"] = 77
++    note_sweep("EURUSD", first, [{"time": "2026-12-31 02:01:00", "high": 1.106, "low": 1.096}], when)
++    done = [json.loads(line) for line in Path("signal_research_v2.jsonl").read_text(encoding="utf-8").splitlines()]
++    done = [row for row in done if row.get("event") == "SWEEP_DONE"]
++    assert len(done) == 1
++    assert done[0]["stop"] == first["stop"]
++    rebuilt = _sweep(1.1)
++    rebuilt["stop"] = 1.09
++    rebuilt["risk_stop"] = 1.09
++    rebuilt["target"] = 1.12
++    rebuilt["targets"] = [1.12]
++    note_sweep("EURUSD", rebuilt, [], when + timedelta(minutes=5))
++    assert rebuilt["stop"] == first["stop"]
++    assert rebuilt["targets"] == first["targets"]
++    assert rebuilt["button"] is False
++    assert rebuilt["sweep_live"] == "done"
++    same = _sweep(1.1)
++    enforce_desk("EURUSD", [same], {}, 1.101, 1.1012, 0.0002)
++    assert same["button"] is False
++    assert same["sweep_live"] == "done"
++    fresh = _sweep(1.2)
++    enforce_desk("EURUSD", [fresh], {}, 1.201, 1.2012, 0.0002)
++    assert fresh["button"] is True
++    assert fresh["sweep_live"] == "ready"
++    again = [json.loads(line) for line in Path("signal_research_v2.jsonl").read_text(encoding="utf-8").splitlines()]
++    assert len([row for row in again if row.get("event") == "SWEEP_DONE"]) == 1

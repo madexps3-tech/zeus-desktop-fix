@@ -4765,13 +4765,20 @@ def _return_swing(
         )
     named = "unfinished " if kind == "unfinished" else "next "
     named += "high." if side == "BUY" else "low."
-    return _shown(
+    made = _shown(
         text + " The target is the " + named + " Press limit once.",
         "ready",
         button=True,
         target=float(chosen),
         multiple=abs(float(chosen) - fill) / risk if risk > 0 else None,
     )
+    try:
+        from zeus3.v19.desk_rules import hold_switches
+
+        hold_switches(symbol, [made])
+    except Exception:
+        pass
+    return made
 
 
 def _candle_loc(side: str, bar: dict[str, Any] | None) -> float | None:
@@ -5540,6 +5547,12 @@ def _sweep_row(
     if scratch_from is not None and (scratch_from[0] != side or abs(float(scratch_from[1]) - float(entry)) > touch):
         row["sweep_scratch_side"] = scratch_from[0]
         row["sweep_scratch_entry"] = round(float(scratch_from[1]), 5)
+    try:
+        from zeus3.v19.desk_rules import hold_switches
+
+        hold_switches(symbol, [row])
+    except Exception:
+        pass
     return row
 
 
@@ -6134,7 +6147,18 @@ def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any
             key = "|".join((symbol, side, str(swing)))
             ticket = _sweep_ticket(state, symbol, side, row)
             if key in finished:
-                pass
+                frozen = (state.get("sweep_frozen") or {}).get(key)
+                if isinstance(frozen, dict):
+                    for field in ("entry", "stop", "target", "targets"):
+                        if frozen.get(field) is not None:
+                            row[field] = frozen[field]
+                    if frozen.get("stop") is not None:
+                        row["risk_stop"] = frozen["stop"]
+                row["button"] = False
+                row["auto_order"] = False
+                row["sweep_arm"] = False
+                row["sweep_place"] = False
+                row["sweep_live"] = "done"
             elif key not in open_rows:
                 targets = _sweep_targets(row)
                 try:
@@ -6253,6 +6277,12 @@ def note_sweep(symbol: str, row: dict[str, Any] | None, bars: list[dict[str, Any
         saved["which"] = which
         saved["done"] = True
         finished.append(key)
+        state.setdefault("sweep_frozen", {})[key] = {
+            "entry": saved.get("entry"),
+            "stop": saved.get("stop"),
+            "target": saved.get("target"),
+            "targets": list(saved.get("targets") or []),
+        }
         _append({"event": "SWEEP_DONE", **saved})
         done.append(key)
     for key in done:
@@ -8808,7 +8838,7 @@ def _stop_was_traded(row: dict[str, Any], bid: float | None, ask: float | None) 
     return float(live) >= stop
 
 
-def _arm_button(row: dict[str, Any]) -> None:
+def _arm_button(row: dict[str, Any], symbol: str = "") -> None:
     """1.5R is the floor for a fresh order. Under 1R never gets a button. A red row is not an order."""
     if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
         row["button"] = False
@@ -8839,6 +8869,15 @@ def _arm_button(row: dict[str, Any]) -> None:
         row["button"] = False
         return
     if abs(target - entry) / risk + 1e-9 >= floor:
+        try:
+            from zeus3.v19.desk_rules import note_stays_off, switch_allows
+
+            if switch_allows(symbol, chart) is False:
+                row["button"] = False
+                note_stays_off(symbol, chart)
+                return
+        except Exception:
+            pass
         row["button"] = True
         return
     if chart == "SCALP":
@@ -9063,7 +9102,7 @@ def settle_rows(
             continue
         elif not (row.get("tradeable") or row.get("late") or row.get("missed")):
             continue
-        _offer_missed(row, bid, ask, spread)
+        _offer_missed(row, bid, ask, spread, symbol)
     for chart in charts:
         row = by_name.get(chart)
         if row is None or str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
@@ -9086,8 +9125,17 @@ def settle_rows(
             and prior.get("stop") == row.get("stop")
         )
         if same_signal:
-            row["button"] = True
-        _arm_button(row)
+            try:
+                from zeus3.v19.desk_rules import note_stays_off, switch_allows
+
+                if switch_allows(symbol, str(row.get("chart") or chart)) is False:
+                    row["button"] = False
+                    note_stays_off(symbol, str(row.get("chart") or chart))
+                else:
+                    row["button"] = True
+            except Exception:
+                row["button"] = True
+        _arm_button(row, symbol)
         if row.get("button") and row.get("side") and row.get("entry") is not None:
             kept = _signal_snap(row)
             kept["button"] = True
@@ -9099,6 +9147,12 @@ def settle_rows(
     except Exception:
         pass
     _show_unfinished_chase(by_name.get("UNFINISHED"), bid, ask, spread)
+    try:
+        from zeus3.v19.desk_rules import hold_switches
+
+        hold_switches(symbol, rows)
+    except Exception:
+        pass
 
 
 def _show_unfinished_chase(
@@ -9165,11 +9219,25 @@ def _show_unfinished_chase(
         row["note"] = note
 
 
+def _may_arm(symbol: str, row: dict[str, Any]) -> bool:
+    """False when the switch is off. The button is not set, and the refusal is logged once."""
+    try:
+        from zeus3.v19.desk_rules import note_stays_off, switch_allows
+
+        if switch_allows(symbol, str(row.get("chart") or "")) is False:
+            note_stays_off(symbol, str(row.get("chart") or ""))
+            return False
+    except Exception:
+        return True
+    return True
+
+
 def _offer_missed(
     row: dict[str, Any],
     bid: float | None,
     ask: float | None,
     spread: float,
+    symbol: str = "",
 ) -> None:
     """Swing stays an order while its first target is still 2R from the live price.
 
@@ -9258,6 +9326,10 @@ def _offer_missed(
             row["late"] = False
             row["state"] = "READY"
             row["tradeable"] = True
+            if not _may_arm(symbol, row):
+                row["button"] = False
+                row["auto_order"] = False
+                return
             row["button"] = True
             row["missed"] = False
             row["target_passed"] = False
@@ -9292,6 +9364,10 @@ def _offer_missed(
         row["left"] = False
         row["state"] = "READY"
         row["tradeable"] = True
+        if not _may_arm(symbol, row):
+            row["button"] = False
+            row["auto_order"] = False
+            return
         row["button"] = True
         row["missed"] = False
         if not live_pays(side, live, stop, first):
@@ -9337,6 +9413,10 @@ def _offer_missed(
     row["left"] = False
     row["state"] = "READY"
     row["tradeable"] = True
+    if not _may_arm(symbol, row):
+        row["button"] = False
+        row["auto_order"] = False
+        return
     row["button"] = True
     row["missed"] = False
     row["note"] = (

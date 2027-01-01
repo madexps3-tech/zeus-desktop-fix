@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
@@ -14,6 +16,16 @@ _BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
 AUTO_CHARTS: set[str] = set()
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
 RETIRED_CHARTS = {"PRIOR", "BALANCE", "SWING"}
+FILE_SWITCH = {
+    "SWEEP": "sweep",
+    "PULLBACK": "pullback",
+    "EXTREME": "extreme",
+    "UNFINISHED": "unfinished",
+    "ICEBERG": "ice",
+}
+USER_SWITCH = {"UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE"}
+STAYS_OFF = "The row stays off. It was not re-armed."
+_REARM_LOGGED: set[str] = set()
 
 
 def _engine():
@@ -661,6 +673,112 @@ def forget_send(symbol: str, chart: str, side: str, entry: float) -> None:
     engine._save_state(state)
 
 
+def _switch_file() -> dict[str, bool]:
+    """The five auto switches. Off until the file says on. Ice uses the switch it already had."""
+    found = {"sweep": False, "pullback": False, "extreme": False, "unfinished": False, "ice": False}
+    try:
+        from zeus3.v19.telegram_alert import ice_enabled
+
+        found["ice"] = bool(ice_enabled())
+    except Exception:
+        pass
+    try:
+        for line in (Path.cwd() / "row_switches.txt").read_text(encoding="utf-8").splitlines():
+            if "=" not in line:
+                continue
+            name, value = line.split("=", 1)
+            name = name.strip().lower()
+            if name in {"sweep", "pullback", "extreme", "unfinished"}:
+                found[name] = value.strip().lower() == "on"
+    except OSError:
+        pass
+    return found
+
+
+def _user_on(symbol: str) -> list[str]:
+    try:
+        from zeus3.v19.private_book import load_config
+
+        picked = (load_config().get("symbol_rows") or {}).get(str(symbol or "").upper()) or []
+    except Exception:
+        return []
+    if isinstance(picked, str):
+        picked = [picked]
+    return [str(name) for name in picked]
+
+
+def switch_allows(symbol: str, chart: str) -> bool | None:
+    """None when this chart has no switch. False when the user or the file left it off."""
+    name = str(chart or "").upper()
+    if name not in USER_SWITCH:
+        return None
+    if name in FILE_SWITCH and not _switch_file().get(FILE_SWITCH[name]):
+        return False
+    return name in _user_on(symbol)
+
+
+def sweep_is_done(symbol: str, row: dict[str, Any]) -> bool:
+    """A SWEEP_DONE on this swing. A different swing is not this one."""
+    if str(row.get("chart") or "").upper() != "SWEEP":
+        return False
+    side = str(row.get("side") or "")
+    if side not in {"BUY", "SELL"}:
+        return False
+    engine = _engine()
+    swing = engine._sweep_px(row)
+    if swing is None:
+        return False
+    key = "|".join((str(symbol or "").upper(), side, str(swing)))
+    finished = engine._load_state().get("sweep_finished") or []
+    return key in finished
+
+
+def note_stays_off(symbol: str, chart: str) -> None:
+    """One line per row. A later pass that would have armed it does not write again."""
+    name = str(symbol or "").upper()
+    label = str(chart or "").upper()
+    key = name + "|" + label
+    if not name or not label or key in _REARM_LOGGED:
+        return
+    _REARM_LOGGED.add(key)
+    try:
+        from zeus3.v19.signals_engine import LIVE_LOG
+
+        line = {
+            "event": "OFF",
+            "symbol": name,
+            "chart": label,
+            "note": STAYS_OFF,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        with LIVE_LOG.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+    except OSError:
+        pass
+
+
+def hold_switches(symbol: str, rows: list[dict[str, Any]]) -> None:
+    """A later pass does not turn a switched-off row back on, and a finished sweep stays off."""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        chart = str(row.get("chart") or "")
+        allowed = switch_allows(symbol, chart)
+        done = sweep_is_done(symbol, row)
+        if allowed is not False and not done:
+            continue
+        armed = row.get("button") is True or row.get("sweep_arm") is True or str(row.get("sweep_live") or "") == "ready"
+        row["button"] = False
+        row["auto_order"] = False
+        if chart.upper() == "SWEEP":
+            row["sweep_arm"] = False
+            row["sweep_place"] = False
+            if str(row.get("sweep_live") or "") == "ready":
+                row["sweep_live"] = "done" if done else "off"
+        if allowed is False and armed:
+            note_stays_off(symbol, chart)
+
+
 def enforce_desk(
     symbol: str,
     rows: list[dict[str, Any]],
@@ -837,6 +955,11 @@ def enforce_desk(
             row["late"] = False
             row["missed"] = False
             row["tradeable"] = True
+            if switch_allows(symbol, chart) is False:
+                row["button"] = False
+                row["auto_order"] = False
+                note_stays_off(symbol, chart)
+                continue
             row["button"] = True
             if str(row.get("state") or "") == "LATE":
                 row["state"] = "READY"
@@ -905,6 +1028,11 @@ def enforce_desk(
         if already_sent(symbol, chart, str(row.get("side") or ""), entry):
             _refuse(row, "The same signal was already sent.")
             continue
+        if switch_allows(symbol, chart) is False:
+            row["button"] = False
+            row["auto_order"] = False
+            note_stays_off(symbol, chart)
+            continue
         row["button"] = True
         if chart == "ICEBERG" and symbol in engine.ICE_AUTO and row.get("ice_order") in {"limit", "market"}:
             row["auto_order"] = True
@@ -940,6 +1068,7 @@ def enforce_desk(
         apply_gates(symbol, rows, book, bid, ask, spread)
     except Exception:
         pass
+    hold_switches(symbol, rows)
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
 

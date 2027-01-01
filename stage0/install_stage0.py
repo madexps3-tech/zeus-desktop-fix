@@ -28,7 +28,7 @@ FILES = (
     "src/zeus3/v19/trailing_runtime.py",
     "src/zeus3/v19/market_brief.py",
 )
-VERSION = "2026.12.31-stage4"
+VERSION = "2026.12.31-stage5"
 
 
 def _same(left: Path, right: Path) -> bool:

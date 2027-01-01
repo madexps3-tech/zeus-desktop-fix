@@ -5286,6 +5286,12 @@ def _present_rows(
         if str(row.get("state") or "") == "OPEN":
             continue
         row["button_reason"] = "Not an order."
+    try:
+        from zeus3.v19.desk_rules import hold_switches
+
+        hold_switches(symbol, rows)
+    except Exception:
+        pass
 
 
 def _mark_in_play(rows: list[dict[str, Any]], held: set[str]) -> None:
@@ -5415,6 +5421,13 @@ def _gold_add(
             continue
         if parked > 0 and abs(stop - parked) <= gap:
             continue
+        try:
+            from zeus3.v19.desk_rules import switch_allows
+
+            if switch_allows(symbol, str(row.get("chart") or "")) is False:
+                continue
+        except Exception:
+            pass
         row["pyramid"] = True
         row["button"] = True
         line = "Add. A quarter of the risk. The first stop stays."
