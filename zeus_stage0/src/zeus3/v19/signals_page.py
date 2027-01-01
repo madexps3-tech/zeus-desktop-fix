@@ -258,7 +258,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   </select>
   <span id="riskread" class="muted"></span>
   <button id="manage" data-on="0" onclick="toggleManage()">MANAGE OFF</button>
-  <button id="mgrmode" data-on="0" onclick="toggleManager()">MANAGER OFF</button>
+  <button id="mgrmode" type="button" data-on="0" onclick="toggleManager()">MANAGER OFF</button>
   <span class="muted" id="managerver">ZEUS_MANAGER_MARK</span>
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
@@ -432,15 +432,19 @@ async function load(force, view){
     if(j.partial){
       const kept=data&&data.symbol===want&&(data.rows||[]).length&&!(j.rows||[]).length?data:null;
       if(kept){
-        kept.candles=j.candles||kept.candles;
+        if(j.candles&&j.candles.length) kept.candles=j.candles;
+        else if(j.candle_note) kept.candles=[];
         kept.quote=j.quote||kept.quote;
         kept.server_time=j.server_time||kept.server_time;
         if(j.symbol_rows) kept.symbol_rows=j.symbol_rows;
+        if(j.candle_note!=null) kept.candle_note=j.candle_note;
+        if(j.candle_tried) kept.candle_tried=j.candle_tried;
       }else{
         if(data&&data.symbol_rows&&!j.symbol_rows) j.symbol_rows=data.symbol_rows;
         data=j;
       }
-      setStatus("Candles are up. Reading the rows.", 15000);
+      if((j.candles||[]).length) setStatus("Candles are up. Reading the rows.", 15000);
+      else if(j.candle_note) setStatus(j.candle_note, 15000);
     }else data=j;
     if(j.log_error) setStatus("LOG NOT WRITTEN · "+j.log_error, 20000);
     if(!j.partial) rememberView(j);
@@ -479,19 +483,23 @@ async function load(force, view){
 }
 async function toggleManager(){
   const button=$("mgrmode");
+  if(!button){setStatus("MANAGER NOT SAVED · the manager button is not on the page.", 8000);return}
   const on=button.dataset.on!=="1";
   button.disabled=true;
+  setStatus(on?"MANAGER · saving live.":"MANAGER · saving off.", 8000);
   try{
     const r=await fetch("/api/v19/signals/manager-mode",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({on:on})});
-    const j=await r.json();
-    if(!r.ok||!j.ok)throw Error(j.message||"the manager switch was not saved");
-    button.dataset.on=j.mode==="live"?"1":"0";
-    button.textContent=j.mode==="live"?"MANAGER LIVE":"MANAGER OFF";
+    let j=null;
+    try{ j=await r.json(); }catch(err){ j=null; }
+    if(!r.ok||!j||j.ok!==true||(j.mode!=="live"&&j.mode!=="off"))throw Error((j&&j.message)||"the manager switch was not saved");
+    const live=j.mode==="live";
+    button.dataset.on=live?"1":"0";
+    button.textContent=live?"MANAGER LIVE":"MANAGER OFF";
     const ver=$("managerver");
-    if(ver && j.header) ver.textContent=j.header;
-    $("status").textContent=j.mode==="live"?"MANAGER LIVE. The decision that is written is also sent.":"MANAGER OFF. The decision is written. Nothing is sent.";
+    if(ver&&j.header) ver.textContent=j.header;
+    setStatus(live?"MANAGER LIVE. The decision that is written is also sent.":"MANAGER OFF. The decision is written. Nothing is sent.", 12000);
   }catch(e){
-    $("status").textContent="MANAGER NOT SAVED · "+e.message;
+    setStatus("MANAGER NOT SAVED · "+e.message, 12000);
   }finally{button.disabled=false}
 }
 async function toggleManage(){
@@ -996,7 +1004,11 @@ function draw(){
   ctx.fillStyle="#050b11"; ctx.fillRect(0,0,cv.width,cv.height);
   ctx.font="12px Consolas,monospace";
   paintQuote();
-  if(!rows.length){ctx.fillStyle="#8ea3b8";ctx.fillText("No candles for "+symbol+" "+chart, 20, 40);return}
+  if(!rows.length){
+    const tried=(data&&data.candle_tried)||[];
+    const note=(data&&data.candle_note)||("No candles for "+symbol+" "+chart+(tried.length?(". Tried "+tried.join(", ")+"."):"."));
+    ctx.fillStyle="#8ea3b8";ctx.fillText(note, 20, 40);return
+  }
   let lo=Infinity, hi=-Infinity;
   const priceOf=v=>{const n=Number(v); return isFinite(n)&&n>0?n:null};
   rows.forEach(b=>{const low=priceOf(b.low), high=priceOf(b.high); if(low!=null)lo=Math.min(lo,low); if(high!=null)hi=Math.max(hi,high)});
@@ -1634,6 +1646,14 @@ function noteHtml(r, late){
 }
 const buttonHoldMs=60000;
 const buttonHold={};
+function handOrder(r){
+  if(!r||r.tradeable!==true||(r.side!=="BUY"&&r.side!=="SELL")||r.entry==null) return false;
+  if(r.stop==null&&r.risk_stop==null) return false;
+  if(r.late||r.state==="LATE"||r.missed||r.target_passed||r.play==="flip"||r.play==="missed") return false;
+  const note=String(r.note||"");
+  if(note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0) return false;
+  return true;
+}
 function orderButtons(r){
   if(r.pyramid) return `<button onclick="event.stopImmediatePropagation();trade('${r.chart}','PYRAMID')">ADD</button>`;
   if(r.chart==="SWEEP"){
@@ -1650,7 +1670,7 @@ function orderButtons(r){
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   if(r.chart==="PULLBACK"){
     delete buttonHold[r.chart];
-    if(r.button===true&&r.pull_live==="ready"&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)&&liveTarget(r)>0){
+    if((r.button===true||r.tradeable===true)&&r.pull_live==="ready"&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)&&liveTarget(r)>0){
       return `<button onclick="event.stopImmediatePropagation();trade('PULLBACK','LIMIT')">LIMIT</button>`;
     }
     return "";
@@ -1663,7 +1683,7 @@ function orderButtons(r){
   const iceKept=r.chart==="ICEBERG"&&r.button!==false;
   const stay=(r.chart==="EXTREME"||r.chart==="PUSH"||hold||iceKept)&&r.button===true;
   if(r.chart==="EXTREME"&&!stay) delete buttonHold[r.chart];
-  const refused=!stay&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
+  const refused=!stay&&!handOrder(r)&&(r.button===false||r.late||r.state==="LATE"||r.missed||r.tradeable===false&&r.chart!=="PUSH"||note.indexOf("Not a trade")>=0||note.indexOf("Not an order")>=0||note.indexOf("Not a buy")>=0||note.indexOf("Not a sell")>=0||note.indexOf("not an order yet")>=0||r.play==="flip"||r.play==="missed"||r.target_passed||r.deal_block);
   let fresh="";
   if(!refused&&r.side&&r.entry!=null&&(r.stop!=null||r.risk_stop!=null)){
     const target=liveTarget(r);
@@ -1876,7 +1896,7 @@ function paint(){
     }).join("");
   }
   if(data&&data.partial){
-    if(Date.now()>=holdStatusUntil) $("status").textContent="Candles are up. Reading the rows.";
+    if(Date.now()>=holdStatusUntil) $("status").textContent=(data.candles||[]).length?"Candles are up. Reading the rows.":(data.candle_note||("No candles for "+symbol+" "+chart+"."));
   }else if(Date.now()>=holdStatusUntil) $("status").textContent=(structureWords(market)+(data&&data.price_trend?" "+data.price_trend:"")+(data&&data.destination?" "+data.destination:"")+(market?" · ":""))+(feed.line?feed.line+"\n":"")+(row&&row.note?row.note:"");
 }
 function isProtected(position){
@@ -2635,8 +2655,7 @@ async function leaveTick(){
 }
 async function trade(chartName, mode){
   if(data && data.matched===false){setStatus("NOT SENT · no terminal match. Nothing sent.", 8000);return}
-  if(!tradeOn(chartName)){setStatus("NOT SENT · that switch is off.", 8000);return}
-  // the click sends the row on the screen
+  // the click sends the row on the screen. The row switch gates the auto, not this hand.
   if(chartName==="SWEEP"){
     if(mode!=="AUTO"&&mode!=="LIMIT"){setStatus("NOT SENT · the sweep is a limit. No market and no chase.", 8000);return}
     return runSweep();
@@ -2664,7 +2683,7 @@ async function trade(chartName, mode){
   const sentKeys=window._sentKeys||(window._sentKeys={});
   const ident=snap?snap.entry:(row.limit_entry!=null?row.limit_entry:row.entry);
   const sentKey=chartName+"|"+side+"|"+ident+"|"+(snap?snap.stop:row.stop)+(pyramid?"|ADD":"");
-  if(!pyramid&&(sentKeys[sentKey]||(!snap&&(row.button===false||row.late||row.state==="LATE")))){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
+  if(!pyramid&&(sentKeys[sentKey]||(!snap&&!handOrder(row)&&(row.button===false||row.late||row.state==="LATE")))){setStatus("NOT SENT · the same signal was already sent, or this row is not an order.", 8000);return}
   if(pyramid&&sentKeys[sentKey]){setStatus("NOT SENT · this add was already sent.", 8000);return}
   const limit=!pyramid&&mode==="LIMIT";
   if(chartName==="EXTREME"&&!limit&&!(row&&row.market_on===true)){setStatus("NOT SENT · market stays off until the book is pushing the same way.", 8000);return}
@@ -2700,6 +2719,7 @@ async function trade(chartName, mode){
       if(switched){lines.push(plan.name+" · NOT SENT · "+switched); continue}
       const sent=await submitOrder({
         owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:(row&&row.chart==="SWING")?"H4":"M1",
+        matched:!(data&&data.matched===false),
         order_type:limit?(side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
         entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:(row&&row.chart==="SWING")?"SWING":"INTRADAY",
         owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision
@@ -3146,7 +3166,7 @@ def _live_candles(bars: list[dict[str, Any]], bid: float, chart: str) -> list[di
     step = _bucket_seconds(chart)
     bucket = datetime.fromtimestamp(int(now.timestamp()) // step * step, tz=timezone.utc)
     if not bars:
-        return [{"time": bucket.isoformat(), "open": bid, "high": bid, "low": bid, "close": bid}]
+        return []
     last = dict(bars[-1])
     try:
         opened = datetime.fromisoformat(str(last["time"]).replace("Z", "+00:00"))
@@ -3303,18 +3323,128 @@ def _broker_feed(host: Any, symbol: str, chart: str, scan: bool) -> tuple[Any, d
         if stale:
             _refresh_later(host, symbol, stale)
         return quote, bars_by_chart, chosen
+    winner = str(chosen)
     for name in names:
-        try:
-            bars = _candles_from_rows(worker.bars(chosen, Timeframe(name), count=200))
-        except Exception:
-            bars = []
+        tried: list[str] = []
+        bars: list[dict[str, Any]] = []
+        for terminal in _feed_bar_names(host, symbol, winner):
+            tried.append(terminal)
+            bars = _named_bars(host, terminal, name, 200)
+            if bars:
+                winner = terminal
+                _BAR_NAME[symbol] = terminal
+                break
+        key = symbol + "|" + name
         if bars:
-            _CACHE[symbol + "|" + name] = (monotonic(), bars)
-            _remember_bars(symbol + "|" + name, bars)
-        elif _CACHE.get(symbol + "|" + name):
-            bars = _CACHE[symbol + "|" + name][1]
+            _CACHE[key] = (monotonic(), bars)
+            _remember_bars(key, bars)
+            _BAR_TRIED.pop(key, None)
+        elif _CACHE.get(key) and _CACHE[key][1]:
+            bars = _CACHE[key][1]
+        else:
+            _BAR_TRIED[key] = tried
         bars_by_chart[name] = bars
-    return quote, bars_by_chart, chosen
+    return quote, bars_by_chart, winner
+
+
+_FILLED: dict[str, float] = {}
+_BAR_TRIED: dict[str, list[str]] = {}
+_BAR_NAME: dict[str, str] = {}
+
+
+def _as_candles(rows: Any) -> list[dict[str, Any]]:
+    """Real bars only. A quote is not a candle."""
+    found: list[dict[str, Any]] = []
+    for row in rows or ():
+        if isinstance(row, dict):
+            found.extend(_candles_from_rows([row]))
+            continue
+        try:
+            found.append({
+                "time": row.open_time_utc.isoformat(),
+                "open": float(row.open),
+                "high": float(row.high),
+                "low": float(row.low),
+                "close": float(row.close),
+            })
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return found
+
+
+def _quote_terminal(host: Any, symbol: str) -> str:
+    """The terminal spelling the quote already used. Nothing is invented."""
+    try:
+        quote = host.runtime.projection.market_data.quote(symbol)
+    except Exception:
+        quote = None
+    return str(getattr(quote, "broker_symbol", "") or "").strip()
+
+
+def _catalog_names(host: Any) -> list[str]:
+    worker = _worker(host)
+    if worker is None:
+        return []
+    try:
+        catalog = tuple(worker.symbol_catalog())
+    except Exception:
+        return []
+    found: list[str] = []
+    for item in catalog:
+        name = str(getattr(item, "broker_symbol", "") or item or "").strip()
+        if name and name not in found:
+            found.append(name)
+    return found
+
+
+def _named_bars(host: Any, name: str, chart: str, count: int) -> list[dict[str, Any]]:
+    worker = _worker(host)
+    if worker is None or not name:
+        return []
+    try:
+        raw = worker.bars(name, Timeframe(chart), count=count)
+    except Exception:
+        return []
+    return _as_candles(raw)
+
+
+def _feed_bar_names(host: Any, symbol: str, preferred: str) -> list[str]:
+    """The quote's terminal name, then _TRY, then a root match. Not a different market."""
+    names: list[str] = []
+
+    def add(name: str) -> None:
+        text = str(name or "").strip()
+        if text and text not in names:
+            names.append(text)
+
+    add(preferred)
+    add(_BAR_NAME.get(symbol, ""))
+    for name in _TRY.get(symbol, ()):
+        add(name)
+    for name in _catalog_names(host):
+        if _root_match(symbol, _flat_name(name)):
+            add(name)
+    return names
+
+
+def _bar_candidates(host: Any, symbol: str) -> list[str]:
+    """Quote name, then the page name, then _TRY, then a root match. First bars win."""
+    names: list[str] = []
+
+    def add(name: str) -> None:
+        text = str(name or "").strip()
+        if text and text not in names:
+            names.append(text)
+
+    add(_quote_terminal(host, symbol))
+    add(_BAR_NAME.get(symbol, ""))
+    add(symbol)
+    for name in _TRY.get(symbol, ()):
+        add(name)
+    for name in _catalog_names(host):
+        if _root_match(symbol, _flat_name(name)):
+            add(name)
+    return names
 
 
 def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) -> list[dict[str, Any]]:
@@ -3324,25 +3454,34 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
         return cached[1] if cached else []
     if cached and cached[1] and monotonic() - cached[0] < max_age:
         return cached[1]
-    rows = host.runtime.projection.market_data.bars(symbol, Timeframe(chart), count=count)
-    found = [
-        {
-            "time": row.open_time_utc.isoformat(),
-            "open": float(row.open),
-            "high": float(row.high),
-            "low": float(row.low),
-            "close": float(row.close),
-        }
-        for row in rows
-    ]
+    tried: list[str] = []
+    found: list[dict[str, Any]] = []
+    page_rows: list[dict[str, Any]] = []
+    try:
+        page_rows = _as_candles(host.runtime.projection.market_data.bars(symbol, Timeframe(chart), count=count))
+    except Exception:
+        page_rows = []
+    if page_rows:
+        found = page_rows
+        tried.append(symbol)
+    else:
+        for name in _bar_candidates(host, symbol):
+            if name not in tried:
+                tried.append(name)
+            rows = page_rows if name == symbol else []
+            if not rows:
+                rows = _named_bars(host, name, chart, count)
+            if rows:
+                found = rows
+                _BAR_NAME[symbol] = name
+                break
     if not found:
+        _BAR_TRIED[key] = tried
         return cached[1] if cached and cached[1] else []
+    _BAR_TRIED.pop(key, None)
     _CACHE[key] = (monotonic(), found)
     _remember_bars(key, found)
     return found
-
-
-_FILLED: dict[str, float] = {}
 
 
 def _chart_bars(host: Any, symbol: str, chart: str, scan: bool) -> dict[str, list[dict[str, Any]]]:
@@ -5915,6 +6054,12 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     from zeus3.v19.adviser import advise as _advise
 
     _adviser = _advise(symbol, bars_by_chart)
+    shown_candles = [] if scan else list(bars_by_chart.get(chart) or [])
+    candle_tried = [] if shown_candles else list(_BAR_TRIED.get(symbol + "|" + chart) or [])
+    candle_note = ""
+    if not shown_candles and not scan:
+        listed = ", ".join(candle_tried) if candle_tried else "no terminal name"
+        candle_note = "No candles for " + symbol + " " + chart + ". Tried " + listed + "."
     payload = {
         "ok": True,
         "matched": True,
@@ -5925,7 +6070,9 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "broker": broker,
         "label": LABELS.get(symbol, symbol),
         "chart": chart,
-        "candles": [] if scan else (bars_by_chart.get(chart) or []),
+        "candles": shown_candles,
+        "candle_tried": candle_tried,
+        "candle_note": candle_note,
         "quote": {"bid": bid, "ask": ask},
         "spread": spread,
         "sessions": levels,
@@ -6122,12 +6269,25 @@ async def signals_manager_mode(host: Any, request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         payload = {}
-    if isinstance(payload, dict) and "on" in payload:
+    if not isinstance(payload, dict) or "on" not in payload:
+        return web.json_response(
+            {"ok": False, "message": "the manager switch was not sent."},
+            status=400,
+        )
+    try:
         mode = set_manager_mode(bool(payload.get("on")))
-    else:
-        mode = manager_mode()
+    except Exception as exc:
+        return web.json_response(
+            {"ok": False, "message": str(exc) or "the manager file was not written."},
+            status=500,
+        )
+    if mode not in {"off", "live"}:
+        return web.json_response(
+            {"ok": False, "message": "the manager file did not read back."},
+            status=500,
+        )
     header = "ZEUS " + VERSION + " · MANAGER " + mode
-    return web.json_response({"ok": True, "mode": mode, "header": header})
+    return web.json_response({"ok": True, "mode": mode, "header": header, "saved": manager_mode()})
 
 
 def _symbol_rows() -> dict[str, list[str]]:
@@ -6584,10 +6744,30 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
         except Exception:
             quote = None
     candles = _bars(host, symbol, chart, 0.0, 200)
-    if not candles:
-        return None
     bid = float(getattr(quote, "bid", 0) or 0) if quote is not None else 0.0
     ask = float(getattr(quote, "ask", 0) or 0) if quote is not None else 0.0
+    if not candles:
+        tried = list(_BAR_TRIED.get(symbol + "|" + chart) or [])
+        listed = ", ".join(tried) if tried else "no terminal name"
+        return {
+            "ok": True,
+            "symbol": symbol,
+            "chart": chart,
+            "candles": [],
+            "candle_tried": tried,
+            "candle_note": "No candles for " + symbol + " " + chart + ". Tried " + listed + ".",
+            "quote": {"bid": bid, "ask": ask},
+            "rows": [],
+            "row_reason": "No candles yet.",
+            "flow": {},
+            "positions": [],
+            "pools": [],
+            "broker": str(getattr(quote, "broker_symbol", "") or symbol),
+            "symbol_rows": _symbol_rows(),
+            "switches": row_switches(),
+            "server_time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+            "partial": True,
+        }
     flow: dict[str, Any] = {}
     try:
         if _read_raw(symbol) is None:
