@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
     mod.install(dest, source)
     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
     assert 'MANAGER_MODE = "shadow"' in text
-    assert "2026.12.31-stage5" in text
+    assert "2026.12.31-stage7" in text
     backup = mod.rollback(dest)
     assert backup.is_dir()
     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")

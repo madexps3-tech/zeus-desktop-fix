@@ -114,5 +114,5 @@ def test_the_old_launcher_refuses() -> None:
     installer = Path(__file__).resolve().parents[1] / "install_stage0.py"
     if installer.is_file():
         source = installer.read_text(encoding="utf-8")
-        assert "2026.12.31-stage5" in source
-        assert "report.py" not in source
+        assert "2026.12.31-stage7" in source
+        assert "src/zeus3/v19/report.py" in source

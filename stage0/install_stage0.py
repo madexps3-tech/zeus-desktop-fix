@@ -27,8 +27,9 @@ FILES = (
     "src/zeus3/v19/v1_demo_execution_bridge.py",
     "src/zeus3/v19/trailing_runtime.py",
     "src/zeus3/v19/market_brief.py",
+    "src/zeus3/v19/report.py",
 )
-VERSION = "2026.12.31-stage5"
+VERSION = "2026.12.31-stage7"
 
 
 def _same(left: Path, right: Path) -> bool:
