@@ -261,3 +261,38 @@ def test_the_manager_switch_writes_or_says_why(tmp_path: Path, monkeypatch: pyte
     assert box["status"] == 500
     assert "disk full" in failed["message"]
     assert manager_mode() == "off"
+
+
+def test_the_chart_scales_to_the_candles_and_leaves_a_far_level_off_the_axis(tmp_path: Path) -> None:
+    source = page.PAGE
+    assert "function candleScale" in source
+    assert "function levelOnScale" in source
+    assert "Math.abs(candleMid)*0.02" not in source
+    assert "if(!levelOnScale(level, {lo:lo, hi:hi})) return;" in source
+    assert "if(!levelOnScale(price, {lo:lo, hi:hi})) return;" in source
+    assert "paintSessionLevel(level.high" in source
+    assert "isFinite(pocN)&&pocN>0&&isFinite(vahN)&&vahN>0&&isFinite(valN)&&valN>0" in source
+    assert "function fit(){visible=Math.max(30,(data&&data.candles||[]).length||80);pan=0;priceLock=null;draw()}" in source
+    assert "function zoom(d){visible=Math.max(30,Math.min(240,visible+d));draw()}" in source
+    script = "function candleScale" + source.split("function candleScale", 1)[1].split("function zoom", 1)[0]
+    script += """
+const bars=[];
+for(let i=0;i<40;i++) bars.push({low:100000+(i%3), high:100020+(i%3)});
+const scale=candleScale(bars);
+const span=scale.hi-scale.lo;
+const candles=scale.candleHi-scale.candleLo;
+if(Math.abs(span-candles*1.16)>1e-6) throw Error("pad is not 8 percent: "+span);
+if(span>50) throw Error("a far level widened the axis: "+span);
+if(levelOnScale(scale.candleHi+1000, scale)) throw Error("a session level 1000 points away is on the axis");
+if(levelOnScale(scale.candleLo-1000, scale)) throw Error("value below the candles widened the axis");
+if(!levelOnScale((scale.candleLo+scale.candleHi)/2, scale)) throw Error("a level on the candles was dropped");
+if(!levelOnScale(scale.lo, scale)||!levelOnScale(scale.hi, scale)) throw Error("the pad is not part of the scale");
+if(candleScale([{low:5, high:5}])!==null) throw Error("a flat candle needs the pad fallback");
+"""
+    path = tmp_path / "scale.js"
+    path.write_text(script, encoding="utf-8")
+    import subprocess
+
+    done = subprocess.run(["node", str(path)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+

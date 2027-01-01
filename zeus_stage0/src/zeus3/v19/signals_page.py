@@ -387,6 +387,21 @@ function setChart(c){
   buttons(); draw(); paint();
   load(true, true);
 }
+function candleScale(bars){
+  let lo=Infinity, hi=-Infinity;
+  (bars||[]).forEach(function(b){
+    const low=Number(b&&b.low), high=Number(b&&b.high);
+    if(isFinite(low)&&low>0) lo=Math.min(lo, low);
+    if(isFinite(high)&&high>0) hi=Math.max(hi, high);
+  });
+  if(!(isFinite(lo)&&isFinite(hi)&&hi>lo)) return null;
+  const pad=(hi-lo)*0.08;
+  return {lo:lo-pad, hi:hi+pad, candleLo:lo, candleHi:hi};
+}
+function levelOnScale(price, scale){
+  const n=Number(price);
+  return !!(scale&&isFinite(n)&&n>0&&n>=scale.lo&&n<=scale.hi);
+}
 function zoom(d){visible=Math.max(30,Math.min(240,visible+d));draw()}
 function fit(){visible=Math.max(30,(data&&data.candles||[]).length||80);pan=0;priceLock=null;draw()}
 function toggleZones(){
@@ -1013,10 +1028,6 @@ function draw(){
   const priceOf=v=>{const n=Number(v); return isFinite(n)&&n>0?n:null};
   rows.forEach(b=>{const low=priceOf(b.low), high=priceOf(b.high); if(low!=null)lo=Math.min(lo,low); if(high!=null)hi=Math.max(hi,high)});
   const q=data.quote||{};
-  const bidPx=priceOf(q.bid);
-  const span=Math.max(hi-lo, 0.00001);
-  const candleMid=(lo+hi)/2;
-  if(bidPx!=null && Math.abs(bidPx-candleMid)<=span*2){lo=Math.min(lo,bidPx);hi=Math.max(hi,bidPx)}
   const row=(data.rows||[]).find(r=>r.chart===pickedRow&&r.entry!=null);
   const levels=(data.pools)||[];
   const flowEarly=data.flow||{};
@@ -1041,29 +1052,18 @@ function draw(){
   }
   const dailyHighs=Array.isArray(flowEarly.daily_highs)?flowEarly.daily_highs:null;
   const dailyLows=Array.isArray(flowEarly.daily_lows)?flowEarly.daily_lows:null;
-  const candleLo=lo, candleHi=hi;
-  [Number(flowEarly.unfinished_high), Number(flowEarly.unfinished_low)].forEach(price=>{
-    if(!isFinite(price)||price<=0) return;
-    const reach=Math.max(span*4, Math.abs(candleMid)*0.004, 1e-6);
-    if(Math.abs(price-candleMid)<=reach){lo=Math.min(lo, price); hi=Math.max(hi, price);}
-  });
+  const scaled=candleScale(rows);
+  const candleLo=scaled?scaled.candleLo:lo, candleHi=scaled?scaled.candleHi:hi;
   const sessionKeys=["ASIA","LONDON","NEW_YORK","YESTERDAY"];
   function sessionKey(level){
     const name=String((level&&level.name)||"").replace(/^PREVIOUS /,"");
     const key=name.split(" ")[0];
     return sessionKeys.indexOf(key)>=0?key:"";
   }
-  levels.forEach(level=>{
-    if(level.kind!=="RANGE"||!sessionKey(level)) return;
-    [Number(level.high), Number(level.low)].forEach(price=>{
-      if(!isFinite(price)||price<=0) return;
-      const reach=Math.max(span*8, Math.abs(candleMid)*0.02, 1e-6);
-      if(Math.abs(price-candleMid)<=reach){lo=Math.min(lo, price); hi=Math.max(hi, price);}
-    });
-  });
   const nextHighs=uniquePrices((dailyHighs!==null?dailyHighs:saved("HIGH")).map(Number).filter(price=>isFinite(price)&&price>candleHi)).sort((a,b)=>a-b).slice(0,6);
   const nextLows=uniquePrices((dailyLows!==null?dailyLows:saved("LOW")).map(Number).filter(price=>isFinite(price)&&price<candleLo)).sort((a,b)=>b-a).slice(0,6);
-  const pad=Math.max(hi-lo, 0.00001)*0.08; lo-=pad; hi+=pad;
+  if(scaled){lo=scaled.lo; hi=scaled.hi;}
+  else {const pad=Math.max(hi-lo, 0.00001)*0.08; lo-=pad; hi+=pad;}
   if(priceLock&&priceLock.hi>priceLock.lo){lo=priceLock.lo; hi=priceLock.hi;}
   const y=p=>plotT+((hi-p)/(hi-lo))*(plotB-plotT);
   const step=(plotR-plotL)/Math.max(1,rows.length);
@@ -1108,10 +1108,8 @@ function draw(){
   };
   function paintSessionLevel(price, label, color){
     const level=Number(price);
-    if(!isFinite(level)||level<=0) return;
-    let yy=y(level), text=label+" "+level;
-    if(level>hi){yy=plotT+10; text=label+" "+level+" ABOVE";}
-    else if(level<lo){yy=plotB-8; text=label+" "+level+" BELOW";}
+    if(!levelOnScale(level, {lo:lo, hi:hi})) return;
+    const yy=y(level), text=label+" "+level;
     ctx.setLineDash([5,4]); ctx.strokeStyle=color; ctx.beginPath(); ctx.moveTo(plotL, yy); ctx.lineTo(plotR, yy); ctx.stroke();
     ctx.setLineDash([]);
     placeText(text, plotL+4, Math.min(plotB-6, Math.max(plotT+12, yy-4)), color);
@@ -1162,7 +1160,7 @@ function draw(){
   if(isFinite(pocN)&&pocN>0&&isFinite(vahN)&&vahN>0&&isFinite(valN)&&valN>0){
     [["#f0c956", pocN, "POC"], ["#8ea3b8", vahN, "VALUE HIGH"], ["#8ea3b8", valN, "VALUE LOW"]].forEach(line=>{
       const price=Number(line[1]);
-      if(!isFinite(price)||price<lo||price>hi) return;
+      if(!levelOnScale(price, {lo:lo, hi:hi})) return;
       ctx.setLineDash([2,4]); ctx.strokeStyle=line[0]; ctx.beginPath(); ctx.moveTo(plotL,y(price)); ctx.lineTo(plotR,y(price)); ctx.stroke();
       ctx.setLineDash([]); ctx.fillStyle=line[0]; placeText(line[2]+" "+price, plotL+4, y(price)-4, line[0]);
     });
@@ -1173,10 +1171,8 @@ function draw(){
   ctx.font="700 14px Arial,sans-serif";
   [[magnetHigh,"UNFINISHED HIGH"],[magnetLow,"UNFINISHED LOW"]].forEach(line=>{
     const price=line[0];
-    if(!isFinite(price)||price<=0) return;
-    let yy=y(price), label=line[1]+" "+price;
-    if(price>hi){yy=plotT+8; label=line[1]+" "+price+" ABOVE";}
-    else if(price<lo){yy=plotB-8; label=line[1]+" "+price+" BELOW";}
+    if(!levelOnScale(price, {lo:lo, hi:hi})) return;
+    const yy=y(price), label=line[1]+" "+price;
     ctx.setLineDash([8,4]); ctx.strokeStyle="#f4e8ff"; ctx.beginPath(); ctx.moveTo(plotL,yy); ctx.lineTo(plotR,yy); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle="#ffe38a"; placeText(label, plotL+4, Math.min(plotB-6, Math.max(plotT+14, yy+14)), "#ffe38a");
   });
