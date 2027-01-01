@@ -1394,13 +1394,10 @@ def _place(token: str, chat: str, offer_id: str) -> None:
 
 
 def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
-    auto_row = str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto")
-    if str(prefix).startswith("Scalp auto") and not _read()[3]:
-        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
+    if str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto"):
+        _send(token, chat, "Advice. Not sent. Only the desk auto sends.")
         return
-    if str(prefix).startswith("Iceberg auto") and not ice_enabled():
-        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
-        return
+    auto_row = False
     live = _quote(str(offer["symbol"]))
     limit = bool(offer.get("limit"))
     if live is not None:

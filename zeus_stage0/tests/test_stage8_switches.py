@@ -164,12 +164,15 @@ def test_scalp_and_ice_send_only_when_the_switch_file_is_on(tmp_path: Path, monk
     monkeypatch.setattr(alert, "_quote", lambda symbol: (100.0, 100.2))
     monkeypatch.setattr(alert, "_order_percent", lambda offer: 1.0)
     monkeypatch.setattr(alert, "_HOST", host)
+    Path("telegram.txt").write_text("token\nchat\n2\non\non\n", encoding="utf-8")
+    before = len(host.runtime.calls)
+    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "SCALP", "entry": 100, "stop": 98, "target": 104, "reason": "SCALP"}, "Scalp auto. ")
     alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
-    assert len(host.runtime.calls) == 1
-    assert any("Advice" in line for line in told)
-    Path("telegram.txt").write_text("token\nchat\n2\noff\non\n", encoding="utf-8")
-    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
-    assert [name for name, _payload in host.runtime.calls] == ["clean", "fast"]
+    assert len(host.runtime.calls) == before
+    assert told == [
+        "Advice. Not sent. Only the desk auto sends.",
+        "Advice. Not sent. Only the desk auto sends.",
+    ]
 
 
 def test_the_manager_still_does_not_send() -> None:
