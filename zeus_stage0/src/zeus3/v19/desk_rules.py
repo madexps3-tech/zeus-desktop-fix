@@ -10,12 +10,12 @@ from typing import Any
 _PUSH_HELD: dict[str, dict[str, Any]] = {}
 _EXTREME_LOCK: dict[str, dict[str, Any]] = {}
 _EXTREME_COOL: dict[str, dict[str, Any]] = {}
-ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP"}
+ORDER_CHARTS = {"EXTREME", "RESPONSIVE", "PUSH", "SCALP", "ICEBERG", "LEAVE", "PULLBACK", "INTERDAY", "UNFINISHED", "INTRADAY", "SWEEP", "SWING"}
 BOOK_CHARTS = {"SCALP", "EXTREME", "SWEEP", "PULLBACK", "UNFINISHED", "ICEBERG", "LEAVE"}
 _BOOK_PRIOR: dict[str, dict[float, tuple[float, float]]] = {}
 AUTO_CHARTS: set[str] = set()
 HOLD_BUTTONS = {"UNFINISHED", "INTERDAY", "RESPONSIVE", "INTRADAY"}
-RETIRED_CHARTS = {"PRIOR", "BALANCE", "SWING"}
+RETIRED_CHARTS = {"PRIOR", "BALANCE"}
 FILE_SWITCH = {
     "SWEEP": "sweep",
     "PULLBACK": "pullback",
@@ -23,7 +23,7 @@ FILE_SWITCH = {
     "UNFINISHED": "unfinished",
     "ICEBERG": "ice",
 }
-USER_SWITCH = {"UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE"}
+USER_SWITCH = {"UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE", "SWING"}
 STAYS_OFF = "The row stays off. It was not re-armed."
 _REARM_LOGGED: set[str] = set()
 
@@ -733,6 +733,25 @@ def sweep_is_done(symbol: str, row: dict[str, Any]) -> bool:
     return key in finished
 
 
+def swing_is_done(symbol: str, row: dict[str, Any]) -> bool:
+    """A finished 4-hour break. A different swing is not this one."""
+    if str(row.get("chart") or "").upper() != "SWING":
+        return False
+    side = str(row.get("side") or "")
+    if side not in {"BUY", "SELL"}:
+        return False
+    raw = row.get("level")
+    if raw is None:
+        raw = row.get("entry")
+    try:
+        level = round(float(raw), 5)
+    except (TypeError, ValueError):
+        return False
+    key = "|".join((str(symbol or "").upper(), side, str(level)))
+    finished = _engine()._load_state().get("swing_finished") or []
+    return key in finished
+
+
 def note_stays_off(symbol: str, chart: str) -> None:
     """One line per row. A later pass that would have armed it does not write again."""
     name = str(symbol or "").upper()
@@ -764,7 +783,7 @@ def hold_switches(symbol: str, rows: list[dict[str, Any]]) -> None:
             continue
         chart = str(row.get("chart") or "")
         allowed = switch_allows(symbol, chart)
-        done = sweep_is_done(symbol, row)
+        done = sweep_is_done(symbol, row) or swing_is_done(symbol, row)
         if allowed is not False and not done:
             continue
         armed = row.get("button") is True or row.get("sweep_arm") is True or str(row.get("sweep_live") or "") == "ready"

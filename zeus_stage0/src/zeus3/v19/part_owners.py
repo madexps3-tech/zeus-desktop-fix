@@ -18,6 +18,7 @@ NAMES = (
     "WTI",
     "NG-C",
     "GER40",
+    "US30",
 )
 
 OWNERS = (

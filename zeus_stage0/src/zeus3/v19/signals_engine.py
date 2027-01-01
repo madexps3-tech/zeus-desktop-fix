@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
-PAIRS = ("XAUUSD", "XAGUSD", "NAS100", "BTCUSD", "EURUSD", "USDJPY", "WTI", "NG-C", "GER40")
+PAIRS = ("XAUUSD", "XAGUSD", "NAS100", "BTCUSD", "EURUSD", "USDJPY", "WTI", "NG-C", "GER40", "US30")
 CHARTS = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 ROWS = ("ICEBERG", "INTRADAY", "INTERDAY", "SCALP", "SWING")
 MIN_R = 0.5
@@ -27,6 +27,7 @@ PIP = {
     "BTCUSD": 10.0,
     "NG-C": 0.01,
     "GER40": 1.0,
+    "US30": 1.0,
 }
 # A ladder scalp. Bitcoin is the only one still written, and only as a limit in front of
 # the wall. Gold, oil and Nasdaq stay in the map so an open log can finish. They do not open a new one.
@@ -186,6 +187,7 @@ MAX_WICK = {
     "BTCUSD": 200.0,
     "NG-C": 0.10,
     "GER40": 80.0,
+    "US30": 80.0,
 }
 # Gold and oil stop just past the iceberg. Nasdaq is wider because one tick is run through.
 ICE_ONLY = {"XAUUSD", "WTI", "NAS100", "NG-C"}
@@ -205,6 +207,7 @@ ICE_TICK = {
     "BTCUSD": 1.0,
     "NG-C": 0.001,
     "GER40": 1.0,
+    "US30": 1.0,
 }
 WING = 2
 LOG = Path("signal_research_v2.jsonl")
@@ -230,6 +233,7 @@ EDGE = {
     "BTCUSD": 150.0,
     "NG-C": 0.05,
     "GER40": 25.0,
+    "US30": 25.0,
 }
 BE_MOVE = {
     "XAUUSD": 2.0,
@@ -241,6 +245,7 @@ BE_MOVE = {
     "BTCUSD": 50.0,
     "NG-C": 0.05,
     "GER40": 20.0,
+    "US30": 20.0,
 }
 # A responsive stop inside one fast minute is not a trade. Gold stays on its own $2.
 # The stop is not pushed out to this distance.
@@ -248,6 +253,7 @@ RESPONSIVE_ROOM = {
     "BTCUSD": 50.0,
     "NAS100": 80.0,
     "GER40": 80.0,
+    "US30": 80.0,
 }
 # The break-even lock only. BE_MOVE stays the distance used before the second score.
 BE_BUFFER = {
@@ -260,6 +266,7 @@ BE_BUFFER = {
     "BTCUSD": 5.0,
     "NG-C": 0.005,
     "GER40": 2.0,
+    "US30": 2.0,
 }
 # A map inside this width is balance. Wider, with the point of control at one end, is a trend.
 DAY_WIDTH = {
@@ -272,6 +279,7 @@ DAY_WIDTH = {
     "BTCUSD": 400.0,
     "NG-C": 0.10,
     "GER40": 40.0,
+    "US30": 40.0,
 }
 # Scalp auto only. A manual row is not removed for being outside this band.
 AUTO_STOP = {
@@ -280,6 +288,7 @@ AUTO_STOP = {
     "WTI": (0.20, 0.80),
     "NAS100": (20.0, 80.0),
     "GER40": (20.0, 80.0),
+    "US30": (20.0, 80.0),
     "BTCUSD": (50.0, 0.0),
     "EURUSD": (0.0020, 0.0080),
     "USDJPY": (0.20, 0.80),
@@ -290,6 +299,7 @@ MAX_BASIS = {
     "XAUUSD": 80.0,
     "XAGUSD": 2.0,
     "NAS100": 400.0,
+    "US30": 400.0,
     "WTI": 5.0,
     "EURUSD": 0.02,
     "USDJPY": 2.0,
@@ -307,6 +317,7 @@ POSITION_NAMES = {
     "WTI": ("WTI", "USOIL", "USOUSD", "XTIUSD", "XTI", "CL"),
     "NG-C": ("NG-C", "NATGAS", "NGAS"),
     "GER40": ("GER40", "GER30", "DE40", "DAX"),
+    "US30": ("US30", "DJ30", "WS30", "USA30"),
 }
 # The file the new study can write. Bitcoin is checked under both names.
 FUTURES_ROOTS = {
@@ -1234,41 +1245,103 @@ def _intraday(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], sprea
     return _choch(symbol, m15, m1, spread) or _break(symbol, m15, m1, spread) or _pullback(symbol, m15, m5, m1, spread) or _range(symbol, m15, m1, spread)
 
 
-def _swing(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], spread: float) -> dict[str, Any] | None:
-    """The same pullback or break, read on the 4-hour chart. The stop is the 4-hour swing."""
-    h4 = bars_by_chart.get("H4") or []
-    h1 = bars_by_chart.get("H1") or []
-    points, highs, lows = _ends(h4)
-    closed_h4 = _closed(h4)
-    closed_h1 = _closed(h1)
-    if len(highs) < 2 or len(lows) < 2 or len(closed_h4) < 6 or not closed_h1:
+def choose_swing_stop(side: str, entry: float, swing_stop: float, pullback: float | None, atr: float) -> float:
+    """The 4-hour swing, or the closer of the pullback and one ATR when that is tighter. Never wider."""
+    chosen = float(swing_stop)
+    options: list[float] = []
+    if isinstance(pullback, (int, float)) and not isinstance(pullback, bool):
+        options.append(float(pullback))
+    if isinstance(atr, (int, float)) and not isinstance(atr, bool) and float(atr) > 0:
+        if side == "BUY":
+            options.append(float(entry) - float(atr))
+        elif side == "SELL":
+            options.append(float(entry) + float(atr))
+    if side == "BUY":
+        tighter = [price for price in options if float(swing_stop) < price < float(entry)]
+        if tighter:
+            chosen = max(tighter)
+    elif side == "SELL":
+        tighter = [price for price in options if float(entry) < price < float(swing_stop)]
+        if tighter:
+            chosen = min(tighter)
+    return chosen
+
+
+def swing_stop_after_hit(chosen: float, swing_stop: float, hit: bool) -> float:
+    """A tight stop that is hit is done. It is not moved back out to the swing stop."""
+    del swing_stop, hit
+    return float(chosen)
+
+
+def _h4_atr(closed: list[dict[str, Any]]) -> float:
+    if len(closed) < 2:
+        return 0.0
+    ranges: list[float] = []
+    previous = _num(closed[0], "close")
+    for bar in closed[1:]:
+        high = _num(bar, "high")
+        low = _num(bar, "low")
+        ranges.append(max(high - low, abs(high - previous), abs(low - previous)))
+        previous = _num(bar, "close")
+    window = ranges[-14:]
+    if not window:
+        return 0.0
+    return sum(window) / len(window)
+
+
+def _pullback_inside(points: list[dict[str, Any]], kind: str, entry: float, swing_stop: float) -> float | None:
+    inside = []
+    for point in points:
+        if point.get("kind") != kind:
+            continue
+        price = float(point["price"])
+        if swing_stop < price < entry or entry < price < swing_stop:
+            inside.append(price)
+    if not inside:
         return None
-    last = closed_h1[-1]
-    trend = _trend(points)
-    if _break_side(closed_h4, highs[-1]["price"], "BUY"):
-        entry = _num(closed_h4[-1], "close")
-        stop = min(_num(bar, "low") for bar in closed_h4[-2:])
-        target = _nearest("BUY", entry, [point["price"] for point in highs if point["price"] > highs[-1]["price"]])
-        row = _offer("H4", "BUY", "SWING", entry, stop, target, _time(closed_h4[-1]), spread, symbol, wick_limit=False)
-        if row["target"] is not None:
-            return row
-    if _break_side(closed_h4, lows[-1]["price"], "SELL"):
-        entry = _num(closed_h4[-1], "close")
-        stop = max(_num(bar, "high") for bar in closed_h4[-2:])
-        target = _nearest("SELL", entry, [point["price"] for point in lows if point["price"] < lows[-1]["price"]])
-        row = _offer("H4", "SELL", "SWING", entry, stop, target, _time(closed_h4[-1]), spread, symbol, wick_limit=False)
-        if row["target"] is not None:
-            return row
-    if trend == "UP" and lows[-1]["index"] > highs[-1]["index"]:
-        dip = lows[-1]["price"]
-        if _num(last, "low") <= dip and _num(last, "close") > dip and _num(last, "close") > _num(last, "open"):
-            target = _nearest("BUY", _num(last, "close"), [point["price"] for point in highs])
-            return _offer("H4", "BUY", "SWING", _num(last, "close"), dip, target, _time(last), spread, symbol, wick_limit=False)
-    if trend == "DOWN" and highs[-1]["index"] > lows[-1]["index"]:
-        peak = highs[-1]["price"]
-        if _num(last, "high") >= peak and _num(last, "close") < peak and _num(last, "close") < _num(last, "open"):
-            target = _nearest("SELL", _num(last, "close"), [point["price"] for point in lows])
-            return _offer("H4", "SELL", "SWING", _num(last, "close"), peak, target, _time(last), spread, symbol, wick_limit=False)
+    return inside[-1]
+
+
+def _swing(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], spread: float) -> dict[str, Any] | None:
+    """A 4-hour break of the last swing. The stop starts at that swing. The target is the next 4-hour swing."""
+    h4 = bars_by_chart.get("H4") or []
+    points, highs, lows = _ends(h4)
+    closed = _closed(h4)
+    if len(highs) < 2 or len(lows) < 2 or len(closed) < 6:
+        return None
+    atr = _h4_atr(closed)
+    if _break_side(closed, highs[-1]["price"], "BUY"):
+        entry = _num(closed[-1], "close")
+        level = float(highs[-1]["price"])
+        swing_stop = float(lows[-1]["price"])
+        if swing_stop >= entry:
+            return None
+        target = _nearest("BUY", entry, [float(point["price"]) for point in highs if float(point["price"]) > level])
+        pullback = _pullback_inside(points, "LOW", entry, swing_stop)
+        stop = choose_swing_stop("BUY", entry, swing_stop, pullback, atr)
+        row = _offer("H4", "BUY", "SWING", entry, stop, target, _time(closed[-1]), spread, symbol, wick_limit=False)
+        if row.get("target") is None:
+            return None
+        row["level"] = level
+        row["swing_stop"] = swing_stop
+        row["tight"] = abs(stop - swing_stop) > 1e-9
+        return row
+    if _break_side(closed, lows[-1]["price"], "SELL"):
+        entry = _num(closed[-1], "close")
+        level = float(lows[-1]["price"])
+        swing_stop = float(highs[-1]["price"])
+        if swing_stop <= entry:
+            return None
+        target = _nearest("SELL", entry, [float(point["price"]) for point in lows if float(point["price"]) < level])
+        pullback = _pullback_inside(points, "HIGH", entry, swing_stop)
+        stop = choose_swing_stop("SELL", entry, swing_stop, pullback, atr)
+        row = _offer("H4", "SELL", "SWING", entry, stop, target, _time(closed[-1]), spread, symbol, wick_limit=False)
+        if row.get("target") is None:
+            return None
+        row["level"] = level
+        row["swing_stop"] = swing_stop
+        row["tight"] = abs(stop - swing_stop) > 1e-9
+        return row
     return None
 
 
@@ -1577,7 +1650,7 @@ def _harvest(symbol: str, entry: float, target: float) -> str:
         return f"{dist:.3f}"
     if symbol == "WTI" or symbol == "NG-C":
         return f"{dist:.2f}"
-    if symbol == "GER40":
+    if symbol == "GER40" or symbol == "US30":
         return f"{round(dist)} points"
     return f"{dist:.5f}"
 
@@ -4975,33 +5048,8 @@ def build_rows(
         made = wall_scalp(symbol, book, bid, ask, spread)
         notes_scalp = str(made.get("note") or "No thick price on this book. Not a trade.")
         scalp = made if made.get("side") else None
-    swing_levels = {
-        "levels": [level for level in (day_levels.get("levels") or []) if str(level.get("name")) == "YESTERDAY"]
-    }
-    swing_zones = _collect_zones(
-        swing_levels,
-        _prices(highs4, "HIGH", 4) + _prices(highs_d, "HIGH", 2),
-        _prices(lows4, "LOW", 4) + _prices(lows_d, "LOW", 2),
-        spread,
-        high_name="4H HIGH",
-        low_name="4H LOW",
-    )
-    wider = _prices(lows4, "LOW", 4) + _prices(highs4, "HIGH", 4)
-    swing_state = _headline(points4)
-    closed_h4 = _closed(h4)
-    swing = _value_break(symbol, closed_h4, swing_zones, spread, area)
-    if swing is None:
-        swing = _choose(
-            symbol, "SWING", swing_state, closed_h4, swing_zones, spread, wider, wider=wider, swing_stop=True,
-        )
-        if swing is not None and (area is None or not _at_edge(swing, area, symbol)):
-            swing = None
-        elif swing is not None and (
-            (swing_state == "BEARISH" and swing.get("side") == "BUY")
-            or (swing_state == "BULLISH" and swing.get("side") == "SELL")
-        ):
-            swing = None
-    swing_miss = "No confirmed turn at the value low or the value high."
+    swing = _swing(symbol, bars_by_chart, spread)
+    swing_miss = "No 4-hour break of the last swing."
     iceberg = _iceberg(symbol, bars_by_chart, book, spread, bid, ask)
     if symbol not in ICE_ONLY and symbol not in ICE_AUTO:
         iceberg_note = "Iceberg auto is Nasdaq, oil, silver, and bitcoin. Gold and natural gas stay on the old row."
@@ -6077,6 +6125,51 @@ def _sweep_targets(row: dict[str, Any]) -> list[float]:
         if number > 0 and number not in found:
             found.append(number)
     return found
+
+
+def note_swing_finished(symbol: str, side: str, level: float) -> str:
+    """One finished swing. A later pass does not arm the same break again."""
+    key = "|".join((str(symbol or "").upper(), str(side or "").upper(), str(round(float(level), 5))))
+    state = _load_state()
+    finished = state.setdefault("swing_finished", [])
+    if not isinstance(finished, list):
+        finished = []
+        state["swing_finished"] = finished
+    if key not in finished:
+        finished.append(key)
+        state["swing_finished"] = finished[-500:]
+        _save_state(state)
+    return key
+
+
+def mark_swing_hit(symbol: str, row: dict[str, Any], bid: float | None, ask: float | None) -> bool:
+    """The chosen stop was traded. The swing stop is not put back, and the row is not armed again."""
+    if not isinstance(row, dict) or str(row.get("chart") or "").upper() != "SWING":
+        return False
+    side = str(row.get("side") or "")
+    try:
+        chosen = float(row.get("stop"))
+        level = float(row.get("level") if row.get("level") is not None else row.get("entry"))
+    except (TypeError, ValueError):
+        return False
+    if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool) and float(bid) <= chosen:
+        hit = True
+    elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool) and float(ask) >= chosen:
+        hit = True
+    else:
+        return False
+    swing_stop = row.get("swing_stop")
+    try:
+        wider = float(swing_stop)
+    except (TypeError, ValueError):
+        wider = chosen
+    row["stop"] = swing_stop_after_hit(chosen, wider, True)
+    row["risk_stop"] = row["stop"]
+    row["button"] = False
+    row["auto_order"] = False
+    row["done"] = True
+    note_swing_finished(symbol, side, level)
+    return hit
 
 
 def _sweep_px(row: dict[str, Any]) -> float | None:

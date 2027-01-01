@@ -73,13 +73,28 @@ def _arm(symbol: str, chart: str, file_on: bool) -> None:
     )
 
 
+def _agree(side: str = "BUY") -> dict:
+    up = side == "BUY"
+    return {
+        "broker": "XAUUSD",
+        "matched": True,
+        "book_missing": False,
+        "spread": 0.2,
+        "quote": {"bid": 100.0, "ask": 100.2},
+        "flow": {"stepping": "BUYERS" if up else "SELLERS"},
+        "brief": {"lines": {"outlook": "The M15 swing is up." if up else "The M15 swing is down."}},
+        "adviser": {"speed": "fast", "side": "up" if up else "down", "day": "up" if up else "down"},
+    }
+
+
 def test_a_switch_that_is_on_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     _arm("XAUUSD", "UNFINISHED", True)
     host = _Host()
     cfg: dict = {"log": []}
-    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
-    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
+    desk = _agree()
+    page._switch_send(host, cfg, desk, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
+    page._switch_send(host, cfg, desk, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
     assert len(host.runtime.calls) == 2
     sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
     assert len(sent) == 1
@@ -145,14 +160,13 @@ def test_scalp_and_ice_send_only_when_the_switch_file_is_on(tmp_path: Path, monk
     })
     assert host.runtime.calls == []
     Path("scalp_auto.txt").write_text("on\nrisk=1\n", encoding="utf-8")
-    page._scalp_auto_send(host, {
-        "symbol": "XAUUSD",
-        "broker": "XAUUSD",
-        "rows": [{
-            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
-            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
-        }],
-    })
+    desk = _agree()
+    desk["symbol"] = "XAUUSD"
+    desk["rows"] = [{
+        "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
+        "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
+    }]
+    page._scalp_auto_send(host, desk)
     assert [name for name, _payload in host.runtime.calls] == ["clean"]
     sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
     assert len(sent) == 1

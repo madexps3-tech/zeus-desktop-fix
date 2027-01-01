@@ -40,11 +40,15 @@ def test_unknown_and_blank_and_private_are_not_managed() -> None:
 
 def test_no_fixed_r_partial_before_the_decision(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(book, "CONFIRM_SECONDS", 30)
-    # entry 100, original stop 90, first target 130. One R is 110, still a third of the way.
-    for live in (105.0, 110.0):
-        call = book.decide("BUY", 100, 90, [130, 160], live, live, "defend", "BUYERS", "UNFINISHED", "BULLISH", 0, 0.2, True, None, False, 90)
-        assert call["action"] == "leave"
-        assert "Half an R" not in call["why"]
+    # entry 100, original stop 90. One R is 110. A structure row holds under 1R and takes half at 1R.
+    under = book.decide("BUY", 100, 90, [130, 160], 105.0, 105.0, "defend", "BUYERS", "UNFINISHED", "BULLISH", 0, 0.2, True, None, False, 90)
+    assert under["action"] == "leave"
+    assert "Half an R" not in under["why"]
+    at = book.decide("BUY", 100, 90, [130, 160], 110.0, 110.0, "defend", "BUYERS", "UNFINISHED", "BULLISH", 0, 0.2, True, None, False, 90)
+    assert at["action"] == "part"
+    assert at["partial"] == 50
+    assert at["stop"] == 100
+    assert "Half an R" not in at["why"]
 
 
 def test_one_against_tick_does_nothing() -> None:
@@ -53,7 +57,7 @@ def test_one_against_tick_does_nothing() -> None:
 
 
 def test_confirmed_against_exits() -> None:
-    call = book.decide("BUY", 100, 90, [130, 160], 105, 105, "against", "SELLERS", "UNFINISHED", "BULLISH", 30, 0.2, True, None, False, 90)
+    call = book.decide("BUY", 100, 90, [130, 160], 105, 105, "against", "SELLERS", "RESPONSIVE", "BULLISH", 30, 0.2, True, None, False, 90)
     assert call["action"] == "bank"
     assert "against" in call["why"]
     sweep = book.decide("BUY", 100, 90, [130, 160], 105, 105, "against", "SELLERS", "SWEEP", "BULLISH", 30, 0.2, True, None, False, 90)
@@ -64,19 +68,19 @@ def test_confirmed_against_exits() -> None:
 
 def test_runner_and_no_runner_at_ninety_percent() -> None:
     # 90% of the way from 100 to 130 is 127.
-    runner = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "UNFINISHED", "BULLISH", 0, 0.2, True, None, False, 90)
+    runner = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "RESPONSIVE", "BULLISH", 0, 0.2, True, None, False, 90)
     assert runner["action"] == "part"
     assert runner["partial"] == 50
     assert runner["target"] == 160
     assert runner["stop"] is not None and runner["stop"] >= 100
     full = book.decide("BUY", 100, 90, [130], 127, 127, "defend", "BUYERS", "SCALP", "BULLISH", 0, 0.2, True, None, False, 90)
     assert full["action"] == "bank"
-    counter = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "UNFINISHED", "BEARISH", 0, 0.2, True, None, False, 90)
+    counter = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "RESPONSIVE", "BEARISH", 0, 0.2, True, None, False, 90)
     assert counter["action"] == "bank"
 
 
 def test_r_uses_the_original_stop_after_the_stop_moves() -> None:
-    call = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "UNFINISHED", "BULLISH", 0, 0.2, True, None, False, 110)
+    call = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "RESPONSIVE", "BULLISH", 0, 0.2, True, None, False, 110)
     assert call["original_stop"] == 90
     assert call["r"] == pytest.approx(2.7, abs=0.01)
     assert call["stop"] is None or call["stop"] >= 110
@@ -163,18 +167,18 @@ def test_shadow_sends_nothing_and_a_reject_is_retried(tmp_path: Path, monkeypatc
 
 
 def test_unknown_trend_still_allows_the_runner() -> None:
-    call = book.decide("BUY", 100, 98, [104, 110], 103.7, 103.8, "defend", "BUYERS", "UNFINISHED", "unknown", False, 0.1, True, None, False, 98)
+    call = book.decide("BUY", 100, 98, [104, 110], 103.7, 103.8, "defend", "BUYERS", "RESPONSIVE", "unknown", False, 0.1, True, None, False, 98)
     assert call["action"] == "part"
     assert call["trend"] == "unknown"
 
 
 def test_against_window_exits_only_in_profit() -> None:
-    loss = book.decide("BUY", 100, 98, [104, 110], 99, 99.1, "against", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, None, False, 98)
+    loss = book.decide("BUY", 100, 98, [104, 110], 99, 99.1, "against", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, None, False, 98)
     assert loss["action"] == "leave"
-    small = book.decide("BUY", 100, 98, [104, 110], 100.4, 100.5, "against", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, None, False, 98)
+    small = book.decide("BUY", 100, 98, [104, 110], 100.4, 100.5, "against", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, None, False, 98)
     assert small["action"] == "leave"
     assert small["r"] == pytest.approx(0.2, abs=0.01)
-    profit = book.decide("BUY", 100, 98, [104, 110], 101, 101.1, "against", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, None, False, 98)
+    profit = book.decide("BUY", 100, 98, [104, 110], 101, 101.1, "against", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, None, False, 98)
     assert profit["action"] == "bank"
     assert profit["r"] == pytest.approx(0.5, abs=0.01)
 
@@ -190,12 +194,12 @@ def test_flow_window_needs_delta_and_a_flip() -> None:
 
 def test_next_level_is_kept_and_a_repeat_does_not_close_the_rest() -> None:
     # The next-level check needed the same window that already banks at MIN_EXIT_R, so it was removed.
-    hit = book.decide("BUY", 100, 98, [106, 112], 101, 101.1, "defend", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, 101.5, False, 98)
+    hit = book.decide("BUY", 100, 98, [106, 112], 101, 101.1, "defend", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, 101.5, False, 98)
     assert hit["action"] == "bank"
     assert "next level" not in hit["why"]
-    near = book.decide("BUY", 100, 98, [106, 112], 100.4, 100.5, "defend", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, 100.5, False, 98)
+    near = book.decide("BUY", 100, 98, [106, 112], 100.4, 100.5, "defend", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, 100.5, False, 98)
     assert near["action"] == "leave"
-    again = book.decide("BUY", 100, 98, [106, 112], 101, 101.1, "defend", "SELLERS", "UNFINISHED", "BULLISH", True, 0.1, False, 101.5, True, 98)
+    again = book.decide("BUY", 100, 98, [106, 112], 101, 101.1, "defend", "SELLERS", "RESPONSIVE", "BULLISH", True, 0.1, False, 101.5, True, 98)
     assert again["action"] == "leave"
 
 
@@ -203,7 +207,7 @@ def test_stop_retry_does_not_repeat_the_partial(tmp_path: Path, monkeypatch: pyt
     _paths(tmp_path, monkeypatch)
     monkeypatch.setattr(book, "MANAGER_MODE", "live")
     (tmp_path / "signal_tickets.json").write_text(json.dumps({
-        "31": {"ticket": 31, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
+        "31": {"ticket": 31, "symbol": "XAUUSD", "chart": "RESPONSIVE", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
     }))
     book.publish_trend("XAUUSD", "BULLISH", "2026-12-31 00:00:00")
     counts = {"partial": 0, "aim": 0}
@@ -240,7 +244,7 @@ def test_half_under_the_minimum_closes_the_ticket(tmp_path: Path, monkeypatch: p
     _paths(tmp_path, monkeypatch)
     monkeypatch.setattr(book, "MANAGER_MODE", "live")
     (tmp_path / "signal_tickets.json").write_text(json.dumps({
-        "32": {"ticket": 32, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
+        "32": {"ticket": 32, "symbol": "XAUUSD", "chart": "RESPONSIVE", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
     }))
     closed = {"n": 0}
 
@@ -426,7 +430,7 @@ def test_other_rejection_retries_and_a_filled_half_is_not_repeated(tmp_path: Pat
     _paths(tmp_path, monkeypatch)
     monkeypatch.setattr(book, "MANAGER_MODE", "live")
     (tmp_path / "signal_tickets.json").write_text(json.dumps({
-        "33": {"ticket": 33, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
+        "33": {"ticket": 33, "symbol": "XAUUSD", "chart": "RESPONSIVE", "owner": "manager", "side": "BUY", "original_stop": 98, "stop": 98, "targets": [104, 110], "reason": "EARLY", "who": "machine"}
     }))
     counts = {"partial": 0, "close": 0}
     volumes = {"n": 1.0}
@@ -530,7 +534,7 @@ def test_legacy_manage_does_not_send() -> None:
     assert chunk.index("position_id") < chunk.index("order_id")
     assert "ticket 0" in chunk
     assert "ZEUS_MANAGER_MARK" in source
-    assert 'return PAGE.replace("ZEUS_MANAGER_MARK", "ZEUS " + VERSION + " · MANAGER " + MANAGER_MODE)' in source
+    assert 'return PAGE.replace("ZEUS_MANAGER_MARK", "ZEUS " + VERSION + " · MANAGER " + word)' in source
 
 
 def test_manual_order_outside_the_rows_is_manual(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -600,7 +604,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
     mod.install(dest, source)
     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
     assert 'MANAGER_MODE = "shadow"' in text
-    assert "2026.12.31-stage7" in text
+    assert "2026.12.31-stage9" in text
     backup = mod.rollback(dest)
     assert backup.is_dir()
     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")

@@ -155,6 +155,7 @@ LABELS = {
     "WTI": "OIL",
     "NG-C": "GAS",
     "GER40": "DAX",
+    "US30": "US30",
 }
 
 PAGE = r"""<!doctype html><html><head><meta charset="utf-8">
@@ -257,6 +258,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   </select>
   <span id="riskread" class="muted"></span>
   <button id="manage" data-on="0" onclick="toggleManage()">MANAGE OFF</button>
+  <button id="mgrmode" data-on="0" onclick="toggleManager()">MANAGER OFF</button>
   <span class="muted" id="managerver">ZEUS_MANAGER_MARK</span>
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
@@ -288,7 +290,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
     <div id="mood"></div>
     <div id="newsline"></div>
     <div class="muted watchlabel">WATCHER</div>
-    <div id="alerts" class="muted">Quiet until a new signal on one of the nine pairs.</div>
+    <div id="alerts" class="muted">Quiet until a new signal on one of the ten pairs.</div>
     <div id="lanes"></div>
     <table id="grid"></table>
     <div class="muted" style="margin-top:12px">OPEN TRADES · EVERY SYMBOL</div>
@@ -296,7 +298,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   </section>
   <aside>
     <section class="card">
-      <div class="muted">NINE PAIRS</div>
+      <div class="muted">TEN PAIRS</div>
       <div id="board"></div>
     </section>
     <section class="card flow" id="flow" style="margin-top:10px"></section>
@@ -313,7 +315,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   </aside>
 </main>
 <script>
-const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
+const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"],["US30","US30"]];
 const CHARTS=["M1","M5","M15","M30","H1","H4","D1"];
 const LEVEL_COLOR={ASIA:"#7aa2d6",LONDON:"#e9c66b",NEW_YORK:"#67d6a3",YESTERDAY:"#c084fc",LATE:"#8ea3b8"};
 let symbol=localStorage.getItem("sig_symbol")||"XAUUSD";
@@ -449,6 +451,14 @@ async function load(force, view){
       manage.dataset.on=j.manage?"1":"0";
       manage.textContent=j.manage?"MANAGE ON":"MANAGE OFF";
     }
+    const mgr=$("mgrmode");
+    if(mgr && j.manager_mode){
+      const live=j.manager_mode==="live";
+      mgr.dataset.on=live?"1":"0";
+      mgr.textContent=live?"MANAGER LIVE":"MANAGER OFF";
+      const ver=$("managerver");
+      if(ver) ver.textContent="ZEUS "+(j.version||"")+" · MANAGER "+j.manager_mode;
+    }
     const ice=$("ice");
     if(ice && j.ice_auto!=null){
       ice.dataset.on=j.ice_auto?"1":"0";
@@ -466,6 +476,23 @@ async function load(force, view){
       }
     }
   }finally{ if(id===loadId)busy=false }
+}
+async function toggleManager(){
+  const button=$("mgrmode");
+  const on=button.dataset.on!=="1";
+  button.disabled=true;
+  try{
+    const r=await fetch("/api/v19/signals/manager-mode",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({on:on})});
+    const j=await r.json();
+    if(!r.ok||!j.ok)throw Error(j.message||"the manager switch was not saved");
+    button.dataset.on=j.mode==="live"?"1":"0";
+    button.textContent=j.mode==="live"?"MANAGER LIVE":"MANAGER OFF";
+    const ver=$("managerver");
+    if(ver && j.header) ver.textContent=j.header;
+    $("status").textContent=j.mode==="live"?"MANAGER LIVE. The decision that is written is also sent.":"MANAGER OFF. The decision is written. Nothing is sent.";
+  }catch(e){
+    $("status").textContent="MANAGER NOT SAVED · "+e.message;
+  }finally{button.disabled=false}
 }
 async function toggleManage(){
   const button=$("manage");
@@ -615,8 +642,8 @@ async function toggleAuto(pair, name, on){
   }
 }
 function tradeOn(name){
-  const seven=["UNFINISHED","SWEEP","PULLBACK","EXTREME","ICEBERG","SCALP","RESPONSIVE"];
-  if(seven.indexOf(name)>=0) return autoOn(name);
+  const eight=["UNFINISHED","SWEEP","PULLBACK","EXTREME","ICEBERG","SCALP","RESPONSIVE","SWING"];
+  if(eight.indexOf(name)>=0) return autoOn(name);
   const rows=((data&&data.symbol_rows)||{})[symbol]||[];
   return rows.length>0;
 }
@@ -688,7 +715,7 @@ function moneyText(n){
 function priceStep(p){
   const size=Number(p&&p.tick_size);
   if(size>0) return size;
-  const steps={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1};
+  const steps={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1,US30:1};
   return steps[symbol]||0;
 }
 function snapPrice(price, size){
@@ -1687,19 +1714,19 @@ function paintPlay(){
   if(day==="BALANCE"){
     head="The map is tight. Buying the value low and selling the value high is only this day. One side, not both.";
     on=["Responsive, unless acceptance has turned the fade off.","Scalp, only while a wall is still there.","Unfinished. Stays on either day."];
-    off=["Leave, except the first close that has been accepted.","Interday.","Pullback. Only with the trend.","Intraday. Swing is off on every symbol."];
+    off=["Leave, except the first close that has been accepted.","Interday.","Pullback. Only with the trend.","Intraday."];
   }else if(day==="TREND UP"){
     head="Value is wide and the point of control is at the top. Trade with the rise. One side.";
     on=["Leave. A buy while price holds above value.","Interday. With the trend.","Pullback. Buys the low. It does not sell.","Unfinished. Stays on either day."];
-    off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
+    off=["Responsive. A trend day does not fade.","Scalp.","Intraday."];
   }else if(day==="TREND DOWN"){
     head="Value is wide and the point of control is at the bottom. Trade with the fall. One side.";
     on=["Leave. A sell while price holds under value.","Interday. With the trend.","Pullback. Sells the high. It does not buy.","Unfinished. Stays on either day."];
-    off=["Responsive. A trend day does not fade.","Scalp.","Intraday. Swing is off on every symbol."];
+    off=["Responsive. A trend day does not fade.","Scalp.","Intraday."];
   }else{
     head="The map is not in yet, so the day has not turned a row off.";
     on=["Unfinished. Stays on either day."];
-    off=["Intraday. Swing is off on every symbol."];
+    off=["Intraday."];
   }
   if(accepted==="BUY") head+=" Acceptance: the first close is above value and the buyers agree. The leave buy stays. The responsive sell is off.";
   if(accepted==="SELL") head+=" Acceptance: the first close is under value and the sellers agree. The leave sell stays. The responsive buy is off.";
@@ -1709,7 +1736,7 @@ function paintPlay(){
     ?(factor>1?"Daily range factor "+factor.toFixed(2)+". The day is spent. Leave banks the first target and does not trail.":"Daily range factor "+factor.toFixed(2)+". Leave banks the first target. The rest trails behind the swing outside value.")
     :"Daily range factor is not in the file. Leave still banks the first target and trails the rest.";
   const line=function(items){return items.map(function(text){return "<div>"+esc(text)+"</div>";}).join("");};
-  const names=[["UNFINISHED","Unfinished"],["SWEEP","Sweep"],["PULLBACK","Pullback"],["EXTREME","Extreme"],["ICEBERG","Iceberg"],["SCALP","Scalp"],["RESPONSIVE","Responsive"]];
+  const names=[["UNFINISHED","Unfinished"],["SWEEP","Sweep"],["PULLBACK","Pullback"],["EXTREME","Extreme"],["ICEBERG","Iceberg"],["SCALP","Scalp"],["RESPONSIVE","Responsive"],["SWING","Swing"]];
   const symbolRows=(data&&data.symbol_rows)||{};
   const switches=PAIRS.map(function(pair){
     const on=symbolRows[pair[0]]||[];
@@ -1719,7 +1746,7 @@ function paintPlay(){
     }).join(" ");
     return "<div style='margin-top:6px'><b>"+pair[1]+"</b> "+bits+"</div>";
   }).join("");
-  const html="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own seven switches. Off sends nothing on that symbol, including from the background. On sends that symbol from the background while you are looking at another page. The page you are on still sends itself. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
+  const html="<b>"+esc(name)+" · DAY "+esc(day||"NO DAY")+"</b><div>The day read is the value map. It is not the 15-minute swings and it is not the last five minutes.</div><div>"+esc(head)+"</div><div>"+esc(place)+"</div><div>"+esc(structure||"15-minute swings are not in yet.")+"</div><div>"+esc(String((data&&data.price_trend)||"The last five minutes are not trending."))+"</div><div>Who is hitting: "+esc(hit)+"</div><div class='on'>ON</div>"+line(on)+"<div class='off'>OFF</div>"+line(off)+"<div>"+esc(rangeLine)+"</div><div class='muted'>Each symbol has its own switches. Off sends nothing on that symbol, including from the background. On sends that symbol from the background while you are looking at another page. The page you are on still sends itself. The list on the right is a scan, not an order.</div><div style='margin-top:8px;display:flex;flex-wrap:wrap;gap:6px'>"+switches+"</div>";
   if(html===playDrawn) return;
   playDrawn=html;
   box.innerHTML=html;
@@ -1740,7 +1767,7 @@ function paint(){
   paintRisk();
   paintLanes();
   if(data&&data.symbol){board[data.symbol]=boardLine(data);paintBoard()}
-  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY"&&r.chart!=="SWING");
+  const rows=(data.rows||[]).filter(r=>r.chart!=="INTRADAY"&&r.chart!=="PRIOR"&&r.chart!=="BALANCE");
   if(pickedRow==="INTRADAY") pickedRow="INTERDAY";
   $("grid").innerHTML="<tr><th>ROW</th><th>STATE</th><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>HARVEST</th><th>REASON</th><th></th></tr>"+
     rows.map(r=>{
@@ -1859,8 +1886,8 @@ function chaseLevel(job){
   return job.original;
 }
 function chaseStop(side, price){
-  const base={XAUUSD:2,XAGUSD:0.2,WTI:0.2,EURUSD:0.002,USDJPY:0.2,NAS100:20,GER40:20,BTCUSD:50,"NG-C":0.05};
-  const pip={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1};
+  const base={XAUUSD:2,XAGUSD:0.2,WTI:0.2,EURUSD:0.002,USDJPY:0.2,NAS100:20,GER40:20,US30:20,BTCUSD:50,"NG-C":0.05};
+  const pip={XAUUSD:0.1,XAGUSD:0.01,NAS100:1,WTI:0.01,EURUSD:0.0001,USDJPY:0.01,BTCUSD:10,"NG-C":0.01,GER40:1,US30:1};
   let dist=base[symbol]||0;
   const pad=pip[symbol]||0;
   const rows=(data&&data.candles)||[];
@@ -2569,6 +2596,7 @@ async function leaveTick(){
   finally{if(leaveJob) leaveJob.busy=false;}
 }
 async function trade(chartName, mode){
+  if(data && data.matched===false){setStatus("NOT SENT · no terminal match. Nothing sent.", 8000);return}
   if(!tradeOn(chartName)){setStatus("NOT SENT · that switch is off.", 8000);return}
   // the click sends the row on the screen
   if(chartName==="SWEEP"){
@@ -2635,7 +2663,7 @@ async function trade(chartName, mode){
       const sent=await submitOrder({
         owner_approved:true,symbol:(data&&data.broker)||symbol,timeframe:(row&&row.chart==="SWING")?"H4":"M1",
         order_type:limit?(side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
-        entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:"INTRADAY",
+        entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:pyramid?plan.pct/4:plan.pct,horizon_lane:(row&&row.chart==="SWING")?"SWING":"INTRADAY",
         owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
@@ -3107,6 +3135,7 @@ _PRICE = {
     "WTI": (20.0, 200.0),
     "NG-C": (0.5, 20.0),
     "GER40": (4000.0, 40000.0),
+    "US30": (3000.0, 80000.0),
 }
 # The cash name is first. A future is last. StarTrader adds +. Vantage raw adds .r or .pro.
 _TRY = {
@@ -3119,6 +3148,7 @@ _TRY = {
     "WTI": ("USOIL.cash", "USOUSD+", "USOUSD", "USOIL+", "USOIL", "USOIL.r", "USOIL.pro", "WTI+", "WTI", "XTIUSD+", "XTIUSD", "XTIUSD.r", "XTIUSD.pro", "CL-OIL"),
     "NG-C": ("NATGAS.cash", "NG-C", "NG-C+", "NATGAS+", "NATGAS", "NATGAS.r", "NGAS+", "NGAS", "XNGUSD", "XNGUSD+", "XNGUSD.r", "XNGUSD.pro"),
     "GER40": ("GER40.cash", "GER40+", "GER40", "GER40.r", "GER40.pro", "DE40+", "DE40", "DE40.r", "DE40.pro", "DAX40", "DAX40.r", "GER40ft+"),
+    "US30": ("US30", "US30.cash", "US30+", "US30.r", "US30.pro", "DJ30", "WS30", "USA30", "US30ft+"),
 }
 _ROOTS = {
     "XAUUSD": ("XAUUSD", "GOLD"),
@@ -3130,6 +3160,7 @@ _ROOTS = {
     "WTI": ("USOUSD", "USOIL", "WTIUSD", "XTIUSD", "WTI", "CLOIL"),
     "NG-C": ("NGC", "NATGAS", "NGAS", "XNGUSD"),
     "GER40": ("GER40", "GER30", "DE40", "DAX40", "GDAXI", "DAX"),
+    "US30": ("US30", "DJ30", "WS30", "USA30"),
 }
 _TAIL = {"", "R", "M", "C", "I", "P", "E", "FT", "FTR", "FUT", "FUTURE", "CASH", "PRO", "RAW", "ECN", "SB", "SC", "STD", "VIP"}
 
@@ -3420,6 +3451,7 @@ def _book(symbol: str) -> dict[str, Any]:
     except Exception as exc:
         book = {"fresh": False, "reason": str(exc)}
     raw = _read_raw(symbol)
+    book["missing"] = raw is None and "delta_60s" not in book and "delta_5s" not in book
     if raw is not None:
         age = float(raw.get("_age") or 999)
         book.update({
@@ -4077,7 +4109,7 @@ canvas{width:100%;height:78vh;min-height:560px;background:#050b11;border-radius:
 <div class="card"><canvas id="cv" width="1400" height="760"></canvas></div>
 <div id="status">One symbol. Drag a stop or a target. Close does not ask again.</div>
 <script>
-const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"]];
+const PAIRS=[["XAUUSD","GOLD"],["XAGUSD","SILVER"],["NAS100","NASDAQ"],["BTCUSD","BITCOIN"],["EURUSD","EURO"],["USDJPY","USDJPY"],["WTI","OIL"],["NG-C","GAS"],["GER40","DAX"],["US30","US30"]];
 const CHARTS=["M1","M5","M15","M30","H1","H4","D1"];
 const DEFAULTS={prior:true,asia:false,london:false,ny:false,late:false,h4:false,h1:false,d1:false,m15:false,m5:false,unfinished:true,value:false,next:false,wall:false};
 let symbol=localStorage.getItem("map_symbol")||"XAUUSD";
@@ -4418,9 +4450,12 @@ def render_map_page() -> str:
 
 
 def render_signals_page() -> str:
-    from zeus3.v19.manager_book import MANAGER_MODE, VERSION
+    from zeus3.v19.manager_book import MANAGER_MODE, VERSION, manager_mode
 
-    return PAGE.replace("ZEUS_MANAGER_MARK", "ZEUS " + VERSION + " · MANAGER " + MANAGER_MODE)
+    word = manager_mode()
+    if word not in {"off", "live"}:
+        word = "live" if MANAGER_MODE == "live" else "off"
+    return PAGE.replace("ZEUS_MANAGER_MARK", "ZEUS " + VERSION + " · MANAGER " + word)
 
 
 _NEWS: Any = None
@@ -4601,7 +4636,7 @@ def _news(symbol: str) -> dict[str, Any]:
 _PLAN: dict[str, dict[str, Any]] = {}
 _PLAN_NAMES = {
     "XAUUSD": "GOLD", "XAGUSD": "SILVER", "NAS100": "NASDAQ", "BTCUSD": "BITCOIN",
-    "EURUSD": "EURO", "USDJPY": "USDJPY", "WTI": "OIL", "NG-C": "GAS", "GER40": "DAX",
+    "EURUSD": "EURO", "USDJPY": "USDJPY", "WTI": "OIL", "NG-C": "GAS", "GER40": "DAX", "US30": "US30",
 }
 
 
@@ -5516,6 +5551,7 @@ def _price_trend(symbol: str, bars: list[dict[str, Any]], spread: float) -> str:
         "BTCUSD": 20.0,
         "NAS100": 10.0,
         "GER40": 10.0,
+        "US30": 10.0,
         "EURUSD": 0.0004,
         "USDJPY": 0.04,
         "WTI": 0.08,
@@ -5559,6 +5595,64 @@ def _destination(
     return destination_line(trend, bid, ask, book if isinstance(book, dict) else {}, session_high, session_low)
 
 
+def _manager_word() -> str:
+    try:
+        from zeus3.v19.manager_book import manager_mode
+
+        return manager_mode()
+    except Exception:
+        return "off"
+
+
+def _manager_version() -> str:
+    try:
+        from zeus3.v19.manager_book import VERSION
+
+        return str(VERSION)
+    except Exception:
+        return ""
+
+
+def _unmatched_payload(symbol: str, chart: str) -> dict[str, Any]:
+    """A missing terminal name. The feed line is written. who_hitting stays blank. Nothing is raised."""
+    tried = [str(name) for name in _TRY.get(symbol, ())]
+    label = LABELS.get(symbol, symbol)
+    names = ", ".join(tried) if tried else "no names"
+    line = label + " (" + symbol + ") has no terminal match. Tried " + names + "."
+    return {
+        "ok": True,
+        "matched": False,
+        "book_missing": True,
+        "symbol": symbol,
+        "broker": "",
+        "label": label,
+        "chart": chart,
+        "candles": [],
+        "quote": {},
+        "spread": None,
+        "sessions": {"levels": []},
+        "pools": [],
+        "m5": [],
+        "rows": [{"chart": "FEED", "state": "SHOWN", "side": "", "note": line, "button": False, "entry": None, "stop": None, "target": None}],
+        "lanes": {},
+        "shots": {},
+        "market": "",
+        "flow": {"stepping": "", "note": line},
+        "positions": [],
+        "feed": {"market": "MISSING", "line": line, "tried": tried},
+        "brief": {"session": "", "lines": {"outlook": "unknown", "moved": "unknown", "who": "unknown", "where": "unknown"}},
+        "switches": {},
+        "symbol_rows": {},
+        "news": {"upcoming": []},
+        "log_error": "",
+        "manage": False,
+        "manager_mode": _manager_word(),
+        "version": _manager_version(),
+        "server_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "adviser": {"speed": "fast", "side": "unknown", "day": "unknown"},
+    }
+
+
 def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str, Any]:
     from time import perf_counter
 
@@ -5591,8 +5685,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     if not _in_band(symbol, bid_now):
         direct = _broker_feed(host, symbol, chart, scan)
         if direct is None:
-            label = LABELS.get(symbol, symbol)
-            raise RuntimeError(f"{label} is not on this MetaTrader feed. Show it in Market Watch. The page name is {symbol}.")
+            return _unmatched_payload(symbol, chart)
         quote, bars_by_chart, broker = direct
     elif quote is None:
         raise RuntimeError(f"quote is not cached: {symbol}")
@@ -5630,6 +5723,11 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         line_low = None
     pools = liquidity(levels, bars_by_chart)
     rows = build_rows(symbol, bars_by_chart, book, spread, levels, bid, ask)
+    from zeus3.v19.signals_engine import mark_swing_hit
+
+    for row in rows:
+        if isinstance(row, dict) and str(row.get("chart") or "") == "SWING":
+            mark_swing_hit(symbol, row, bid, ask)
     for row in rows:
         if not row.get("tradeable"):
             continue
@@ -5738,8 +5836,15 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
     lanes = _build_lanes(rows, lane_book, bid, ask, daily_highs, daily_lows)
     _remember_guides(symbol, positions, rows, lanes)
     from zeus3.v19.desk_rules import book_line as _book_line, book_place as _book_place
+    from zeus3.v19.adviser import advise as _advise
+
+    _adviser = _advise(symbol, bars_by_chart)
     payload = {
         "ok": True,
+        "matched": True,
+        "book_missing": bool(isinstance(book, dict) and book.get("missing") is True),
+        "adviser": _adviser,
+        "bars": {"M5": bars_by_chart.get("M5") or [], "M15": bars_by_chart.get("M15") or [], "M1": bars_by_chart.get("M1") or []},
         "symbol": symbol,
         "broker": broker,
         "label": LABELS.get(symbol, symbol),
@@ -5751,7 +5856,7 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         "pools": pools,
         "m5": m5_bands(symbol, bars_by_chart, bid),
         "reaction": reaction(bars_by_chart.get(chart) or [], pools),
-        "rows": [row for row in rows if str(row.get("chart") or "") not in {"PRIOR", "BALANCE", "SWING"}],
+        "rows": [row for row in rows if str(row.get("chart") or "") not in {"PRIOR", "BALANCE"}],
         "lanes": lanes,
         "shots": shots,
         "market": (rows[0].get("market") if rows else "RANGE"),
@@ -5829,6 +5934,8 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         },
         "positions": positions,
         "manage": manage_enabled(),
+        "manager_mode": _manager_word(),
+        "version": _manager_version(),
         "ice_auto": ice_enabled(),
         "scalp_auto": scalp_enabled(),
         "account": _account(host),
@@ -5865,7 +5972,6 @@ def _payload(symbol: str, chart: str, host: Any, scan: bool = False) -> dict[str
         payload["state"] = []
     try:
         from zeus3.v19.part_owners import note_picture, prove
-        from zeus3.v19.signals_engine import who_hitting
 
         zones = line_high is not None or line_low is not None
         for key in ("vah", "val", "poc"):
@@ -5915,6 +6021,22 @@ async def signals_manage(host: Any, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "on": manage_enabled()})
     set_manage(bool(payload.get("on")))
     return web.json_response({"ok": True, "on": manage_enabled()})
+
+
+async def signals_manager_mode(host: Any, request: web.Request) -> web.Response:
+    """The manager switch. Off writes the decision. Live sends that same decision. A missing file stays off."""
+    from zeus3.v19.manager_book import VERSION, manager_mode, set_manager_mode
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if isinstance(payload, dict) and "on" in payload:
+        mode = set_manager_mode(bool(payload.get("on")))
+    else:
+        mode = manager_mode()
+    header = "ZEUS " + VERSION + " · MANAGER " + mode
+    return web.json_response({"ok": True, "mode": mode, "header": header})
 
 
 def _symbol_rows() -> dict[str, list[str]]:
@@ -6138,6 +6260,12 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
         if key in _SCALP_SENT:
             return
         _SCALP_SENT.add(key)
+    blocked = _auto_block(symbol, side, row, payload, entry, stop)
+    if blocked:
+        with _SCALP_LOCK:
+            _SCALP_SENT.discard(key)
+        payload["advice"] = blocked
+        return
     broker = str(payload.get("broker") or symbol)
     try:
         result = host.runtime.execute_owner_order_clean(
@@ -6618,7 +6746,7 @@ def _auto_hit(side: str, target: float, bid: float, ask: float) -> bool:
     return False
 
 
-_SWITCHES = ("UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE")
+_SWITCHES = ("UNFINISHED", "SWEEP", "PULLBACK", "EXTREME", "ICEBERG", "SCALP", "RESPONSIVE", "SWING")
 _SWITCH_DEFEND = {"UNFINISHED", "EXTREME", "SWEEP", "PULLBACK", "SCALP", "ICEBERG"}
 _SWITCH_CHASE = {"UNFINISHED"}
 
@@ -6788,6 +6916,12 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
         return None
     if chart == "SCALP":
         return ("LIMIT", entry) if button and where != "wrong" else None
+    if chart == "SWING":
+        from zeus3.v19.desk_rules import swing_is_done
+
+        if not button or swing_is_done(symbol, row):
+            return None
+        return ("MARKET", None) if where != "wrong" else None
     return None
 
 
@@ -6871,6 +7005,26 @@ def _switch_lot(result: dict[str, Any]) -> float | None:
     return None
 
 
+def _switch_row(payload: dict[str, Any], chart: str, side: str) -> dict[str, Any]:
+    for item in payload.get("rows") or []:
+        if isinstance(item, dict) and str(item.get("chart") or "") == chart and str(item.get("side") or "") == side:
+            return item
+    return {}
+
+
+def _auto_block(
+    symbol: str,
+    side: str,
+    row: dict[str, Any] | None,
+    payload: dict[str, Any] | None,
+    entry: float | None,
+    stop: float | None,
+) -> str | None:
+    from zeus3.v19.adviser import auto_block
+
+    return auto_block(symbol, side, row, payload, entry, stop)
+
+
 def _switch_send(
     host: Any,
     cfg: dict[str, Any],
@@ -6893,7 +7047,24 @@ def _switch_send(
     if switch_allows(symbol, parent) is not True:
         _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " was not sent. The switch is off.")
         return None, None
+    if parent == "SWING":
+        from zeus3.v19.desk_rules import swing_is_done
+
+        found = _switch_row(payload, "SWING", side)
+        level = found.get("level")
+        if level is None:
+            level = entry
+        if swing_is_done(symbol, {"chart": "SWING", "side": side, "level": level, "entry": entry}):
+            _auto_say(cfg, "Advice. " + label + " swing was not sent. The swing is finished.")
+            return None, None
+    row = {"chart": parent, "side": side, "entry": entry, "stop": stop}
+    row.update(_switch_row(payload, parent, side))
+    blocked = _auto_block(symbol, side, row, payload, entry, stop)
+    if blocked:
+        _auto_say(cfg, blocked)
+        return None, None
     order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
+    lane = "SWING" if parent == "SWING" else "INTRADAY"
     try:
         result = host.runtime.execute_owner_order_clean(
             symbol=str(payload.get("broker") or symbol),
@@ -6904,7 +7075,7 @@ def _switch_send(
             targets=(float(target),),
             target_specs=(),
             requested_risk_pct=float(risk_pct),
-            horizon_lane="INTRADAY",
+            horizon_lane=lane,
             owner_note="SIGNALS PAGE " + str(chart),
         )
     except Exception as exc:

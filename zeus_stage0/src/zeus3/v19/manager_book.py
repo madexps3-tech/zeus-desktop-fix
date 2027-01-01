@@ -23,6 +23,7 @@ NAMES = (
     ("WTI", "OIL"),
     ("NG-C", "GAS"),
     ("GER40", "DAX"),
+    ("US30", "US30"),
 )
 MANAGED = tuple(symbol for symbol, _name in NAMES)
 LOG = Path("manager_log.jsonl")
@@ -33,9 +34,10 @@ FLOW = Path("manager_flow.json")
 STATS = Path("manager_flow_stats.json")
 OUTCOMES = Path("manager_outcomes.json")
 OUTCOME_LOG = Path("manager_outcomes.jsonl")
-VERSION = "2026.12.31-stage7"
+VERSION = "2026.12.31-stage9"
 TREND_SOURCE = "M15"
 MANAGER_MODE = "shadow"
+MODE_FILE = Path("manager_mode.txt")
 CONFIRM_SECONDS = 30
 NEAR_FRACTION = 0.10
 RETRY_LIMIT = 3
@@ -48,6 +50,29 @@ BOOK_FRESH_SECONDS = 20
 OUTCOME_EXPIRE_HOURS = 48
 ADD_CONFLICT = "An add used to come off on one against reading. It now waits for the same window as the original."
 _FLOW: dict[str, list[dict[str, Any]]] = {}
+STRUCTURE_ROWS = {"SWING", "INTERDAY", "UNFINISHED", "PULLBACK"}
+
+
+def manager_mode() -> str:
+    """off or live. A missing file stays off. A restart does not turn it on."""
+    word = ""
+    try:
+        lines = MODE_FILE.read_text(encoding="utf-8").splitlines()
+        word = lines[0].strip().lower() if lines else ""
+    except OSError:
+        word = ""
+    if word == "live":
+        return "live"
+    if word == "off":
+        return "off"
+    if MANAGER_MODE == "live":
+        return "live"
+    return "off"
+
+
+def set_manager_mode(live: bool) -> str:
+    MODE_FILE.write_text(("live" if live else "off") + "\n", encoding="utf-8")
+    return manager_mode()
 _MANAGER_LADDER: dict[str, dict[float, tuple[float, float]]] = {}
 _HISTORY_AT: dict[str, datetime] = {}
 _HISTORY_CACHE: dict[str, dict[str, Any]] = {}
@@ -561,6 +586,11 @@ def decide(
     next_level: float | None = None,
     just_partial: bool = False,
     current_stop: float | None = None,
+    *,
+    structure_fail: bool = False,
+    closed_through: bool = False,
+    gave_back: bool = False,
+    adviser_with: bool | None = None,
 ) -> dict[str, Any]:
     """Hold, bank, or take half. There is no fixed 0.5R partial.
 
@@ -603,6 +633,30 @@ def decide(
         if last is not None and way is not None and _way(side, fill, last, float(live)) is not None and _way(side, fill, last, float(live)) + 1e-12 >= 1.0:
             return _leave("The last sweep target printed. The sweep comes off.", action="bank", shadow=alt, **base)
         return _leave("Held for the last target.", shadow=alt, **base)
+    if name in STRUCTURE_ROWS:
+        failed = bool(structure_fail or closed_through or gave_back or adviser_with is False)
+        stop_hit = (side == "BUY" and float(live) <= stop) or (side == "SELL" and float(live) >= stop)
+        if stop_hit:
+            return _leave("The original stop is the exit. Full loss.", **base)
+        if failed and enough:
+            return _leave("In profit, and the structure failed. The ticket comes off.", action="bank", **base)
+        if failed:
+            return _leave("Not yet 0.5R. The original stop is the exit.", **base)
+        if current_r is not None and current_r + 1e-12 >= 1.0:
+            proposed = float(fill)
+            current = float(current_stop) if current_stop is not None else stop
+            moved = _tighter(side, current, proposed, float(live))
+            return {
+                "action": "part",
+                "why": "At 1R. Half off. The stop on the rest is the entry.",
+                "partial": 50,
+                "stop": moved,
+                "target": second or first,
+                **base,
+            }
+        if current_r is not None and current_r > 0:
+            return _leave("In profit. The structure is still with it. Hold.", **base)
+        return _leave("The structure is still with it. The ticket stays.", **base)
     if confirmed and enough and (state == "against" or opposite):
         return _leave("The book has been against the trade, and the open profit is at least the minimum. The ticket comes off.", action="bank", **{k: v for k, v in base.items()})
     if name == "SCALP" and first is not None and way is not None and way + 1e-12 >= 1.0:
@@ -615,6 +669,8 @@ def decide(
         and state != "against"
         and align != "counter"
         and name != "SCALP"
+        and name not in STRUCTURE_ROWS
+        and name != "SWEEP"
     )
     if not runner:
         return _leave("At the first target. No runner. The ticket comes off.", action="bank", **base)
@@ -1303,10 +1359,13 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                 _num((view or {}).get("next_level")),
                 partial_age < CONFIRM_SECONDS,
                 broker_stop if broker_stop is not None else original,
+                structure_fail=False,
+                adviser_with=(True if alignment(side, trend) == "with" else False if alignment(side, trend) == "counter" else None),
             )
             action = str(call.get("action") or "leave")
             why = str(call.get("why") or "")
-            mode = MANAGER_MODE
+            running = manager_mode()
+            mode = "live" if running == "live" else MANAGER_MODE
             accepted = False
             fails = int(prior.get("fails") or 0)
             if mode != "live" or action == "leave":
@@ -1551,8 +1610,8 @@ def render() -> str:
             )
         if not body:
             body.append("<p class='muted'>Nothing on this symbol yet.</p>")
-        note = "Shadow. This log does not send. A private ticket and a blank chart are not in it."
-        if MANAGER_MODE == "live":
+        note = "Off. This log does not send. A private ticket and a blank chart are not in it."
+        if manager_mode() == "live":
             note = "Live. Only a Zeus ticket with a chart is managed."
         blocks.append("<section><h2>" + escape(name) + "</h2><p class='muted'>" + note + "</p>" + "".join(body) + "</section>")
     return """<!doctype html><html><head><meta charset="utf-8"><title>Manager</title>
@@ -1566,7 +1625,7 @@ h2{margin:0 0 6px;font-size:14px}
 p{margin:8px 0;font-size:12px;line-height:1.4}
 .muted{color:#8799aa}
 </style></head><body>
-<header><b>MANAGER</b> <span>""" + escape(VERSION) + """ · """ + escape(MANAGER_MODE) + """</span><a href="/v19/signals">Desk</a><a href="/v19/manager">This log</a></header>
+<header><b>MANAGER</b> <span>""" + escape(VERSION) + """ · """ + escape(manager_mode()) + """</span><a href="/v19/signals">Desk</a><a href="/v19/manager">This log</a></header>
 <main>""" + "".join(blocks) + "</main></body></html>"
 
 

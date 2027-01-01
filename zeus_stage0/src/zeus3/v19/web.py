@@ -478,6 +478,14 @@ class V19WebApp(ChartWebApp):
                 body.get("owner_note")
                 or f"ZEUS V3 V1.9 FAST OWNER ORDER {order_type}"
             )
+            if body.get("matched") is False:
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "submitted": False,
+                        "message": "No terminal match. Nothing sent.",
+                    }
+                )
 
             payload = await asyncio.to_thread(
                 self.runtime.execute_owner_order_clean,
@@ -2013,6 +2021,11 @@ class V19WebApp(ChartWebApp):
 
         return await signals_manage(self, request)
 
+    async def signals_manager_mode(self, request: web.Request) -> web.Response:
+        from zeus3.v19.signals_page import signals_manager_mode
+
+        return await signals_manager_mode(self, request)
+
     async def signals_ticket(self, request: web.Request) -> web.Response:
         from zeus3.v19.signals_page import signals_ticket
 
@@ -2109,6 +2122,7 @@ class V19WebApp(ChartWebApp):
         app.router.add_post("/api/v19/signals/sweep-note", self.signals_sweep_note)
         app.router.add_get("/api/v19/signals/positions", self.signals_positions)
         app.router.add_post("/api/v19/signals/manage", self.signals_manage)
+        app.router.add_post("/api/v19/signals/manager-mode", self.signals_manager_mode)
         app.router.add_post("/api/v19/signals/ticket", self.signals_ticket)
         app.router.add_post("/api/v19/signals/ice", self.signals_ice)
         app.router.add_post("/api/v19/signals/scalp", self.signals_scalp)
