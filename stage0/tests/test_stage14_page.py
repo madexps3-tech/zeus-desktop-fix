@@ -117,6 +117,8 @@ def _reset() -> None:
     page._CACHE.clear()
     page._BAR_TRIED.clear()
     page._BAR_NAME.clear()
+    page._BAR_MISS.clear()
+    page._CATALOG_CACHE = None
 
 
 def test_store_bars_paint_without_the_worker() -> None:
@@ -180,16 +182,16 @@ def test_no_bars_names_every_try_and_does_not_invent_one(monkeypatch: pytest.Mon
     assert tried[0] == "BTCUSD"
     for name in ("BTCUSD+", "BTCUSD.r", "BTCUSD.pro"):
         assert name in tried
-    view = page._fast_view(host, "BTCUSD", "M1")
-    assert view is not None
-    assert view["candles"] == []
-    assert view["quote"]["bid"] == 100000.0
-    assert "BTCUSD+" in view["candle_note"]
-    assert view["candle_note"].startswith("No candles for BTCUSD M1. Tried ")
+    # An empty candle read must not replace the rows, the brief, or the book.
+    assert page._fast_view(host, "BTCUSD", "M1") is None
     payload = page._payload("BTCUSD", "D1", host, False)
     assert payload["candles"] == []
     assert "BTCUSD.pro" in payload["candle_note"]
+    assert payload["candle_note"].startswith("No candles for BTCUSD D1. Tried ")
     assert payload["quote"]["bid"] == 100000.0
+    assert payload["rows"]
+    assert payload["brief"].get("session") or payload["brief"].get("error")
+    assert str(payload["flow"].get("mbo_line") or "").startswith("No zeus_mbo file")
     assert not any(bar.get("open") == 100000.0 and bar.get("high") == 100000.0 for bar in payload["candles"])
 
 

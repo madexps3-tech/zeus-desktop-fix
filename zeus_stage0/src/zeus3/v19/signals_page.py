@@ -3330,6 +3330,14 @@ def _broker_feed(host: Any, symbol: str, chart: str, scan: bool) -> tuple[Any, d
                 winner = terminal
                 _BAR_NAME[symbol] = terminal
                 break
+        if not bars:
+            for terminal in _root_bar_names(host, symbol, tried):
+                tried.append(terminal)
+                bars = _named_bars(host, terminal, name, 200)
+                if bars:
+                    winner = terminal
+                    _BAR_NAME[symbol] = terminal
+                    break
         key = symbol + "|" + name
         if bars:
             _CACHE[key] = (monotonic(), bars)
@@ -3346,6 +3354,9 @@ def _broker_feed(host: Any, symbol: str, chart: str, scan: bool) -> tuple[Any, d
 _FILLED: dict[str, float] = {}
 _BAR_TRIED: dict[str, list[str]] = {}
 _BAR_NAME: dict[str, str] = {}
+_BAR_MISS: dict[str, float] = {}
+_CATALOG_CACHE: tuple[float, list[str]] | None = None
+_MISS_SECONDS = 15.0
 
 
 def _as_candles(rows: Any) -> list[dict[str, Any]]:
@@ -3378,18 +3389,24 @@ def _quote_terminal(host: Any, symbol: str) -> str:
 
 
 def _catalog_names(host: Any) -> list[str]:
+    """One terminal list a minute. A catalog read must not run once per chart."""
+    global _CATALOG_CACHE
+    now = monotonic()
+    if _CATALOG_CACHE is not None and now - _CATALOG_CACHE[0] < 60.0:
+        return list(_CATALOG_CACHE[1])
     worker = _worker(host)
     if worker is None:
         return []
     try:
         catalog = tuple(worker.symbol_catalog())
     except Exception:
-        return []
+        return list(_CATALOG_CACHE[1]) if _CATALOG_CACHE is not None else []
     found: list[str] = []
     for item in catalog:
         name = str(getattr(item, "broker_symbol", "") or item or "").strip()
         if name and name not in found:
             found.append(name)
+    _CATALOG_CACHE = (now, found)
     return found
 
 
@@ -3404,27 +3421,8 @@ def _named_bars(host: Any, name: str, chart: str, count: int) -> list[dict[str, 
     return _as_candles(raw)
 
 
-def _feed_bar_names(host: Any, symbol: str, preferred: str) -> list[str]:
-    """The quote's terminal name, then _TRY, then a root match. Not a different market."""
-    names: list[str] = []
-
-    def add(name: str) -> None:
-        text = str(name or "").strip()
-        if text and text not in names:
-            names.append(text)
-
-    add(preferred)
-    add(_BAR_NAME.get(symbol, ""))
-    for name in _TRY.get(symbol, ()):
-        add(name)
-    for name in _catalog_names(host):
-        if _root_match(symbol, _flat_name(name)):
-            add(name)
-    return names
-
-
-def _bar_candidates(host: Any, symbol: str) -> list[str]:
-    """Quote name, then the page name, then _TRY, then a root match. First bars win."""
+def _quick_bar_names(host: Any, symbol: str) -> list[str]:
+    """The quote name and the _TRY list. No catalog. The page must not wait on it."""
     names: list[str] = []
 
     def add(name: str) -> None:
@@ -3437,10 +3435,53 @@ def _bar_candidates(host: Any, symbol: str) -> list[str]:
     add(symbol)
     for name in _TRY.get(symbol, ()):
         add(name)
-    for name in _catalog_names(host):
-        if _root_match(symbol, _flat_name(name)):
-            add(name)
     return names
+
+
+def _root_bar_names(host: Any, symbol: str, already: list[str]) -> list[str]:
+    """A few root matches, after the short list failed. Eight is enough."""
+    found: list[str] = []
+    for name in _catalog_names(host):
+        if name in already or name in found:
+            continue
+        if _root_match(symbol, _flat_name(name)):
+            found.append(name)
+        if len(found) >= 8:
+            break
+    return found
+
+
+def _feed_bar_names(host: Any, symbol: str, preferred: str) -> list[str]:
+    """The quote's terminal name, then _TRY. Roots are only asked if those are empty."""
+    names: list[str] = []
+
+    def add(name: str) -> None:
+        text = str(name or "").strip()
+        if text and text not in names:
+            names.append(text)
+
+    add(preferred)
+    add(_BAR_NAME.get(symbol, ""))
+    for name in _TRY.get(symbol, ()):
+        add(name)
+    return names
+
+
+def _bar_candidates(host: Any, symbol: str) -> list[str]:
+    """Quote name, then the page name, then _TRY, then a root match. First bars win."""
+    names = _quick_bar_names(host, symbol)
+    names.extend(_root_bar_names(host, symbol, names))
+    return names
+
+
+def _remember_miss(symbol: str, chart: str, tried: list[str]) -> None:
+    key = symbol + "|" + chart
+    _BAR_TRIED[key] = tried
+    _BAR_MISS[symbol] = monotonic()
+    for name in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+        other = symbol + "|" + name
+        if other not in _BAR_TRIED:
+            _BAR_TRIED[other] = list(tried)
 
 
 def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) -> list[dict[str, Any]]:
@@ -3450,6 +3491,9 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
         return cached[1] if cached else []
     if cached and cached[1] and monotonic() - cached[0] < max_age:
         return cached[1]
+    missed = _BAR_MISS.get(symbol)
+    if missed and monotonic() - missed < _MISS_SECONDS and not (cached and cached[1]):
+        return []
     tried: list[str] = []
     found: list[dict[str, Any]] = []
     page_rows: list[dict[str, Any]] = []
@@ -3461,7 +3505,8 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
         found = page_rows
         tried.append(symbol)
     else:
-        for name in _bar_candidates(host, symbol):
+        short = _quick_bar_names(host, symbol)
+        for name in short:
             if name not in tried:
                 tried.append(name)
             rows = page_rows if name == symbol else []
@@ -3471,9 +3516,19 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
                 found = rows
                 _BAR_NAME[symbol] = name
                 break
+        if not found:
+            for name in _root_bar_names(host, symbol, tried):
+                if name not in tried:
+                    tried.append(name)
+                rows = _named_bars(host, name, chart, count)
+                if rows:
+                    found = rows
+                    _BAR_NAME[symbol] = name
+                    break
     if not found:
-        _BAR_TRIED[key] = tried
+        _remember_miss(symbol, chart, tried)
         return cached[1] if cached and cached[1] else []
+    _BAR_MISS.pop(symbol, None)
     _BAR_TRIED.pop(key, None)
     _CACHE[key] = (monotonic(), found)
     _remember_bars(key, found)
@@ -6740,30 +6795,12 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
         except Exception:
             quote = None
     candles = _bars(host, symbol, chart, 0.0, 200)
+    if not candles:
+        # An empty candle shell must not replace the rows, the brief, or the book.
+        # The same request continues and returns those with the names that were tried.
+        return None
     bid = float(getattr(quote, "bid", 0) or 0) if quote is not None else 0.0
     ask = float(getattr(quote, "ask", 0) or 0) if quote is not None else 0.0
-    if not candles:
-        tried = list(_BAR_TRIED.get(symbol + "|" + chart) or [])
-        listed = ", ".join(tried) if tried else "no terminal name"
-        return {
-            "ok": True,
-            "symbol": symbol,
-            "chart": chart,
-            "candles": [],
-            "candle_tried": tried,
-            "candle_note": "No candles for " + symbol + " " + chart + ". Tried " + listed + ".",
-            "quote": {"bid": bid, "ask": ask},
-            "rows": [],
-            "row_reason": "No candles yet.",
-            "flow": {},
-            "positions": [],
-            "pools": [],
-            "broker": str(getattr(quote, "broker_symbol", "") or symbol),
-            "symbol_rows": _symbol_rows(),
-            "switches": row_switches(),
-            "server_time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
-            "partial": True,
-        }
     flow: dict[str, Any] = {}
     try:
         if _read_raw(symbol) is None:
