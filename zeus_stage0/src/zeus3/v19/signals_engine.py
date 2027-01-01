@@ -7431,6 +7431,8 @@ def note_placed(row: dict[str, Any]) -> None:
         "note": note,
         "auto": row.get("auto") is True,
     }
+    if row.get("level") not in (None, ""):
+        sent["level"] = row.get("level")
     try:
         from zeus3.v19.desk_rules import trade_context
 

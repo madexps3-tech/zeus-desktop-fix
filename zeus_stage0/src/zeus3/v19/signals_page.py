@@ -7106,6 +7106,7 @@ def _switch_send(
             "order": "LIMIT" if str(mode).upper() == "LIMIT" else "MARKET",
             "owner": "manager",
             "note": "SWITCH",
+            "level": row.get("level"),
         })
     except Exception as exc:
         _auto_say(cfg, "The order is on. " + str(exc))

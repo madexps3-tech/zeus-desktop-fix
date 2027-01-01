@@ -189,7 +189,10 @@ def test_flow_window_needs_delta_and_a_flip() -> None:
     book.note_flow("XAUUSD", -12, "hitting", False, moment)
     assert book.flow_against("XAUUSD", "BUY", moment) is False
     book.note_flow("XAUUSD", -12, "flip_down", False, moment)
-    assert book.flow_against("XAUUSD", "BUY", moment) is True
+    assert book.flow_against("XAUUSD", "BUY", moment) is False
+    later = moment + timedelta(seconds=30)
+    book.note_flow("XAUUSD", -12, "hitting", False, later)
+    assert book.flow_against("XAUUSD", "BUY", later) is True
 
 
 def test_next_level_is_kept_and_a_repeat_does_not_close_the_rest() -> None:
@@ -379,7 +382,10 @@ def test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull() -> None:
     book.note_flow("XAUUSD", -8, "hitting", True, moment)
     assert book.flow_against("XAUUSD", "BUY", moment) is False
     book.note_flow("XAUUSD", -8, "hitting", "bid", moment)
-    assert book.flow_against("XAUUSD", "BUY", moment) is True
+    assert book.flow_against("XAUUSD", "BUY", moment) is False
+    later = moment + timedelta(seconds=30)
+    book.note_flow("XAUUSD", -8, "hitting", False, later)
+    assert book.flow_against("XAUUSD", "BUY", later) is True
     stale = {"fresh": False, "levels": [{"price": 4380.5, "bid_contracts": 1, "ask_contracts": 1}]}
     assert book.book_stale(stale) is True
     assert book.ladder_flip("NAS100", stale) == ""

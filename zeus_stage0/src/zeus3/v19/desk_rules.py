@@ -1641,6 +1641,8 @@ def remember_ticket(row: dict[str, Any]) -> None:
         "tick_value": None,
         "tick_size": None,
     }
+    if row.get("level") not in (None, ""):
+        data[key]["level"] = row.get("level")
     _save_tickets(data, strict=True)
 
 

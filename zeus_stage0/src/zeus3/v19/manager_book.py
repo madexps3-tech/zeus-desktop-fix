@@ -118,6 +118,55 @@ def _side(text: str) -> str:
     return ""
 
 
+def _base_chart(chart: str) -> str:
+    """An add uses the row it was added to. A fast add stays fast."""
+    text = str(chart or "").strip()
+    if text.endswith(" ADD"):
+        return text[:-4].strip()
+    return text
+
+
+def _delta_against(side: str, delta: Any) -> bool:
+    """Strictly against. Zero, a missing number, and a gap are not against."""
+    if isinstance(delta, bool) or not isinstance(delta, (int, float)):
+        return False
+    value = float(delta)
+    if value == 0 or value != value:
+        return False
+    if side == "BUY":
+        return value < 0
+    if side == "SELL":
+        return value > 0
+    return False
+
+
+def _load_flow(now: datetime | None = None) -> None:
+    """Read the window back. Samples older than 30 seconds are dropped."""
+    moment = now or datetime.now(timezone.utc)
+    try:
+        data = json.loads(FLOW.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if not isinstance(data, dict):
+        return
+    loaded: dict[str, list[dict[str, Any]]] = {}
+    for symbol, rows in data.items():
+        if not isinstance(rows, list):
+            continue
+        kept = []
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            when = _when(str(item.get("at") or ""))
+            if when is None or (moment - when).total_seconds() > CONFIRM_SECONDS:
+                continue
+            kept.append(item)
+        if kept:
+            loaded[str(symbol).upper()] = kept
+    _FLOW.clear()
+    _FLOW.update(loaded)
+
+
 def _is_add(chart: str) -> bool:
     text = str(chart or "")
     return text == "ADD" or text.endswith(" ADD")
@@ -132,6 +181,9 @@ def _when(text: str) -> datetime | None:
         return datetime.strptime(str(text or ""), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+_load_flow()
 
 
 def owns(saved: Any) -> str:
@@ -341,13 +393,33 @@ def _against_delta(side: str, rows: list[dict[str, Any]]) -> bool:
 
 
 def flow_against(symbol: str, side: str, now: datetime | None = None) -> bool:
-    """Latest 60s delta is against the trade, and the window has an opposing flip or a pull whose side is known."""
-    rows = _window(symbol, now)
-    if not rows or not _against_delta(side, rows):
+    """True only after 30 seconds of against deltas, plus an opposing flip or a sided pull.
+
+    One sample is not enough. A zero, a missing delta, or a sample with the trade
+    breaks the window. The clock starts again from the next against sample.
+    """
+    moment = now or datetime.now(timezone.utc)
+    rows = _window(symbol, moment)
+    if len(rows) < 2:
         return False
+    stamped: list[tuple[datetime, dict[str, Any]]] = []
+    for item in rows:
+        when = _when(str(item.get("at") or ""))
+        if when is None:
+            return False
+        stamped.append((when, item))
+    stamped.sort(key=lambda pair: pair[0])
+    if (moment - stamped[0][0]).total_seconds() + 1e-9 < CONFIRM_SECONDS:
+        return False
+    for _when_at, item in stamped:
+        if not _delta_against(side, item.get("delta")):
+            return False
     opposing = "flip_down" if side == "BUY" else "flip_up"
     want = "bid" if side == "BUY" else "ask"
-    return any(str(item.get("kind") or "") == opposing or str(item.get("pulled_side") or "") == want for item in rows)
+    return any(
+        str(item.get("kind") or "") == opposing or str(item.get("pulled_side") or "") == want
+        for _when_at, item in stamped
+    )
 
 
 def flow_price_against(symbol: str, side: str, now: datetime | None = None) -> bool:
@@ -569,6 +641,102 @@ def _leave(why: str, **extra: Any) -> dict[str, Any]:
     return out
 
 
+def _adviser_with(symbol: str, bars: dict[str, Any], side: str, now: datetime) -> bool | None:
+    """True when the adviser is with the trade, False when it has flipped against, None when it is unknown or a range."""
+    from zeus3.v19.adviser import advise
+
+    reading = advise(symbol, bars, now)
+    state = str(reading.get("side") or "unknown")
+    day = reading.get("day")
+    if state == "unknown":
+        return None
+    if reading.get("speed") == "fast":
+        if day in (None, "", "unknown", "range") or state == "range":
+            return None
+        if day != state:
+            return False
+        if state == "up":
+            return True if side == "BUY" else False
+        if state == "down":
+            return True if side == "SELL" else False
+        return None
+    if state == "range":
+        return None
+    if state == "up":
+        return True if side == "BUY" else False
+    if state == "down":
+        return True if side == "SELL" else False
+    return None
+
+
+def _closed_through(side: str, chart: str, level: Any, bars: dict[str, Any]) -> bool:
+    """The last closed bar went back through the level. SWING and INTERDAY use the 4-hour close. The others use 15 minutes."""
+    base = _base_chart(chart)
+    if base in {"SWING", "INTERDAY"}:
+        series = bars.get("H4") or []
+    elif base in {"UNFINISHED", "PULLBACK", "SWEEP"}:
+        series = bars.get("M15") or []
+    else:
+        return False
+    if not isinstance(series, list) or len(series) < 2:
+        return False
+    closed = series[-2]
+    if not isinstance(closed, dict):
+        return False
+    try:
+        close = float(closed.get("close"))
+        price = float(level)
+    except (TypeError, ValueError):
+        return False
+    if side == "BUY":
+        return close < price
+    if side == "SELL":
+        return close > price
+    return False
+
+
+def _read_structure_bars(host: Any, symbol: str) -> dict[str, list[Any]] | None:
+    try:
+        from zeus3.v19.signals_page import _bars
+    except Exception:
+        return None
+    found: dict[str, list[Any]] = {}
+    try:
+        for name in ("M5", "M15", "H4"):
+            found[name] = list(_bars(host, symbol, name, 120, 80) or [])
+    except Exception:
+        return None
+    return found
+
+
+def structure_break(
+    symbol: str,
+    side: str,
+    chart: str,
+    level: Any,
+    bars: dict[str, Any] | None,
+    favor: float | None,
+    best: float | None,
+    now: datetime | None = None,
+) -> bool:
+    """The adviser flipped against, price closed back through the level, or half the best open profit was given back and the adviser is no longer with the trade."""
+    if not isinstance(bars, dict):
+        return False
+    moment = now or datetime.now(timezone.utc)
+    adviser = _adviser_with(symbol, bars, side, moment)
+    closed = _closed_through(side, chart, level, bars)
+    gave = False
+    try:
+        peak = float(best) if best is not None else None
+        live = float(favor) if favor is not None else None
+    except (TypeError, ValueError):
+        peak = None
+        live = None
+    if peak is not None and live is not None and peak > 0 and live <= peak * 0.5 and adviser is not True:
+        gave = True
+    return bool(adviser is False or closed or gave)
+
+
 def decide(
     side: str,
     entry: float,
@@ -626,14 +794,15 @@ def decide(
         base["conflict"] = ADD_CONFLICT
     if just_partial:
         confirmed = False
-    if name == "SWEEP":
+    base_name = _base_chart(name)
+    if base_name == "SWEEP":
         alt = decide(
             side, fill, stop, ladder, bid, ask, state, hit, "", trend, confirmed, spread, thin, next_level, just_partial, current_stop,
         )
         if last is not None and way is not None and _way(side, fill, last, float(live)) is not None and _way(side, fill, last, float(live)) + 1e-12 >= 1.0:
             return _leave("The last sweep target printed. The sweep comes off.", action="bank", shadow=alt, **base)
         return _leave("Held for the last target.", shadow=alt, **base)
-    if name in STRUCTURE_ROWS:
+    if base_name in STRUCTURE_ROWS:
         failed = bool(structure_fail or closed_through or gave_back or adviser_with is False)
         stop_hit = (side == "BUY" and float(live) <= stop) or (side == "SELL" and float(live) >= stop)
         if stop_hit:
@@ -659,7 +828,7 @@ def decide(
         return _leave("The structure is still with it. The ticket stays.", **base)
     if confirmed and enough and (state == "against" or opposite):
         return _leave("The book has been against the trade, and the open profit is at least the minimum. The ticket comes off.", action="bank", **{k: v for k, v in base.items()})
-    if name == "SCALP" and first is not None and way is not None and way + 1e-12 >= 1.0:
+    if base_name == "SCALP" and first is not None and way is not None and way + 1e-12 >= 1.0:
         return _leave("The scalp target printed. The whole ticket comes off.", action="bank", **base)
     if way is None or way + 1e-12 < DECISION_WAY:
         return _leave("Before the first target. The ticket stays.", **base)
@@ -668,9 +837,9 @@ def decide(
         and thin
         and state != "against"
         and align != "counter"
-        and name != "SCALP"
-        and name not in STRUCTURE_ROWS
-        and name != "SWEEP"
+        and base_name != "SCALP"
+        and base_name not in STRUCTURE_ROWS
+        and base_name != "SWEEP"
     )
     if not runner:
         return _leave("At the first target. No runner. The ticket comes off.", action="bank", **base)
@@ -1342,6 +1511,28 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
             if shadow_window:
                 note_stat(symbol, "shadow_windows")
             partial_age = _seconds(str(prior.get("partial_at") or ""), moment) if prior.get("partial_at") else CONFIRM_SECONDS
+            adviser_flag = True if alignment(side, trend) == "with" else False if alignment(side, trend) == "counter" else None
+            failed = False
+            live_favor = None
+            if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
+                live_favor = float(bid) - float(fill)
+            elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
+                live_favor = float(fill) - float(ask)
+            if _base_chart(chart) in STRUCTURE_ROWS or _base_chart(chart) == "SWEEP":
+                bars = _read_structure_bars(host, symbol)
+                if bars is not None:
+                    try:
+                        previous_best = float(prior.get("best_favor")) if prior.get("best_favor") is not None else None
+                    except (TypeError, ValueError):
+                        previous_best = None
+                    failed = structure_break(symbol, side, chart, row.get("level"), bars, live_favor, previous_best, moment)
+                    adviser_flag = _adviser_with(symbol, bars, side, moment)
+            if live_favor is not None and live_favor > 0:
+                try:
+                    peak = float(prior.get("best_favor")) if prior.get("best_favor") is not None else live_favor
+                except (TypeError, ValueError):
+                    peak = live_favor
+                prior["best_favor"] = max(peak, live_favor)
             call = decide(
                 side,
                 fill,
@@ -1359,8 +1550,8 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                 _num((view or {}).get("next_level")),
                 partial_age < CONFIRM_SECONDS,
                 broker_stop if broker_stop is not None else original,
-                structure_fail=False,
-                adviser_with=(True if alignment(side, trend) == "with" else False if alignment(side, trend) == "counter" else None),
+                structure_fail=failed,
+                adviser_with=adviser_flag,
             )
             action = str(call.get("action") or "leave")
             why = str(call.get("why") or "")
