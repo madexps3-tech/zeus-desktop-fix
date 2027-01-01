@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_engine.py	2026-12-10 20:19:06.090000000 +0000
-+++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2026-12-31 19:34:01.618735013 +0000
++++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2027-01-01 02:33:46.983791455 +0000
 @@ -28,20 +28,149 @@
      "NG-C": 0.01,
      "GER40": 1.0,
@@ -2945,7 +2945,7 @@
          if chart == "SWING":
              if held:
                  active.pop(key, None)
-@@ -5451,42 +7176,304 @@
+@@ -5451,42 +7176,305 @@
      STATE.write_text(json.dumps(state), encoding="utf-8")
  
  
@@ -3093,6 +3093,7 @@
 +        "delta_5s": row.get("delta_5s"),
 +        "delta_60s": row.get("delta_60s"),
 +        "note": note,
++        "auto": row.get("auto") is True,
 +    }
 +    try:
 +        from zeus3.v19.desk_rules import trade_context
@@ -3267,7 +3268,7 @@
  
  
  def _empty_bucket() -> dict[str, int]:
-@@ -5495,7 +7482,7 @@
+@@ -5495,7 +7483,7 @@
  
  def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
      """How far a trade went before the stop or the first target. A print after the stop is not green."""
@@ -3276,7 +3277,7 @@
      try:
          entry = float(row["entry"])
          stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
-@@ -5590,7 +7577,7 @@
+@@ -5590,7 +7578,7 @@
  
  def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
      """The first target is the winner. A bar that also hits the stop is both, not a win."""
@@ -3285,7 +3286,7 @@
      entry = float(row["entry"])
      stop = float(row["stop"])
      targets = [float(price) for price in (row.get("targets") or []) if price is not None]
-@@ -5636,6 +7623,15 @@
+@@ -5636,6 +7624,15 @@
      return result, be_result, round(mfe, 5), hit
  
  
@@ -3301,7 +3302,7 @@
  def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
      bucket["open"] = max(0, int(bucket.get("open") or 0) - 1)
      if result == "WIN":
-@@ -5685,6 +7681,9 @@
+@@ -5685,6 +7682,9 @@
          if not result:
              row["mfe"] = mfe
              continue
@@ -3311,7 +3312,7 @@
          chart = str(row.get("chart"))
          bucket = summary.setdefault(chart, _empty_bucket())
          _apply(bucket, result, be_result)
-@@ -5703,14 +7702,7 @@
+@@ -5703,14 +7703,7 @@
          except (TypeError, ValueError):
              planned_r = None
          reached = bool(extremes.get("reached_1r"))
@@ -3327,7 +3328,7 @@
          _append({
              "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
              "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
-@@ -6295,6 +8287,198 @@
+@@ -6295,6 +8288,198 @@
              plan["done"] = True
  
  
@@ -3526,7 +3527,7 @@
  def record(
      symbol: str,
      rows: list[dict[str, Any]],
-@@ -6330,10 +8514,15 @@
+@@ -6330,10 +8515,15 @@
              "zone": zone,
              "text": coming.get("text") or "",
          })
@@ -3542,7 +3543,7 @@
      except Exception:
          pass
      for row in rows:
-@@ -6376,6 +8565,20 @@
+@@ -6376,6 +8566,20 @@
              continue
          market = str(row.get("market") or "").strip() or "not read"
          flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
@@ -3563,7 +3564,7 @@
          stored = {**row, "symbol": symbol, "opened": now, "market": market}
          if_open[key] = stored
          if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
-@@ -6389,7 +8592,7 @@
+@@ -6389,7 +8593,7 @@
          bucket = if_summary.setdefault(row["chart"], _empty_bucket())
          bucket["open"] = int(bucket.get("open") or 0) + 1
          _append({
@@ -3572,7 +3573,7 @@
              "event": "IF_TAKEN",
              "order": "no",
              "symbol": symbol,
-@@ -6398,6 +8601,12 @@
+@@ -6398,6 +8602,12 @@
              "flow": flow,
              "delta_5s": delta_5s,
              "delta_60s": delta_60s,
@@ -3585,7 +3586,7 @@
          })
          plan = gold_bank(symbol, row, book)
          if plan is not None and key not in state.setdefault("bank_open", {}):
-@@ -6438,6 +8647,7 @@
+@@ -6438,6 +8648,7 @@
          "if_taken": state.get("if_taken") or {},
          "alignment": state.get("alignment") or {},
          "open": open_detail,
@@ -3593,7 +3594,7 @@
      }
  
  
-@@ -6446,11 +8656,54 @@
+@@ -6446,11 +8657,54 @@
      symbol = str(row.get("symbol") or "").upper()
      if symbol not in PAIRS or row.get("side") not in ("BUY", "SELL"):
          raise ValueError("unknown pair or side")
@@ -3650,7 +3651,7 @@
      if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
          _append({
-@@ -6466,6 +8719,14 @@
+@@ -6466,6 +8720,14 @@
              "why": "The same signal was already sent.",
          })
          return {"ok": False, "refused": True, "why": "The same signal was already sent."}
@@ -3665,7 +3666,7 @@
      state = _load_state()
      now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
      key = "|".join((symbol, str(row.get("chart")), str(row.get("reason")), str(row.get("side")), str(row.get("entry")), str(row.get("time")), now))
-@@ -6484,32 +8745,10 @@
+@@ -6484,32 +8746,10 @@
      }
      bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
      bucket["open"] = int(bucket.get("open") or 0) + 1
@@ -3702,7 +3703,7 @@
      return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
  
  
-@@ -6565,7 +8804,7 @@
+@@ -6565,7 +8805,7 @@
      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
          row["button"] = False
          return
@@ -3711,7 +3712,7 @@
          row["button"] = False
          return
      if row.get("late") or str(row.get("state") or "") == "LATE":
-@@ -6712,6 +8951,8 @@
+@@ -6712,6 +8952,8 @@
              room = late_room(live_entry, live_stop, spread)
              stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
              away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
@@ -3720,7 +3721,7 @@
              if chart_name == "SCALP":
                  if not away:
                      continue
-@@ -6848,6 +9089,71 @@
+@@ -6848,6 +9090,71 @@
          enforce_desk(symbol, rows, book, bid, ask, spread)
      except Exception:
          pass
@@ -3792,7 +3793,7 @@
  
  
  def _offer_missed(
-@@ -6856,7 +9162,11 @@
+@@ -6856,7 +9163,11 @@
      ask: float | None,
      spread: float,
  ) -> None:
@@ -3805,7 +3806,7 @@
      if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
          return
      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
-@@ -6885,6 +9195,12 @@
+@@ -6885,6 +9196,12 @@
              targets = [float(row["target"])]
          except (TypeError, ValueError):
              targets = []
@@ -3818,7 +3819,7 @@
      row["stop"] = stop
      row["risk_stop"] = stop
      through = (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop)
-@@ -6900,6 +9216,16 @@
+@@ -6900,6 +9217,16 @@
          row["button"] = False
          row["note"] = "No target is left. Not an order."
          return
@@ -3835,7 +3836,7 @@
      first = float(targets[0])
      printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
      if printed:
-@@ -6917,6 +9243,20 @@
+@@ -6917,6 +9244,20 @@
          row["hit"] = [round(price, 5) for price in hits]
          row["target"] = round(later[0], 5) if later else round(targets[-1], 5)
          row["next"] = round(later[0], 5) if later else None
@@ -3856,7 +3857,7 @@
          row["late"] = True
          row["state"] = "LATE"
          row["tradeable"] = False
-@@ -6926,9 +9266,31 @@
+@@ -6926,9 +9267,31 @@
          if later:
              row["note"] = f"Hit {round(hits[0], 5)}. Next {round(later[0], 5)}. The price has left the entry."
          else:

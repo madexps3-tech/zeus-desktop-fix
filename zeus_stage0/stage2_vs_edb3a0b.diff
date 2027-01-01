@@ -1,0 +1,3778 @@
+diff --git a/stage0/install_stage0.py b/stage0/install_stage0.py
+old mode 100644
+new mode 100755
+index 462db98..77ec789
+--- a/stage0/install_stage0.py
++++ b/stage0/install_stage0.py
+@@ -22,8 +22,11 @@ FILES = (
+     "src/zeus3/v19/part_owners.py",
+     "src/zeus3/v19/web.py",
+     "src/zeus3/v19/backfill_closes.py",
++    "src/zeus3/v19/telegram_alert.py",
++    "src/zeus3/v19/native_auto_dispatcher.py",
++    "src/zeus3/v19/v1_demo_execution_bridge.py",
+ )
+-VERSION = "2026.12.31-stage1"
++VERSION = "2026.12.31-stage2"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index fec4adf..563a0ea 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,53 +3,58 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 46 items
++collecting ... collected 51 items
+ 
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [  2%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [  4%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [  6%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [  8%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 10%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 13%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 15%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 17%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 19%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 21%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 23%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 26%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 28%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 30%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 32%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 34%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 36%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 39%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 41%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 43%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 45%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 47%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 50%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 52%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 54%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 56%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 58%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 60%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 63%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 65%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 67%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 69%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 71%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 73%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 76%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 78%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 80%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 82%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 84%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 86%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 89%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 91%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 93%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 95%]
+-tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 97%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [  1%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [  3%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [  5%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [  7%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [  9%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 11%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 13%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 15%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 17%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 19%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 21%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 23%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 25%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 27%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 29%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 31%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 33%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 35%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 37%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 39%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 41%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 43%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 45%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 47%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 49%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 50%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 52%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 54%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 56%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 58%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 60%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 62%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 64%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 66%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 68%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 70%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 72%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 74%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 76%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 78%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 80%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 82%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 84%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 86%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 88%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 90%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
++tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 46 passed in 0.82s ==============================
++============================== 51 passed in 0.69s ==============================
+diff --git a/stage0/tests/test_manager_replacement.py b/stage0/tests/test_manager_replacement.py
+old mode 100644
+new mode 100755
+index 2a87952..e1f534e
+--- a/stage0/tests/test_manager_replacement.py
++++ b/stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage1" in text
++    assert "2026.12.31-stage2" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/stage0/tests/test_stage2_one_trader.py b/stage0/tests/test_stage2_one_trader.py
+new file mode 100755
+index 0000000..3ddb9d1
+--- /dev/null
++++ b/stage0/tests/test_stage2_one_trader.py
+@@ -0,0 +1,276 @@
++"""Stage 2. One automatic sender. Shadow stays shadow. Caps stay where they were."""
++
++from __future__ import annotations
++
++import json
++import sys
++import types
++from pathlib import Path
++
++import pytest
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules:
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda *args, **kwargs: None
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19 import telegram_alert as alert
++from zeus3.v19.native_auto_dispatcher import V19NativeAutoDispatcher
++from zeus3.v19.v1_demo_execution_bridge import V1DemoExecutionBridge
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++class _Broker:
++    def __init__(self) -> None:
++        self.calls: list[tuple[str, dict]] = []
++
++    def execute_owner_order_clean(self, **kwargs):
++        self.calls.append(("clean", kwargs))
++        return {"submitted": True, "execution": {"position_id": 501, "volume": 0.1}}
++
++    def execute_owner_order_fast(self, **kwargs):
++        self.calls.append(("fast", kwargs))
++        return {"ok": True, "submitted": True, "execution": {"submitted": True, "position_id": 77}, "timings_ms": {}}
++
++    def execute_native_auto_signal(self, **kwargs):
++        self.calls.append(("native", kwargs))
++        raise AssertionError("native auto sent")
++
++
++class _Host:
++    def __init__(self) -> None:
++        self.runtime = _Broker()
++
++
++def _ready_cfg(**extra) -> dict:
++    cfg = {
++        "armed": True,
++        "symbols": ["XAUUSD"],
++        "unit": "usd",
++        "risk": 200.0,
++        "max_risk": 400.0,
++        "compound": False,
++        "base_balance": None,
++        "sent": {},
++        "log": [],
++        "symbol_rows": {"XAUUSD": ["UNFINISHED"]},
++    }
++    cfg.update(extra)
++    return cfg
++
++
++def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host()
++    cfg = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert host.runtime.calls == []
++    assert any("Advice" in line and "unfinished" in line for line in cfg["log"])
++
++    page._SCALP_SENT.clear()
++    monkeypatch.setattr(page, "scalp_enabled", lambda: True)
++    monkeypatch.setattr(page, "scalp_risk", lambda: 1.0)
++    monkeypatch.setattr(page, "_positions", lambda host, name: [])
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert host.runtime.calls == []
++    saved = json.loads((tmp_path / "zeus_auto.json").read_text(encoding="utf-8"))
++    assert any("scalp auto was not sent" in line for line in saved["log"])
++
++    native = V19NativeAutoDispatcher.__new__(V19NativeAutoDispatcher)
++    native._last = {}
++    native.evaluate = lambda runtime: {"status": "READY", "blockers": [], "dispatch_key": "ready-key"}
++    out = native.tick(host.runtime)
++    assert out["status"] == "ADVICE"
++    assert out["broker_writes"] == 0
++    assert host.runtime.calls == []
++
++    bridge = V1DemoExecutionBridge.__new__(V1DemoExecutionBridge)
++    bridge.evaluate = lambda runtime, event, now=None: {"status": "READY", "symbol": "XAUUSD"}
++    blocked = bridge.tick(host.runtime, {})
++    assert blocked["status"] == "ADVICE"
++    assert blocked["broker_writes"] == 0
++
++    sent: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: sent.append(str(args[-1] if args else "")))
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "SCALP", "stop": 1, "target": 2}, "Scalp auto. ")
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "stop": 1, "target": 2}, "Iceberg auto. ")
++    assert host.runtime.calls == []
++    assert all("Advice" in line for line in sent)
++
++
++def test_manual_click_and_private_still_send() -> None:
++    page_source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    click = page_source[page_source.index("async function submitOrder"):page_source.index("async function submitOrder") + 400]
++    assert "/api/v19/owner-order/submit" in click
++    web = Path("/workspace/zeus_build/src/zeus3/v19/web.py").read_text(encoding="utf-8")
++    owner = web[web.index("async def owner_order_submit"):web.index("async def owner_manual_live_management")]
++    assert "execute_owner_order_clean" in owner
++    private = Path("/workspace/zeus_build/src/zeus3/v19/private_book.py").read_text(encoding="utf-8")
++    assert "execute_owner_order_clean" in private
++    assert "order_send" in private
++    auto = page_source[page_source.index("def _auto_pass"):page_source.index("def _log_rest")]
++    assert "execute_owner_order_clean" in auto
++    switch = page_source[page_source.index("def _switch_send"):page_source.index("def _switch_cancel")]
++    scalp = page_source[page_source.index("def _scalp_auto_send"):page_source.index("async def signals_scalp")]
++    assert "execute_owner_order_clean" not in switch
++    assert "execute_owner_order_clean" not in scalp
++    native = Path("/workspace/zeus_build/src/zeus3/v19/native_auto_dispatcher.py").read_text(encoding="utf-8")
++    tick = native[native.index("def tick"):native.index("def snapshot")]
++    assert "execute_native_auto_signal" not in tick
++    bridge = Path("/workspace/zeus_build/src/zeus3/v19/v1_demo_execution_bridge.py").read_text(encoding="utf-8")
++    bridge_tick = bridge[bridge.index("def tick"):bridge.index("def tick") + 700]
++    assert "execute_native_auto_signal" not in bridge_tick
++
++
++def test_telegram_confirm_still_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host()
++    monkeypatch.setattr(alert, "_HOST", host)
++    monkeypatch.setattr(alert, "_quote", lambda symbol: (100.0, 100.2))
++    monkeypatch.setattr(alert, "_order_percent", lambda offer: 1.0)
++    told: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: told.append(str(args[-1] if args else "")))
++    alert._submit("token", "chat", {
++        "symbol": "XAUUSD",
++        "side": "BUY",
++        "chart": "UNFINISHED",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104],
++        "reason": "EARLY",
++    }, "")
++    assert [name for name, _payload in host.runtime.calls] == ["fast"]
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["ticket"] == 77
++    assert sent[0]["auto"] is False
++    assert sent[0]["chart"] == "UNFINISHED"
++    assert sent[0]["original_stop"] == 98
++    assert sent[0]["context"]["trend"] == ""
++    alert._submit("token", "chat", {
++        "symbol": "XAUUSD",
++        "side": "BUY",
++        "chart": "UNFINISHED",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104],
++    }, "")
++    assert len([row for row in _live(tmp_path) if row.get("event") == "SENT" and row.get("ticket") == 77]) == 1
++
++
++def test_desk_auto_respects_caps_and_writes_one_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    default = page._auto_default()
++    assert default["armed"] is False
++    assert default["risk"] == 200.0
++    assert default["max_risk"] == 400.0
++    host = _Host()
++    monkeypatch.setattr(page, "_account", lambda host: {"balance": 10000, "equity": 10000})
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [])
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD", "rows": []})
++    page._auto_pass(host, _ready_cfg(risk=500, max_risk=400))
++    assert host.runtime.calls == []
++
++    page._auto_pass(host, _ready_cfg())
++    assert host.runtime.calls == []
++
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [{"symbol": "XAUUSD", "protected": False, "ticket": 9}])
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD"})
++    page._auto_pass(host, _ready_cfg())
++    assert host.runtime.calls == []
++
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [{"symbol": "NAS100", "protected": False, "ticket": 8}])
++    waiting = _ready_cfg(sent={"NAS100": {"risk_usd": 400}})
++    page._auto_pass(host, waiting)
++    assert host.runtime.calls == []
++    assert any("waits" in line for line in waiting["log"])
++
++    row = {
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "target": 104,
++        "targets": [104, 108],
++        "reason": "EARLY",
++        "market": "BULLISH",
++        "time": "2026-12-31 00:00:00",
++    }
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [])
++    monkeypatch.setattr(page, "_auto_choose", lambda rows: row)
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD", "rows": [row], "market": "BULLISH"})
++    page._auto_pass(host, _ready_cfg())
++    assert len(host.runtime.calls) == 1
++    assert host.runtime.calls[0][0] == "clean"
++    assert host.runtime.calls[0][1]["requested_risk_pct"] == pytest.approx(2.0)
++    sent = [line for line in _live(tmp_path) if line.get("event") == "SENT"]
++    assert len(sent) == 1
++    line = sent[0]
++    assert line["ticket"] == 501
++    assert line["auto"] is True
++    assert line["chart"] == "UNFINISHED"
++    assert line["side"] == "BUY"
++    assert line["entry"] == 100
++    assert line["stop"] == 98
++    assert line["original_stop"] == 98
++    assert line["targets"] == [104, 108]
++    assert line["owner"] == "manager"
++    assert "context" in line
++    from zeus3.v19.signals_engine import note_placed
++
++    note_placed({"who": "manual", "symbol": "XAUUSD", "chart": "UNFINISHED", "side": "BUY", "entry": 100, "stop": 98, "target": 104, "targets": [104], "ticket": 501, "order": "MARKET"})
++    assert len([item for item in _live(tmp_path) if item.get("event") == "SENT" and item.get("ticket") == 501]) == 1
++
++
++def test_private_line_is_not_marked_auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    from zeus3.v19.manager_book import MANAGER_MODE
++    from zeus3.v19.signals_engine import note_placed
++
++    assert MANAGER_MODE == "shadow"
++    note_placed({
++        "who": "machine",
++        "symbol": "XAUUSD",
++        "chart": "RESPONSIVE",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "target": 104,
++        "targets": [104],
++        "ticket": 90,
++        "order": "MARKET",
++        "note": "ZEUS PRIVATE",
++        "owner": "private",
++    })
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["auto"] is False
++    assert sent[0]["owner"] == "private"
+diff --git a/zeus_stage0/install_stage0.py b/zeus_stage0/install_stage0.py
+old mode 100644
+new mode 100755
+index 462db98..77ec789
+--- a/zeus_stage0/install_stage0.py
++++ b/zeus_stage0/install_stage0.py
+@@ -22,8 +22,11 @@ FILES = (
+     "src/zeus3/v19/part_owners.py",
+     "src/zeus3/v19/web.py",
+     "src/zeus3/v19/backfill_closes.py",
++    "src/zeus3/v19/telegram_alert.py",
++    "src/zeus3/v19/native_auto_dispatcher.py",
++    "src/zeus3/v19/v1_demo_execution_bridge.py",
+ )
+-VERSION = "2026.12.31-stage1"
++VERSION = "2026.12.31-stage2"
+ 
+ 
+ def _same(left: Path, right: Path) -> bool:
+diff --git a/zeus_stage0/manager_book.diff b/zeus_stage0/manager_book.diff
+index 15384bb..20f0fd6 100644
+--- a/zeus_stage0/manager_book.diff
++++ b/zeus_stage0/manager_book.diff
+@@ -36,7 +36,7 @@
+ +STATS = Path("manager_flow_stats.json")
+ +OUTCOMES = Path("manager_outcomes.json")
+ +OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-+VERSION = "2026.12.31-stage1"
+++VERSION = "2026.12.31-stage2"
+ +TREND_SOURCE = "M15"
+ +MANAGER_MODE = "shadow"
+ +CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index fec4adf..563a0ea 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,53 +3,58 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 46 items
++collecting ... collected 51 items
+ 
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [  2%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [  4%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [  6%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [  8%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 10%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 13%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 15%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 17%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 19%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 21%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 23%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 26%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 28%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 30%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 32%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 34%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 36%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 39%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 41%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 43%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 45%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 47%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 50%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 52%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 54%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 56%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 58%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 60%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 63%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 65%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 67%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 69%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 71%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 73%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 76%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 78%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 80%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 82%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 84%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 86%]
+-tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 89%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 91%]
+-tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 93%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 95%]
+-tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 97%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [  1%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [  3%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [  5%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [  7%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [  9%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 11%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 13%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 15%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 17%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 19%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 21%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 23%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 25%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 27%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 29%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 31%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 33%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 35%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 37%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 39%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 41%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 43%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 45%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 47%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 49%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 50%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 52%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 54%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 56%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 58%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 60%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 62%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 64%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 66%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 68%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 70%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 72%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 74%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 76%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 78%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 80%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 82%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 84%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 86%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 88%]
++tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 90%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 92%]
++tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 94%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
++tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 46 passed in 0.82s ==============================
++============================== 51 passed in 0.69s ==============================
+diff --git a/zeus_stage0/signals_engine.diff b/zeus_stage0/signals_engine.diff
+index e81f265..b5a912a 100644
+--- a/zeus_stage0/signals_engine.diff
++++ b/zeus_stage0/signals_engine.diff
+@@ -1,5 +1,5 @@
+ --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_engine.py	2026-12-10 20:19:06.090000000 +0000
+-+++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2026-12-31 19:34:01.618735013 +0000
+++++ /workspace/zeus_build/src/zeus3/v19/signals_engine.py	2027-01-01 02:33:46.983791455 +0000
+ @@ -28,20 +28,149 @@
+      "NG-C": 0.01,
+      "GER40": 1.0,
+@@ -2945,7 +2945,7 @@
+          if chart == "SWING":
+              if held:
+                  active.pop(key, None)
+-@@ -5451,42 +7176,304 @@
++@@ -5451,42 +7176,305 @@
+      STATE.write_text(json.dumps(state), encoding="utf-8")
+  
+  
+@@ -3093,6 +3093,7 @@
+ +        "delta_5s": row.get("delta_5s"),
+ +        "delta_60s": row.get("delta_60s"),
+ +        "note": note,
+++        "auto": row.get("auto") is True,
+ +    }
+ +    try:
+ +        from zeus3.v19.desk_rules import trade_context
+@@ -3267,7 +3268,7 @@
+  
+  
+  def _empty_bucket() -> dict[str, int]:
+-@@ -5495,7 +7482,7 @@
++@@ -5495,7 +7483,7 @@
+  
+  def _path_extremes(row: dict[str, Any], bars: list[dict[str, Any]]) -> dict[str, Any]:
+      """How far a trade went before the stop or the first target. A print after the stop is not green."""
+@@ -3276,7 +3277,7 @@
+      try:
+          entry = float(row["entry"])
+          stop = float(row.get("stop") if row.get("stop") is not None else row.get("risk_stop"))
+-@@ -5590,7 +7577,7 @@
++@@ -5590,7 +7578,7 @@
+  
+  def _score_path(row: dict[str, Any], bars: list[dict[str, Any]], be_move: float, symbol: str = "") -> tuple[str, str, float, str]:
+      """The first target is the winner. A bar that also hits the stop is both, not a win."""
+@@ -3285,7 +3286,7 @@
+      entry = float(row["entry"])
+      stop = float(row["stop"])
+      targets = [float(price) for price in (row.get("targets") or []) if price is not None]
+-@@ -5636,6 +7623,15 @@
++@@ -5636,6 +7624,15 @@
+      return result, be_result, round(mfe, 5), hit
+  
+  
+@@ -3301,7 +3302,7 @@
+  def _apply(bucket: dict[str, int], result: str, be_result: str) -> None:
+      bucket["open"] = max(0, int(bucket.get("open") or 0) - 1)
+      if result == "WIN":
+-@@ -5685,6 +7681,9 @@
++@@ -5685,6 +7682,9 @@
+          if not result:
+              row["mfe"] = mfe
+              continue
+@@ -3311,7 +3312,7 @@
+          chart = str(row.get("chart"))
+          bucket = summary.setdefault(chart, _empty_bucket())
+          _apply(bucket, result, be_result)
+-@@ -5703,14 +7702,7 @@
++@@ -5703,14 +7703,7 @@
+          except (TypeError, ValueError):
+              planned_r = None
+          reached = bool(extremes.get("reached_1r"))
+@@ -3327,7 +3328,7 @@
+          _append({
+              "event": result, "book": summary_name, "symbol": symbol, "at": hit or now,
+              "chart": chart, "reason": row.get("reason"), "side": row.get("side"),
+-@@ -6295,6 +8287,198 @@
++@@ -6295,6 +8288,198 @@
+              plan["done"] = True
+  
+  
+@@ -3526,7 +3527,7 @@
+  def record(
+      symbol: str,
+      rows: list[dict[str, Any]],
+-@@ -6330,10 +8514,15 @@
++@@ -6330,10 +8515,15 @@
+              "zone": zone,
+              "text": coming.get("text") or "",
+          })
+@@ -3542,7 +3543,7 @@
+      except Exception:
+          pass
+      for row in rows:
+-@@ -6376,6 +8565,20 @@
++@@ -6376,6 +8566,20 @@
+              continue
+          market = str(row.get("market") or "").strip() or "not read"
+          flow, delta_5s, delta_60s = _flow_word(str(row.get("side") or ""), book)
+@@ -3563,7 +3564,7 @@
+          stored = {**row, "symbol": symbol, "opened": now, "market": market}
+          if_open[key] = stored
+          if row.get("chart") in ("INTRADAY", "INTERDAY", "SCALP") and row.get("zone") is not None:
+-@@ -6389,7 +8592,7 @@
++@@ -6389,7 +8593,7 @@
+          bucket = if_summary.setdefault(row["chart"], _empty_bucket())
+          bucket["open"] = int(bucket.get("open") or 0) + 1
+          _append({
+@@ -3572,7 +3573,7 @@
+              "event": "IF_TAKEN",
+              "order": "no",
+              "symbol": symbol,
+-@@ -6398,6 +8601,12 @@
++@@ -6398,6 +8602,12 @@
+              "flow": flow,
+              "delta_5s": delta_5s,
+              "delta_60s": delta_60s,
+@@ -3585,7 +3586,7 @@
+          })
+          plan = gold_bank(symbol, row, book)
+          if plan is not None and key not in state.setdefault("bank_open", {}):
+-@@ -6438,6 +8647,7 @@
++@@ -6438,6 +8648,7 @@
+          "if_taken": state.get("if_taken") or {},
+          "alignment": state.get("alignment") or {},
+          "open": open_detail,
+@@ -3593,7 +3594,7 @@
+      }
+  
+  
+-@@ -6446,11 +8656,54 @@
++@@ -6446,11 +8657,54 @@
+      symbol = str(row.get("symbol") or "").upper()
+      if symbol not in PAIRS or row.get("side") not in ("BUY", "SELL"):
+          raise ValueError("unknown pair or side")
+@@ -3650,7 +3651,7 @@
+      if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          _append({
+-@@ -6466,6 +8719,14 @@
++@@ -6466,6 +8720,14 @@
+              "why": "The same signal was already sent.",
+          })
+          return {"ok": False, "refused": True, "why": "The same signal was already sent."}
+@@ -3665,7 +3666,7 @@
+      state = _load_state()
+      now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+      key = "|".join((symbol, str(row.get("chart")), str(row.get("reason")), str(row.get("side")), str(row.get("entry")), str(row.get("time")), now))
+-@@ -6484,32 +8745,10 @@
++@@ -6484,32 +8746,10 @@
+      }
+      bucket = state.setdefault("taken", {}).setdefault(str(row.get("chart")), _empty_bucket())
+      bucket["open"] = int(bucket.get("open") or 0) + 1
+@@ -3702,7 +3703,7 @@
+      return {"taken": state.get("taken") or {}, "if_taken": state.get("if_taken") or {}}
+  
+  
+-@@ -6565,7 +8804,7 @@
++@@ -6565,7 +8805,7 @@
+      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+          row["button"] = False
+          return
+@@ -3711,7 +3712,7 @@
+          row["button"] = False
+          return
+      if row.get("late") or str(row.get("state") or "") == "LATE":
+-@@ -6712,6 +8951,8 @@
++@@ -6712,6 +8952,8 @@
+              room = late_room(live_entry, live_stop, spread)
+              stale = bool(latest_time) and str(row.get("time") or "") not in {"", latest_time}
+              away = isinstance(live, (int, float)) and not isinstance(live, bool) and abs(float(live) - live_entry) > room
+@@ -3720,7 +3721,7 @@
+              if chart_name == "SCALP":
+                  if not away:
+                      continue
+-@@ -6848,6 +9089,71 @@
++@@ -6848,6 +9090,71 @@
+          enforce_desk(symbol, rows, book, bid, ask, spread)
+      except Exception:
+          pass
+@@ -3792,7 +3793,7 @@
+  
+  
+  def _offer_missed(
+-@@ -6856,7 +9162,11 @@
++@@ -6856,7 +9163,11 @@
+      ask: float | None,
+      spread: float,
+  ) -> None:
+@@ -3805,7 +3806,7 @@
+      if str(row.get("chart") or "") not in {"INTERDAY", "SWING", "RESPONSIVE"}:
+          return
+      if str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN":
+-@@ -6885,6 +9195,12 @@
++@@ -6885,6 +9196,12 @@
+              targets = [float(row["target"])]
+          except (TypeError, ValueError):
+              targets = []
+@@ -3818,7 +3819,7 @@
+      row["stop"] = stop
+      row["risk_stop"] = stop
+      through = (side == "BUY" and live <= stop) or (side == "SELL" and live >= stop)
+-@@ -6900,6 +9216,16 @@
++@@ -6900,6 +9217,16 @@
+          row["button"] = False
+          row["note"] = "No target is left. Not an order."
+          return
+@@ -3835,7 +3836,7 @@
+      first = float(targets[0])
+      printed = (side == "BUY" and live >= first) or (side == "SELL" and live <= first)
+      if printed:
+-@@ -6917,6 +9243,20 @@
++@@ -6917,6 +9244,20 @@
+          row["hit"] = [round(price, 5) for price in hits]
+          row["target"] = round(later[0], 5) if later else round(targets[-1], 5)
+          row["next"] = round(later[0], 5) if later else None
+@@ -3856,7 +3857,7 @@
+          row["late"] = True
+          row["state"] = "LATE"
+          row["tradeable"] = False
+-@@ -6926,9 +9266,31 @@
++@@ -6926,9 +9267,31 @@
+          if later:
+              row["note"] = f"Hit {round(hits[0], 5)}. Next {round(later[0], 5)}. The price has left the entry."
+          else:
+diff --git a/zeus_stage0/signals_page.diff b/zeus_stage0/signals_page.diff
+index 959f367..ef0d841 100644
+--- a/zeus_stage0/signals_page.diff
++++ b/zeus_stage0/signals_page.diff
+@@ -1,5 +1,5 @@
+ --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_page.py	2026-12-10 20:19:06.399000000 +0000
+-+++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 19:32:56.210735013 +0000
+++++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2027-01-01 02:33:57.291791455 +0000
+ @@ -31,16 +31,19 @@
+      place_yen,
+      place_value,
+@@ -2700,7 +2700,24 @@
+  def ice_enabled() -> bool:
+      try:
+          from zeus3.v19.telegram_alert import ice_enabled as saved
+-@@ -4489,7 +6070,7 @@
++@@ -4468,7 +6049,7 @@
++ 
++ 
++ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
++-    """The selected symbol only. One fresh scalp at 1.5R inside the stop band. Nothing else."""
+++    """The selected symbol only. A fresh scalp is advice. It does not send."""
++     if not scalp_enabled() or not isinstance(payload, dict):
++         return
++     symbol = str(payload.get("symbol") or "")
++@@ -4477,7 +6058,6 @@
++     for name in PAIRS:
++         if _positions(host, name):
++             return
++-    broker = str(payload.get("broker") or symbol)
++     row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
++     if row is None or not row.get("button") or not row.get("tradeable"):
++         return
++@@ -4489,7 +6069,7 @@
+          return
+      side = str(row.get("side") or "")
+      market = str(row.get("market") or payload.get("market") or "").upper()
+@@ -2709,7 +2726,7 @@
+          return
+      try:
+          multiple = float(row.get("r") or 0)
+-@@ -4500,7 +6081,11 @@
++@@ -4500,7 +6080,11 @@
+          return
+      if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
+          return
+@@ -2722,23 +2739,54 @@
+          return
+      if symbol == "BTCUSD":
+          quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
+-@@ -4550,7 +6135,15 @@
+-             "reason": row.get("reason"),
+-             "entry": entry,
+-             "stop": stop,
+-+            "original_stop": stop,
+-             "target": target,
+-+            "targets": row.get("targets") or [target],
+-+            "market": row.get("market") or "",
+-+            "time": row.get("time") or "",
+-+            "ticket": _switch_ticket(result) if isinstance(result, dict) else None,
+-+            "lot": _switch_lot(result) if isinstance(result, dict) else None,
+-+            "order": "MARKET",
+-+            "owner": "manager",
+-             "note": "ZEUS SCALP AUTO",
+-         })
++@@ -4519,42 +6103,12 @@
++             return
++         _SCALP_SENT.add(key)
++     try:
++-        result = host.runtime.execute_owner_order_clean(
++-            symbol=broker,
++-            timeframe=Timeframe.M1,
++-            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
++-            requested_entry=None,
++-            stop=stop,
++-            targets=(target,),
++-            target_specs=(),
++-            requested_risk_pct=float(typed),
++-            horizon_lane="INTRADAY",
++-            owner_note="ZEUS SCALP AUTO",
++-        )
++-    except Exception:
++-        with _SCALP_LOCK:
++-            _SCALP_SENT.discard(key)
++-        return
++-    if not isinstance(result, dict) or not result.get("submitted"):
++-        with _SCALP_LOCK:
++-            _SCALP_SENT.discard(key)
++-        return
++-    try:
++-        from zeus3.v19.signals_engine import note_placed
++-
++-        note_placed({
++-            "who": "machine",
++-            "symbol": symbol,
++-            "chart": "SCALP",
++-            "side": side,
++-            "reason": row.get("reason"),
++-            "entry": entry,
++-            "stop": stop,
++-            "target": target,
++-            "note": "ZEUS SCALP AUTO",
++-        })
+++        cfg = _auto_load()
+++        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
+++        _auto_store(cfg)
+      except Exception:
+-@@ -4574,6 +6167,104 @@
++         pass
+++    return
++ 
++ 
++ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
++@@ -4574,6 +6128,104 @@
+      return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
+  
+  
+@@ -2843,7 +2891,7 @@
+  async def signals_positions(host: Any, request: web.Request) -> web.Response:
+      """Profit from the broker snapshot already in memory. No chart rebuild."""
+      symbol = str(request.query.get("symbol") or "").upper()
+-@@ -4583,10 +6274,19 @@
++@@ -4583,10 +6235,19 @@
+              for row in _positions(host, name):
+                  row["symbol"] = name
+                  found.append(row)
+@@ -2864,7 +2912,7 @@
+  
+  
+  def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
+-@@ -4608,17 +6308,66 @@
++@@ -4608,17 +6269,66 @@
+      return quick
+  
+  
+@@ -2933,7 +2981,7 @@
+      if view and not scan and isinstance(_VIEW.get(symbol), dict):
+          locked = _LOCK.acquire(timeout=2)
+          if locked:
+-@@ -4644,6 +6393,8 @@
++@@ -4644,6 +6354,8 @@
+          cached = _LAST.get(symbol + "|" + chart)
+          if cached and cached.get("candles"):
+              return web.json_response(cached)
+@@ -2942,7 +2990,7 @@
+          return web.json_response({"ok": False, "message": "Still reading MetaTrader."}, status=503)
+      try:
+          payload = await asyncio.to_thread(_payload, symbol, chart, host, scan)
+-@@ -4657,6 +6408,7 @@
++@@ -4657,6 +6369,7 @@
+      if not scan and payload.get("candles"):
+          _LAST[symbol + "|" + chart] = payload
+          _VIEW[symbol] = payload
+@@ -2950,7 +2998,7 @@
+      try:
+          from zeus3.v19.telegram_alert import announce, start
+  
+-@@ -4695,10 +6447,38 @@
++@@ -4695,10 +6408,38 @@
+          return web.json_response({"ok": False, "message": "bad json"}, status=400)
+      try:
+          research = mark_taken(body if isinstance(body, dict) else {})
+@@ -2989,7 +3037,7 @@
+  _AUTO_HOST: Any = None
+  _AUTO_THREAD: threading.Thread | None = None
+  _AUTO_GUARD = threading.Lock()
+-@@ -4795,22 +6575,1154 @@
++@@ -4795,22 +6536,1135 @@
+      return False
+  
+  
+@@ -3080,11 +3128,12 @@
+ +    want = "BUY" if side == "BUY" else "SELL"
+ +    for row in _positions(host, symbol):
+ +        if row.get("working") != "limit" or want not in str(row.get("side") or ""):
+-+            continue
++             continue
++-        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
+ +        price = _switch_float(row.get("price_open"))
+ +        if price is None:
+              continue
+--        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
++-        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
+ +        if abs(price - entry) <= max(abs(entry) * 1e-5, 0.02):
+ +            return int(row.get("ticket") or 0)
+ +    return 0
+@@ -3095,8 +3144,7 @@
+ +    pad = max(float(spread or 0.0), abs(entry) * 1e-5, 1e-6)
+ +    for job in jobs:
+ +        if job.get("symbol") != symbol:
+-             continue
+--        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
+++            continue
+ +        price = _switch_float(job.get("entry"))
+ +        if price is not None and abs(price - entry) <= pad:
+ +            return True
+@@ -3266,29 +3314,10 @@
+ +    target: float,
+ +    risk_pct: float,
+ +) -> tuple[int | None, float | None]:
+++    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
+ +    label = LABELS.get(symbol, symbol)
+-+    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
+-+    try:
+-+        result = host.runtime.execute_owner_order_clean(
+-+            symbol=str(payload.get("broker") or symbol),
+-+            timeframe=Timeframe.M1,
+-+            order_type=order_type,
+-+            requested_entry=entry,
+-+            stop=float(stop),
+-+            targets=(float(target),),
+-+            target_specs=(),
+-+            requested_risk_pct=float(risk_pct),
+-+            horizon_lane="INTRADAY",
+-+            owner_note="SIGNALS PAGE " + chart,
+-+        )
+-+    except Exception as exc:
+-+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
+-+        return None, None
+-+    if not isinstance(result, dict) or not result.get("submitted"):
+-+        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
+-+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
+-+        return None, None
+-+    return _switch_ticket(result), _switch_lot(result)
+++    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
+++    return None, None
+ +
+ +
+ +def _switch_cancel(host: Any, ticket: int) -> bool:
+@@ -3396,7 +3425,8 @@
+ +        elif side.startswith("SELL"):
+ +            side = "SELL"
+ +        else:
+-+            continue
++             continue
++-        return row
+ +        jobs.append({
+ +            "symbol": symbol,
+ +            "chart": chart,
+@@ -3756,8 +3786,7 @@
+ +        try:
+ +            found = int(pos.get("ticket") or 0)
+ +        except (TypeError, ValueError):
+-             continue
+--        return row
+++            continue
+ +        if found == int(ticket) and str(pos.get("working") or "") == "limit":
+ +            return True
+ +    return False
+@@ -4153,7 +4182,7 @@
+      return None
+  
+  
+-@@ -4843,7 +7755,8 @@
++@@ -4843,7 +7697,8 @@
+              continue
+          remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
+          open_risk += float(remembered.get("risk_usd") or risk_usd)
+@@ -4163,7 +4192,40 @@
+      if not chosen_symbols:
+          _auto_say(cfg, "Auto is on. No symbol is selected.")
+          return
+-@@ -4905,22 +7818,72 @@
++@@ -4900,27 +7755,105 @@
++         open_risk += risk_usd
++         placed = True
++         _auto_say(cfg, "SENT " + symbol + " " + str(row.get("chart")) + " " + str(row.get("side")) + " risk " + format(risk_usd, ".0f"))
+++        if isinstance(result, dict) and result.get("submitted"):
+++            try:
+++                from zeus3.v19.signals_engine import note_placed
+++
+++                targets = list(row.get("targets") or [])
+++                if not targets:
+++                    targets = [target]
+++                note_placed({
+++                    "who": "machine",
+++                    "auto": True,
+++                    "symbol": symbol,
+++                    "chart": row.get("chart"),
+++                    "side": row.get("side"),
+++                    "reason": row.get("reason") or row.get("chart"),
+++                    "entry": row.get("entry"),
+++                    "stop": row.get("stop"),
+++                    "original_stop": row.get("original_stop") if row.get("original_stop") is not None else row.get("stop"),
+++                    "target": target,
+++                    "targets": targets,
+++                    "market": row.get("market") or "",
+++                    "time": row.get("time") or "",
+++                    "ticket": _switch_ticket(result),
+++                    "lot": _switch_lot(result),
+++                    "order": "MARKET",
+++                    "note": "ZEUS AUTO",
+++                })
+++            except Exception as exc:
+++                _auto_say(cfg, symbol + " order is on. " + str(exc))
++         break
++     if not placed and len(cfg.get("log") or []) == said:
+          _auto_say(cfg, "Looking. Nothing new to send.")
+  
+  
+@@ -4244,7 +4306,7 @@
+  
+  
+  def _auto_view(host: Any) -> dict[str, Any]:
+-@@ -5157,7 +8120,9 @@
++@@ -5157,7 +8090,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4254,7 +4316,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5248,7 +8213,9 @@
++@@ -5248,7 +8183,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4264,7 +4326,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5299,7 +8266,9 @@
++@@ -5299,7 +8236,9 @@
+  <header>
+    <span class="brand">ZEUS</span>
+    <a href="/v19/private">Private</a>
+@@ -4274,7 +4336,7 @@
+    <a href="/v19/ftmo">FTMO</a>
+  </header>
+  <main>
+-@@ -5355,7 +8324,7 @@
++@@ -5355,7 +8294,7 @@
+    const acct=state.account||{};
+    document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
+    const rows=state.positions||[];
+@@ -4283,7 +4345,7 @@
+    document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
+  }
+  async function save(armed){
+-@@ -5526,6 +8495,25 @@
++@@ -5526,6 +8465,25 @@
+      return None, None
+  
+  
+@@ -4309,7 +4371,7 @@
+  def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
+      """Close, break even, and the target go through the account that is logged in."""
+      mt5 = _execution_mt5(host)
+-@@ -5599,9 +8587,13 @@
++@@ -5599,9 +8557,13 @@
+              except (TypeError, ValueError):
+                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+              step = float(getattr(info, "volume_step", 0) or 0)
+@@ -4324,7 +4386,7 @@
+          point = float(getattr(info, "point", 0) or 0)
+          spread_points = int(round((ask - bid) / point)) if point > 0 else 0
+          request = {
+-@@ -5698,13 +8690,19 @@
++@@ -5698,13 +8660,19 @@
+              except (TypeError, ValueError):
+                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
+              step = 0.01
+@@ -4346,7 +4408,7 @@
+              if lot > volume:
+                  lot = volume
+          request = {
+-@@ -5749,6 +8747,49 @@
++@@ -5749,6 +8717,49 @@
+  
+  def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
+      """Close, partial, and stop edits go out on the account that is logged in."""
+@@ -4396,7 +4458,7 @@
+      live = _manage_live(host, ticket, action, partial, stop, targets)
+      if live is not None:
+          return live
+-@@ -5931,7 +8972,16 @@
++@@ -5931,7 +8942,16 @@
+      comment = str(getattr(result, "comment", "") or "")
+      if ret not in done:
+          return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
+@@ -4414,7 +4476,7 @@
+  
+  
+  async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
+-@@ -5972,6 +9022,9 @@
++@@ -5972,6 +8992,9 @@
+                  "entry": None,
+                  "stop": None,
+                  "target": None,
+diff --git a/zeus_stage0/src/zeus3/v19/manager_book.py b/zeus_stage0/src/zeus3/v19/manager_book.py
+old mode 100644
+new mode 100755
+index 2b2f75f..77cbba0
+--- a/zeus_stage0/src/zeus3/v19/manager_book.py
++++ b/zeus_stage0/src/zeus3/v19/manager_book.py
+@@ -33,7 +33,7 @@ FLOW = Path("manager_flow.json")
+ STATS = Path("manager_flow_stats.json")
+ OUTCOMES = Path("manager_outcomes.json")
+ OUTCOME_LOG = Path("manager_outcomes.jsonl")
+-VERSION = "2026.12.31-stage1"
++VERSION = "2026.12.31-stage2"
+ TREND_SOURCE = "M15"
+ MANAGER_MODE = "shadow"
+ CONFIRM_SECONDS = 30
+diff --git a/zeus_stage0/src/zeus3/v19/native_auto_dispatcher.py b/zeus_stage0/src/zeus3/v19/native_auto_dispatcher.py
+new file mode 100755
+index 0000000..04b2025
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/native_auto_dispatcher.py
+@@ -0,0 +1,328 @@
++from __future__ import annotations
++
++import hashlib
++import json
++import math
++from typing import Any, Mapping
++
++from zeus3.contracts.market_data import Timeframe
++from zeus3.v19.world_brain_bridge import V19WorldBrainBridge
++
++
++STRATEGY_ID = "ZEUS3_JOURNEY_V1_1"
++ENTER_POSTURES = {"ENTER", "ENTER_NOW"}
++SUPPORTED_EVIDENCE = {"DIRECT", "SUPPORTED"}
++HORIZON_LANES = {"SCALP", "INTRADAY", "SWING"}
++
++
++def _price(value: Any) -> float | None:
++    raw = value
++    if isinstance(value, Mapping):
++        raw = value.get("price")
++    if raw in {None, ""}:
++        return None
++    try:
++        out = float(raw)
++    except (TypeError, ValueError):
++        return None
++    return out if math.isfinite(out) and out > 0 else None
++
++
++def _destinations(value: Any) -> tuple[float, ...]:
++    rows = value
++    if isinstance(value, Mapping):
++        rows = value.get("destinations") or value.get("targets") or ()
++    if not isinstance(rows, (list, tuple)):
++        return ()
++    out: list[float] = []
++    for row in rows:
++        price = _price(row)
++        if price is not None:
++            out.append(price)
++    return tuple(out)
++
++
++def _evidence_state(value: Any) -> tuple[str, float]:
++    if isinstance(value, Mapping):
++        state = str(
++            value.get("evidence_state")
++            or value.get("state")
++            or "UNKNOWN"
++        ).upper().strip()
++        raw_confidence = value.get("confidence")
++        try:
++            confidence = float(raw_confidence)
++        except (TypeError, ValueError):
++            confidence = 0.5
++    else:
++        state = str(value or "UNKNOWN").upper().strip()
++        confidence = 0.5
++    if not math.isfinite(confidence):
++        confidence = 0.0
++    return state, max(0.0, min(1.0, confidence))
++
++
++class V19NativeAutoDispatcher:
++    """Fail-closed World Brain -> promoted ZEUS native execution dispatcher.
++
++    This class does not infer trading logic and does not arm authority. It only
++    validates the external plugin handoff and, when every persisted promotion/
++    strategy/authority gate is already satisfied, calls the runtime's native
++    execution boundary.
++    """
++
++    def __init__(self, world_brain: V19WorldBrainBridge) -> None:
++        self.world_brain = world_brain
++        self._last: dict[str, Any] = {
++            "status": "BLOCKED",
++            "blockers": ["NATIVE_AUTO_NOT_EVALUATED"],
++            "broker_writes": 0,
++        }
++
++    @staticmethod
++    def _dispatch_key(
++        *,
++        plugin_version: str,
++        generated_at_utc: str,
++        symbol: str,
++        timeframe: str,
++        direction: str,
++        stop: float,
++        targets: tuple[float, ...],
++        horizon_lane: str = "INTRADAY",
++    ) -> str:
++        payload = {
++            "plugin_version": plugin_version,
++            "generated_at_utc": generated_at_utc,
++            "symbol": symbol,
++            "timeframe": timeframe,
++            "direction": direction,
++            "stop": stop,
++            "targets": list(targets),
++            "horizon_lane": horizon_lane,
++            "strategy_id": STRATEGY_ID,
++        }
++        raw = json.dumps(
++            payload,
++            sort_keys=True,
++            separators=(",", ":"),
++        )
++        return "WB-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
++
++    def evaluate(self, runtime: Any) -> dict[str, Any]:
++        world = self.world_brain.snapshot()
++        policy = runtime.execution_acceptance_policy.load()
++        physical = runtime.physical_execution_snapshot()
++        authority = dict(physical.get("authority") or {})
++        blockers: list[str] = []
++
++        if not policy.acceptance_armed:
++            blockers.append("V3_ACCEPTANCE_ARM_OFF")
++        if not policy.journey_auto_promoted:
++            blockers.append("V3_JOURNEY_AUTO_NOT_PROMOTED")
++        if not world.get("plugin_connected"):
++            blockers.append("WORLD_BRAIN_NOT_CONNECTED")
++        elif not world.get("fresh"):
++            blockers.append("WORLD_BRAIN_STALE")
++
++        outputs = dict(world.get("outputs") or {})
++        horizon_lane = str(outputs.get("horizon_lane") or "INTRADAY").upper().strip()
++        if horizon_lane not in HORIZON_LANES:
++            blockers.append("WORLD_BRAIN_HORIZON_INVALID")
++        if (
++            str(physical.get("environment") or "").upper() != "DEMO"
++            or not bool(physical.get("binding_matches_current_account"))
++        ):
++            blockers.append("V3_AUTO_DEMO_ACCOUNT_NOT_VERIFIED")
++        posture = str(outputs.get("entry_posture") or "").upper().strip()
++        if posture not in ENTER_POSTURES:
++            blockers.append(
++                "WORLD_BRAIN_ENTRY_POSTURE_NOT_ENTER"
++                if posture
++                else "WORLD_BRAIN_ENTRY_POSTURE_MISSING"
++            )
++
++        direction = str(
++            outputs.get("directional_thesis") or ""
++        ).upper().strip()
++        if direction not in {"BUY", "SELL"}:
++            blockers.append("WORLD_BRAIN_DIRECTION_INVALID")
++
++        evidence_state, confidence = _evidence_state(
++            outputs.get("confidence/evidence_state")
++        )
++        if evidence_state not in SUPPORTED_EVIDENCE:
++            blockers.append(
++                f"WORLD_BRAIN_EVIDENCE_NOT_SUPPORTED:{evidence_state}"
++            )
++
++        symbol = str(world.get("canonical_symbol") or "").upper().strip()
++        timeframe_raw = str(world.get("timeframe") or "").upper().strip()
++        if not symbol:
++            blockers.append("WORLD_BRAIN_SYMBOL_MISSING")
++        try:
++            timeframe = Timeframe(timeframe_raw)
++        except Exception:
++            timeframe = None
++            blockers.append("WORLD_BRAIN_TIMEFRAME_INVALID")
++
++        stop = _price(outputs.get("invalidation"))
++        if stop is None:
++            blockers.append("WORLD_BRAIN_INVALIDATION_PRICE_MISSING")
++        targets = _destinations(outputs.get("destination_map"))
++
++        # PR115 source reconciliation: the plugin and canonical state must
++        # contain the same immutable, source-identical proposal. The legacy
++        # read-only V0.6 research state cannot authorise an order.
++        decision_id = str(outputs.get("decision_id") or "").strip()
++        if len(decision_id) < 8:
++            blockers.append("WORLD_BRAIN_DECISION_ID_MISSING")
++        try:
++            canonical = runtime.world_brain.snapshot(symbol) if symbol else {}
++        except Exception:
++            canonical = {}
++        if str(canonical.get("data_status") or "") != "FRESH":
++            blockers.append("WORLD_BRAIN_CANONICAL_DATA_NOT_FRESH")
++        if str(canonical.get("execution_authority") or "") != "AUTO_ELIGIBLE":
++            blockers.append("WORLD_BRAIN_CANONICAL_NOT_AUTO_ELIGIBLE")
++        if canonical.get("research_flags"):
++            blockers.append("WORLD_BRAIN_CANONICAL_RESEARCH_ONLY")
++        if not decision_id or str(canonical.get("decision_id") or "") != decision_id:
++            blockers.append("WORLD_BRAIN_DECISION_ID_MISMATCH")
++        plan = canonical.get("auto_proposal")
++        if not isinstance(plan, Mapping):
++            blockers.append("WORLD_BRAIN_CANONICAL_PROPOSAL_MISSING")
++        elif (
++            str(plan.get("direction") or "").upper() != direction
++            or str(plan.get("symbol") or "").upper() != symbol
++            or str(plan.get("timeframe") or "").upper() != timeframe_raw
++            or str(plan.get("horizon_lane") or "").upper() != horizon_lane
++            or _price(plan.get("stop")) != stop
++            or _destinations(plan.get("targets")) != targets
++        ):
++            blockers.append("WORLD_BRAIN_CANONICAL_PROPOSAL_MISMATCH")
++
++        rule = None
++        if symbol:
++            rule = runtime.strategy_portfolio.rules().get(
++                f"{STRATEGY_ID}::{symbol}"
++            )
++        if rule is None:
++            blockers.append("V3_NATIVE_STRATEGY_RULE_MISSING")
++        elif rule.mode.value != "EXECUTE":
++            blockers.append(
++                f"V3_NATIVE_STRATEGY_NOT_EXECUTE:{rule.mode.value}"
++            )
++        else:
++            if not rule.enabled_timeframes:
++                blockers.append("V3_NATIVE_TIMEFRAME_SCOPE_NOT_EXPLICIT")
++            elif (
++                timeframe is not None
++                and timeframe.value not in set(rule.enabled_timeframes)
++            ):
++                blockers.append("V3_NATIVE_TIMEFRAME_NOT_ENABLED")
++            if not rule.enabled_horizons:
++                blockers.append("V3_NATIVE_HORIZON_SCOPE_NOT_EXPLICIT")
++            elif horizon_lane not in set(rule.enabled_horizons):
++                blockers.append("V3_NATIVE_HORIZON_NOT_ENABLED")
++
++        if not bool(authority.get("native_auto_effective")):
++            blockers.append("V3_NATIVE_AUTO_AUTHORITY_OFF")
++
++        generated = str(world.get("last_output_at_utc") or "")
++        plugin_version = str(world.get("plugin_version") or "")
++        dispatch_key = None
++        if (
++            symbol
++            and timeframe is not None
++            and direction in {"BUY", "SELL"}
++            and stop is not None
++            and generated
++            and horizon_lane in HORIZON_LANES
++        ):
++            dispatch_key = self._dispatch_key(
++                plugin_version=plugin_version,
++                generated_at_utc=generated,
++                symbol=symbol,
++                timeframe=timeframe.value,
++                direction=direction,
++                stop=stop,
++                targets=targets,
++                horizon_lane=horizon_lane,
++            )
++
++        return {
++            "status": "READY" if not blockers else "BLOCKED",
++            "blockers": list(dict.fromkeys(blockers)),
++            "strategy_id": STRATEGY_ID,
++            "symbol": symbol or None,
++            "timeframe": (
++                None if timeframe is None else timeframe.value
++            ),
++            "direction": direction or None,
++            "horizon_lane": horizon_lane,
++            "decision_id": decision_id or None,
++            "entry_posture": posture or None,
++            "evidence_state": evidence_state,
++            "confidence": confidence,
++            "stop": stop,
++            "targets": list(targets),
++            "dispatch_key": dispatch_key,
++            "world_brain": {
++                "status": world.get("status"),
++                "plugin_version": world.get("plugin_version"),
++                "last_output_at_utc": world.get("last_output_at_utc"),
++                "fresh": world.get("fresh"),
++            },
++            "strategy_rule": (
++                None
++                if rule is None
++                else {
++                    "mode": rule.mode.value,
++                    "enabled_horizons": list(rule.enabled_horizons),
++                    "enabled_timeframes": list(rule.enabled_timeframes),
++                }
++            ),
++            "journey_auto_promoted": bool(
++                policy.journey_auto_promoted
++            ),
++            "journey_live_auto_promoted": bool(
++                getattr(policy, "journey_live_auto_promoted", False)
++            ),
++            "native_auto_authority_effective": bool(
++                authority.get("native_auto_effective")
++            ),
++            "broker_writes": 0,
++        }
++
++    def tick(self, runtime: Any) -> dict[str, Any]:
++        """Advice only. Acceptance can be armed. This path does not call the broker."""
++        evaluated = self.evaluate(runtime)
++        if evaluated["status"] != "READY":
++            self._last = evaluated
++            return dict(evaluated)
++        advice = {
++            **evaluated,
++            "status": "ADVICE",
++            "advice": "Native auto does not send. Only the desk auto sends. Nothing was sent.",
++            "broker_writes": 0,
++        }
++        self._last = advice
++        return dict(advice)
++
++    def snapshot(self, runtime: Any) -> dict[str, Any]:
++        current = self.evaluate(runtime)
++        return {
++            **current,
++            "last_tick": dict(self._last),
++            "authority": "PROMOTION_AND_RISK_GATED_NATIVE_AUTO",
++            "broker_writes": 0,
++        }
++
++
++__all__ = [
++    "ENTER_POSTURES",
++    "STRATEGY_ID",
++    "SUPPORTED_EVIDENCE",
++    "V19NativeAutoDispatcher",
++]
+diff --git a/zeus_stage0/src/zeus3/v19/signals_engine.py b/zeus_stage0/src/zeus3/v19/signals_engine.py
+old mode 100644
+new mode 100755
+index 0549360..69b1fc9
+--- a/zeus_stage0/src/zeus3/v19/signals_engine.py
++++ b/zeus_stage0/src/zeus3/v19/signals_engine.py
+@@ -7306,6 +7306,7 @@ def note_placed(row: dict[str, Any]) -> None:
+         "delta_5s": row.get("delta_5s"),
+         "delta_60s": row.get("delta_60s"),
+         "note": note,
++        "auto": row.get("auto") is True,
+     }
+     try:
+         from zeus3.v19.desk_rules import trade_context
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+old mode 100644
+new mode 100755
+index 5c9c72d..a57ca53
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -6049,7 +6049,7 @@ _SCALP_LOCK = threading.Lock()
+ 
+ 
+ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
+-    """The selected symbol only. One fresh scalp at 1.5R inside the stop band. Nothing else."""
++    """The selected symbol only. A fresh scalp is advice. It does not send."""
+     if not scalp_enabled() or not isinstance(payload, dict):
+         return
+     symbol = str(payload.get("symbol") or "")
+@@ -6058,7 +6058,6 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
+     for name in PAIRS:
+         if _positions(host, name):
+             return
+-    broker = str(payload.get("broker") or symbol)
+     row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
+     if row is None or not row.get("button") or not row.get("tradeable"):
+         return
+@@ -6104,50 +6103,12 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
+             return
+         _SCALP_SENT.add(key)
+     try:
+-        result = host.runtime.execute_owner_order_clean(
+-            symbol=broker,
+-            timeframe=Timeframe.M1,
+-            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
+-            requested_entry=None,
+-            stop=stop,
+-            targets=(target,),
+-            target_specs=(),
+-            requested_risk_pct=float(typed),
+-            horizon_lane="INTRADAY",
+-            owner_note="ZEUS SCALP AUTO",
+-        )
+-    except Exception:
+-        with _SCALP_LOCK:
+-            _SCALP_SENT.discard(key)
+-        return
+-    if not isinstance(result, dict) or not result.get("submitted"):
+-        with _SCALP_LOCK:
+-            _SCALP_SENT.discard(key)
+-        return
+-    try:
+-        from zeus3.v19.signals_engine import note_placed
+-
+-        note_placed({
+-            "who": "machine",
+-            "symbol": symbol,
+-            "chart": "SCALP",
+-            "side": side,
+-            "reason": row.get("reason"),
+-            "entry": entry,
+-            "stop": stop,
+-            "original_stop": stop,
+-            "target": target,
+-            "targets": row.get("targets") or [target],
+-            "market": row.get("market") or "",
+-            "time": row.get("time") or "",
+-            "ticket": _switch_ticket(result) if isinstance(result, dict) else None,
+-            "lot": _switch_lot(result) if isinstance(result, dict) else None,
+-            "order": "MARKET",
+-            "owner": "manager",
+-            "note": "ZEUS SCALP AUTO",
+-        })
++        cfg = _auto_load()
++        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
++        _auto_store(cfg)
+     except Exception:
+         pass
++    return
+ 
+ 
+ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
+@@ -6841,29 +6802,10 @@ def _switch_send(
+     target: float,
+     risk_pct: float,
+ ) -> tuple[int | None, float | None]:
++    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
+     label = LABELS.get(symbol, symbol)
+-    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
+-    try:
+-        result = host.runtime.execute_owner_order_clean(
+-            symbol=str(payload.get("broker") or symbol),
+-            timeframe=Timeframe.M1,
+-            order_type=order_type,
+-            requested_entry=entry,
+-            stop=float(stop),
+-            targets=(float(target),),
+-            target_specs=(),
+-            requested_risk_pct=float(risk_pct),
+-            horizon_lane="INTRADAY",
+-            owner_note="SIGNALS PAGE " + chart,
+-        )
+-    except Exception as exc:
+-        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
+-        return None, None
+-    if not isinstance(result, dict) or not result.get("submitted"):
+-        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
+-        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
+-        return None, None
+-    return _switch_ticket(result), _switch_lot(result)
++    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
++    return None, None
+ 
+ 
+ def _switch_cancel(host: Any, ticket: int) -> bool:
+@@ -7813,6 +7755,34 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
+         open_risk += risk_usd
+         placed = True
+         _auto_say(cfg, "SENT " + symbol + " " + str(row.get("chart")) + " " + str(row.get("side")) + " risk " + format(risk_usd, ".0f"))
++        if isinstance(result, dict) and result.get("submitted"):
++            try:
++                from zeus3.v19.signals_engine import note_placed
++
++                targets = list(row.get("targets") or [])
++                if not targets:
++                    targets = [target]
++                note_placed({
++                    "who": "machine",
++                    "auto": True,
++                    "symbol": symbol,
++                    "chart": row.get("chart"),
++                    "side": row.get("side"),
++                    "reason": row.get("reason") or row.get("chart"),
++                    "entry": row.get("entry"),
++                    "stop": row.get("stop"),
++                    "original_stop": row.get("original_stop") if row.get("original_stop") is not None else row.get("stop"),
++                    "target": target,
++                    "targets": targets,
++                    "market": row.get("market") or "",
++                    "time": row.get("time") or "",
++                    "ticket": _switch_ticket(result),
++                    "lot": _switch_lot(result),
++                    "order": "MARKET",
++                    "note": "ZEUS AUTO",
++                })
++            except Exception as exc:
++                _auto_say(cfg, symbol + " order is on. " + str(exc))
+         break
+     if not placed and len(cfg.get("log") or []) == said:
+         _auto_say(cfg, "Looking. Nothing new to send.")
+diff --git a/zeus_stage0/src/zeus3/v19/telegram_alert.py b/zeus_stage0/src/zeus3/v19/telegram_alert.py
+new file mode 100755
+index 0000000..29564c4
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/telegram_alert.py
+@@ -0,0 +1,1522 @@
++"""Send a ready Zeus trade to Telegram, and place it only after CONFIRM.
++
++The bot token stays in telegram.txt next to this install. A coming-into line is not a message.
++"""
++
++from __future__ import annotations
++
++import json
++import re
++import struct
++import threading
++import urllib.request
++import zlib
++from contextlib import contextmanager
++from pathlib import Path
++from secrets import token_hex
++from time import monotonic, time
++from typing import Any
++
++_LOCK = threading.Lock()
++_STARTED = False
++_HOST: Any = None
++_OFFSET = 0
++_SENT: dict[str, float] = {}
++_OFFERS: dict[str, dict[str, Any]] = {}
++_REPLIES: dict[int, str] = {}
++_FOCUS = ""
++_LABELS = {
++    "XAUUSD": "GOLD",
++    "XAGUSD": "SILVER",
++    "NAS100": "NASDAQ",
++    "BTCUSD": "BITCOIN",
++    "EURUSD": "EURO",
++    "USDJPY": "USDJPY",
++    "WTI": "OIL",
++    "NG-C": "GAS",
++    "GER40": "DAX",
++}
++
++
++def _file() -> Path:
++    return Path.cwd() / "telegram.txt"
++
++
++def _read() -> tuple[str, str, float, bool, bool]:
++    path = _file()
++    if not path.is_file():
++        return "", "", 2.0, False, False
++    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
++    token = lines[0] if lines else ""
++    chat = lines[1] if len(lines) > 1 else ""
++    risk = 2.0
++    if len(lines) > 2:
++        try:
++            risk = float(lines[2])
++        except ValueError:
++            risk = 2.0
++    if not 0 < risk:
++        risk = 2.0
++    auto = len(lines) > 3 and lines[3].lower() == "on"
++    ice = len(lines) > 4 and lines[4].lower() == "on"
++    return token, chat, risk, auto, ice
++
++
++def ice_enabled() -> bool:
++    return _read()[4]
++
++
++def set_ice(on: bool) -> None:
++    token, chat, risk, auto, _ice = _read()
++    _write(token, chat, risk, auto, bool(on))
++
++
++def _cash_amount() -> float:
++    path = _file()
++    if not path.is_file():
++        return 0.0
++    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
++    if len(lines) < 6 or not lines[5]:
++        return 0.0
++    try:
++        value = float(lines[5].lstrip("$"))
++    except ValueError:
++        return 0.0
++    return value if value > 0 else 0.0
++
++
++def _group() -> str:
++    """The friends' group. The private chat on line 2 is left alone."""
++    path = _file()
++    if not path.is_file():
++        return ""
++    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
++    private = lines[1] if len(lines) > 1 else ""
++    for index in (6, 5):
++        if len(lines) <= index:
++            continue
++        group = lines[index]
++        if group.startswith("-") and group != private:
++            return group
++    return ""
++
++
++def _write(token: str, chat: str, risk: float, auto: bool, ice: bool = False, cash: float | None = None) -> None:
++    if cash is None:
++        cash = _cash_amount()
++    amount = float(cash) if cash and float(cash) > 0 else 0.0
++    group = _group()
++    text = f"{token}\n{chat}\n{risk}\n{'on' if auto else 'off'}\n{'on' if ice else 'off'}\n{amount:g}\n"
++    if group:
++        text += f"{group}\n"
++    _file().write_text(text, encoding="utf-8")
++
++
++def _api(token: str, method: str, payload: dict[str, Any]) -> dict[str, Any]:
++    body = json.dumps(payload).encode("utf-8")
++    request = urllib.request.Request(
++        f"https://api.telegram.org/bot{token}/{method}",
++        data=body,
++        headers={"content-type": "application/json"},
++    )
++    with urllib.request.urlopen(request, timeout=30) as response:
++        data = json.loads(response.read().decode("utf-8"))
++    return data if isinstance(data, dict) else {}
++
++
++def _send(
++    token: str,
++    chat: str,
++    text: str,
++    buttons: list[tuple[str, str]] | None = None,
++    *,
++    one_row: bool = False,
++    reply: bool = False,
++    photo: bytes | None = None,
++    protect: bool = False,
++) -> int | None:
++    if photo:
++        try:
++            return _send_photo(token, chat, photo, text, buttons, one_row=one_row, protect=protect)
++        except Exception:
++            pass
++    payload: dict[str, Any] = {"chat_id": chat, "text": text[:4000]}
++    if protect:
++        payload["protect_content"] = True
++    if buttons:
++        cells = [{"text": label, "callback_data": data} for label, data in buttons]
++        rows = [cells] if one_row else [[cell] for cell in cells]
++        payload["reply_markup"] = {"inline_keyboard": rows}
++    elif reply:
++        payload["reply_markup"] = {
++            "force_reply": True,
++            "selective": True,
++            "input_field_placeholder": "risk 1, tp 63400, sl 64600",
++        }
++    data = _api(token, "sendMessage", payload)
++    try:
++        return int(data["result"]["message_id"])
++    except (KeyError, TypeError, ValueError):
++        return None
++
++
++def _send_photo(
++    token: str,
++    chat: str,
++    photo: bytes,
++    caption: str,
++    buttons: list[tuple[str, str]] | None,
++    *,
++    one_row: bool,
++    protect: bool = False,
++) -> int | None:
++    fields = {"chat_id": chat, "caption": caption[:1024]}
++    if protect:
++        fields["protect_content"] = "true"
++    if buttons:
++        cells = [{"text": label, "callback_data": data} for label, data in buttons]
++        rows = [cells] if one_row else [[cell] for cell in cells]
++        fields["reply_markup"] = json.dumps({"inline_keyboard": rows})
++    boundary = "----ZeusShot"
++    body = bytearray()
++    for key, value in fields.items():
++        body.extend(
++            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode()
++        )
++    body.extend(
++        f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"chart.png\"\r\nContent-Type: image/png\r\n\r\n".encode()
++    )
++    body.extend(photo)
++    body.extend(f"\r\n--{boundary}--\r\n".encode())
++    request = urllib.request.Request(
++        f"https://api.telegram.org/bot{token}/sendPhoto",
++        data=bytes(body),
++        headers={"content-type": f"multipart/form-data; boundary={boundary}"},
++    )
++    with urllib.request.urlopen(request, timeout=30) as response:
++        data = json.loads(response.read().decode("utf-8"))
++    try:
++        return int(data["result"]["message_id"])
++    except (KeyError, TypeError, ValueError):
++        return None
++
++
++def _share(token: str, text: str, photo: bytes | None) -> None:
++    """The same signal, with no button, in the friends' group."""
++    group = _group()
++    if not group:
++        return
++    shown = text.replace(
++        "\nTap EDIT. It shows the risk, target, and stop. Reply with only the line you want to change.",
++        "",
++    )
++    try:
++        _send(token, group, shown, photo=photo, protect=True)
++    except Exception:
++        return
++
++
++_FONT = {
++    " ": (0, 0, 0, 0, 0, 0, 0),
++    "-": (0, 0, 0, 31, 0, 0, 0),
++    ".": (0, 0, 0, 0, 0, 12, 12),
++    "0": (14, 17, 19, 21, 25, 17, 14),
++    "1": (4, 12, 4, 4, 4, 4, 14),
++    "2": (14, 17, 1, 6, 8, 16, 31),
++    "3": (14, 17, 1, 6, 1, 17, 14),
++    "4": (2, 6, 10, 18, 31, 2, 2),
++    "5": (31, 16, 30, 1, 1, 17, 14),
++    "6": (14, 16, 16, 30, 17, 17, 14),
++    "7": (31, 1, 2, 4, 8, 8, 8),
++    "8": (14, 17, 17, 14, 17, 17, 14),
++    "9": (14, 17, 17, 15, 1, 1, 14),
++    "A": (14, 17, 17, 31, 17, 17, 17),
++    "B": (30, 17, 17, 30, 17, 17, 30),
++    "C": (14, 17, 16, 16, 16, 17, 14),
++    "D": (30, 17, 17, 17, 17, 17, 30),
++    "E": (31, 16, 16, 30, 16, 16, 31),
++    "F": (31, 16, 16, 30, 16, 16, 16),
++    "G": (14, 17, 16, 23, 17, 17, 14),
++    "H": (17, 17, 17, 31, 17, 17, 17),
++    "I": (14, 4, 4, 4, 4, 4, 14),
++    "J": (7, 2, 2, 2, 2, 18, 12),
++    "K": (17, 18, 20, 24, 20, 18, 17),
++    "L": (16, 16, 16, 16, 16, 16, 31),
++    "M": (17, 27, 21, 21, 17, 17, 17),
++    "N": (17, 25, 21, 19, 17, 17, 17),
++    "O": (14, 17, 17, 17, 17, 17, 14),
++    "P": (30, 17, 17, 30, 16, 16, 16),
++    "Q": (14, 17, 17, 17, 21, 18, 13),
++    "R": (30, 17, 17, 30, 20, 18, 17),
++    "S": (14, 17, 16, 14, 1, 17, 14),
++    "T": (31, 4, 4, 4, 4, 4, 4),
++    "U": (17, 17, 17, 17, 17, 17, 14),
++    "V": (17, 17, 17, 17, 10, 10, 4),
++    "W": (17, 17, 17, 21, 21, 27, 17),
++    "X": (17, 17, 10, 4, 10, 17, 17),
++    "Y": (17, 17, 10, 4, 4, 4, 4),
++    "Z": (31, 1, 2, 4, 8, 16, 31),
++}
++
++
++def _png(width: int, height: int, rgb: bytearray) -> bytes:
++    def chunk(tag: bytes, data: bytes) -> bytes:
++        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
++
++    raw = bytearray()
++    stride = width * 3
++    for y in range(height):
++        raw.append(0)
++        raw.extend(rgb[y * stride:(y + 1) * stride])
++    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
++    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
++
++
++def _dot(rgb: bytearray, width: int, height: int, x: int, y: int, color: tuple[int, int, int]) -> None:
++    if 0 <= x < width and 0 <= y < height:
++        i = (y * width + x) * 3
++        rgb[i:i + 3] = bytes(color)
++
++
++def _text(rgb: bytearray, width: int, height: int, x: int, y: int, text: str, color: tuple[int, int, int]) -> None:
++    for ch in text.upper():
++        glyph = _FONT.get(ch, _FONT[" "])
++        for row, bits in enumerate(glyph):
++            for col in range(5):
++                if bits & (1 << (4 - col)):
++                    for dy in (0, 1):
++                        for dx in (0, 1):
++                            _dot(rgb, width, height, x + col * 2 + dx, y + row * 2 + dy, color)
++        x += 12
++
++
++def _price_text(price: float) -> str:
++    size = abs(price)
++    digits = 2 if size >= 100 else 3 if size >= 10 else 5
++    return f"{price:.{digits}f}"
++
++
++def chart_png(candles: list[dict[str, Any]], title: str, side: str, entry: float, stop: float, targets: list[float]) -> bytes | None:
++    """One phone-sized chart. Candles, the entry, the stop, and the targets."""
++    bars = []
++    for bar in candles[-70:]:
++        if not isinstance(bar, dict):
++            continue
++        try:
++            bars.append((float(bar.get("o", bar.get("open"))), float(bar.get("h", bar.get("high"))), float(bar.get("l", bar.get("low"))), float(bar.get("c", bar.get("close")))))
++        except (TypeError, ValueError):
++            continue
++    if len(bars) < 8:
++        return None
++    marks = [entry, stop, *[float(price) for price in targets if price is not None]]
++    lows = [bar[2] for bar in bars] + marks
++    highs = [bar[1] for bar in bars] + marks
++    low = min(lows)
++    high = max(highs)
++    if not high > low:
++        return None
++    pad = (high - low) * 0.06
++    low -= pad
++    high += pad
++    width, height = 960, 540
++    rgb = bytearray(b"\x0e\x16\x20" * (width * height))
++    left, right, top, bottom = 24, 820, 46, 500
++    span = high - low
++
++    def y_of(price: float) -> int:
++        return top + int((high - price) / span * (bottom - top))
++
++    grid = (28, 42, 58)
++    for step in range(5):
++        y = top + int((bottom - top) * step / 4)
++        for x in range(left, right):
++            _dot(rgb, width, height, x, y, grid)
++    slot = (right - left) / len(bars)
++    up = (92, 204, 148)
++    down = (214, 96, 104)
++    for index, (open_, high_, low_, close) in enumerate(bars):
++        x = left + int(index * slot + slot / 2)
++        color = up if close >= open_ else down
++        y1, y2 = y_of(high_), y_of(low_)
++        for y in range(min(y1, y2), max(y1, y2) + 1):
++            _dot(rgb, width, height, x, y, color)
++        body_top = y_of(max(open_, close))
++        body_bot = y_of(min(open_, close))
++        if body_bot - body_top < 1:
++            body_bot = body_top + 1
++        half = max(1, int(slot * 0.32))
++        for y in range(body_top, body_bot + 1):
++            for dx in range(-half, half + 1):
++                _dot(rgb, width, height, x + dx, y, color)
++    ink = (236, 232, 214)
++    lines = [(entry, "ENTRY", (232, 196, 96)), (stop, "STOP", (214, 96, 104))]
++    for index, price in enumerate(targets[:4]):
++        try:
++            lines.append((float(price), f"T{index + 1}", (120, 186, 230)))
++        except (TypeError, ValueError):
++            continue
++    used = []
++    for price, name, color in lines:
++        y = y_of(price)
++        for x in range(left, right):
++            if x % 4 < 3:
++                _dot(rgb, width, height, x, y, color)
++        label_y = y - 8
++        for taken in used:
++            if abs(label_y - taken) < 16:
++                label_y = taken + 16
++        used.append(label_y)
++        _text(rgb, width, height, right + 12, max(8, min(label_y, height - 20)), f"{name} {_price_text(price)}", color)
++    tone = up if side == "BUY" else down
++    _text(rgb, width, height, 24, 12, title[:42], tone if side in {"BUY", "SELL"} else ink)
++    return _png(width, height, rgb)
++
++
++def _candles_for(payload: dict[str, Any], chart: str) -> list[dict[str, Any]]:
++    shots = payload.get("shots") if isinstance(payload.get("shots"), dict) else {}
++    order = ("H1", "H4", "M15", "M5", "M1") if chart in {"SWING", "INTERDAY"} else ("M5", "M15", "M1", "H1", "H4")
++    for name in order:
++        candles = shots.get(name) or []
++        if isinstance(candles, list) and len(candles) >= 8:
++            return candles
++    for candles in shots.values():
++        if isinstance(candles, list) and len(candles) >= 8:
++            return candles
++    return []
++
++
++def _picture(payload: dict[str, Any], label: str, chart: str, row: dict[str, Any], target: Any, targets: list[Any]) -> bytes | None:
++    try:
++        candles = _candles_for(payload, chart)
++        prices = [float(price) for price in targets if price is not None] or [float(target)]
++        return chart_png(
++            candles,
++            f"{label} {chart} {row.get('side')}",
++            str(row.get("side")),
++            float(row["entry"]),
++            float(row["stop"]),
++            prices,
++        )
++    except Exception:
++        return None
++
++
++def _order_percent(offer: dict[str, Any]) -> float | None:
++    """A dollar risk becomes the percent of the live equity. The broker still sizes the lot from that percent."""
++    cash = float(offer.get("cash") or 0)
++    if cash <= 0:
++        return float(offer["risk"])
++    account = getattr(_truth(), "account", None)
++    equity = getattr(account, "equity", None) if account is not None else None
++    if not isinstance(equity, (int, float)) or isinstance(equity, bool) or float(equity) <= 0:
++        equity = getattr(account, "balance", None) if account is not None else None
++    if not isinstance(equity, (int, float)) or isinstance(equity, bool) or float(equity) <= 0:
++        return None
++    return cash / float(equity) * 100.0
++
++
++def _account_value(account: Any) -> float:
++    if not isinstance(account, dict):
++        return 0.0
++    raw = account.get("equity") if account.get("equity") not in (None, 0) else account.get("balance")
++    try:
++        return float(raw or 0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def _risk_line(risk: float, cash: float, account: Any) -> str:
++    """Risk $200 / 2% of $10,000. The account total is not printed on its own."""
++    balance = _account_value(account)
++    if cash > 0 and balance > 0:
++        percent = f"{cash / balance * 100:.2f}".rstrip("0").rstrip(".")
++        return f"Risk ${cash:,.0f} / {percent}% of ${balance:,.0f}"
++    if cash > 0:
++        return f"Risk ${cash:,.0f}"
++    if risk > 0 and balance > 0:
++        percent = f"{risk:g}"
++        return f"Risk ${balance * risk / 100:,.0f} / {percent}% of ${balance:,.0f}"
++    return f"Risk {risk:g}%"
++
++
++def _money(row: dict[str, Any], account: Any, risk: float, cash: float = 0.0) -> str:
++    """Each target in R, and the profit at that R. A typed dollar risk does not wait for the balance."""
++    entry = row.get("entry")
++    stop = row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop")
++    if entry is None or stop is None:
++        return ""
++    try:
++        risk_dist = abs(float(entry) - float(stop))
++    except (TypeError, ValueError):
++        return ""
++    targets = row.get("targets") if isinstance(row.get("targets"), list) else []
++    if not targets and row.get("target") is not None:
++        targets = [row.get("target")]
++    if risk_dist <= 0 or not targets:
++        return ""
++    balance = _account_value(account)
++    dollar = cash if cash > 0 else (balance * risk / 100.0 if risk > 0 and balance > 0 else 0.0)
++    bits = []
++    for index, price in enumerate(targets, 1):
++        try:
++            reward = abs(float(price) - float(entry))
++            shown = float(price)
++        except (TypeError, ValueError):
++            continue
++        mult = round(reward / risk_dist, 2)
++        profit = f"  profit ${round(dollar * mult):,}" if dollar > 0 else ""
++        bits.append(f"T{index} {shown}  {mult:.2f}R{profit}")
++    return "\n".join(bits)
++
++
++def _truth() -> Any:
++    host = _HOST
++    if host is None:
++        return None
++    try:
++        return host.runtime.core.broker_truth.get(host.runtime.worker.profile_id)
++    except Exception:
++        return None
++
++
++def _balance_text() -> str:
++    account = getattr(_truth(), "account", None)
++    if account is None:
++        return ""
++    bits = []
++    balance = getattr(account, "balance", None)
++    equity = getattr(account, "equity", None)
++    if balance is not None:
++        bits.append(f"Balance {balance}")
++    if equity is not None:
++        bits.append(f"Equity {equity}")
++    return " · ".join(bits)
++
++
++def _rows(symbol: str = "") -> list[dict[str, Any]]:
++    truth = _truth()
++    if truth is None:
++        return []
++    try:
++        from zeus3.v19.signals_page import PAIRS, _same_pair
++    except Exception:
++        return []
++    found = []
++    for row in getattr(truth, "positions", ()) or ():
++        broker = str(getattr(row, "broker_symbol", "") or "")
++        matched = next((name for name in PAIRS if _same_pair(name, broker)), "")
++        if symbol and matched != symbol:
++            continue
++        if not symbol and not matched:
++            continue
++        try:
++            profit = f"{float(getattr(row, 'profit', None)):.2f}"
++        except (TypeError, ValueError):
++            profit = "—"
++        found.append(
++            {
++                "label": _LABELS.get(matched, matched or broker),
++                "broker": broker or matched,
++                "side": "BUY" if int(getattr(row, "type_code", 1)) == 0 else "SELL",
++                "volume": getattr(row, "volume", None),
++                "price_open": getattr(row, "price_open", None),
++                "stop": getattr(row, "stop_loss", None),
++                "target": getattr(row, "take_profit", None),
++                "profit": profit,
++            }
++        )
++    return found
++
++
++def _position_text(symbol: str = "", side: str = "") -> str:
++    rows = _rows(symbol)
++    if side:
++        same = [row for row in rows if row["side"] == side]
++        if same:
++            rows = same
++    return "\n".join(
++        f"{row['broker']}  {row['side']} {row['volume']} @ {row['price_open']}  P/L {row['profit']}  SL {row['stop']}  TP {row['target']}"
++        for row in rows
++    )
++
++
++def _stamp(symbol: str = "", side: str = "") -> str:
++    lines = [line for line in (_position_text(symbol, side), _balance_text()) if line]
++    return "\n".join(lines)
++
++
++@contextmanager
++def _charts_aside():
++    """Keep a chart history from holding MetaTrader while the order is going out."""
++    try:
++        from zeus3.v19.signals_page import _ORDER_BUSY
++    except Exception:
++        yield
++        return
++    _ORDER_BUSY.set()
++    try:
++        yield
++    finally:
++        _ORDER_BUSY.clear()
++
++
++_LIMIT_ROWS = {"ICEBERG", "SCALP", "INTRADAY", "SWING"}
++
++
++def start(host: Any) -> None:
++    global _STARTED, _HOST
++    _HOST = host
++    token, _, _, _, _ = _read()
++    if not token or _STARTED:
++        return
++    _STARTED = True
++    threading.Thread(target=_poll, name="zeus-telegram", daemon=True).start()
++
++
++
++_NEAR: set[str] = set()
++_ICE_REST: dict[str, float] = {}
++
++
++def _area_floor(symbol: str) -> float:
++    try:
++        from zeus3.v19.signals_engine import BE_MOVE
++    except Exception:
++        try:
++            from signals_engine import BE_MOVE
++        except Exception:
++            return 0.0
++    try:
++        return float(BE_MOVE.get(symbol, 0.0) or 0.0)
++    except (TypeError, ValueError):
++        return 0.0
++
++
++def watch_areas(payload: dict[str, Any], token: str, chat: str) -> None:
++    """One line when price is inside this symbol's own floor of a big area. Not an order."""
++    symbol = str(payload.get("symbol") or "")
++    if symbol not in _LABELS:
++        return
++    quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
++    try:
++        bid = float(quote.get("bid") or 0)
++        ask = float(quote.get("ask") or 0)
++    except (TypeError, ValueError):
++        return
++    if bid <= 0 or ask <= 0:
++        return
++    floor = _area_floor(symbol)
++    if floor <= 0:
++        return
++    mid = (bid + ask) / 2.0
++    areas: list[tuple[str, float]] = []
++    for pool in payload.get("pools") or []:
++        if not isinstance(pool, dict):
++            continue
++        name = str(pool.get("name") or "")
++        if "YESTERDAY" in name:
++            for label, key in (("prior-day high", "high"), ("prior-day low", "low")):
++                try:
++                    price = float(pool.get(key))
++                except (TypeError, ValueError):
++                    continue
++                if price > 0:
++                    areas.append((label, price))
++        elif name.startswith("H4 SWING"):
++            try:
++                price = float(pool.get("price"))
++            except (TypeError, ValueError):
++                continue
++            if price > 0:
++                areas.append((name.lower(), price))
++    flow = payload.get("flow") if isinstance(payload.get("flow"), dict) else {}
++    for label, key in (("unfinished high", "unfinished_high"), ("unfinished low", "unfinished_low")):
++        try:
++            price = float(flow.get(key))
++        except (TypeError, ValueError):
++            continue
++        if price > 0:
++            areas.append((label, price))
++    try:
++        ice = float(flow.get("iceberg_price"))
++    except (TypeError, ValueError):
++        ice = 0.0
++    if ice > 0:
++        side = str(flow.get("iceberg_side") or "").strip()
++        areas.append(((side + " iceberg").strip(), ice))
++    here: set[str] = set()
++    label = _LABELS.get(symbol, symbol)
++    for name, price in areas:
++        if abs(mid - price) > floor:
++            continue
++        key = f"A|{symbol}|{name}|{round(price, 5)}"
++        here.add(key)
++        if key in _NEAR:
++            continue
++        text = f"{label} is at the {name} {price}. Not an order."
++        try:
++            _send(token, chat, text)
++        except Exception:
++            continue
++        _NEAR.add(key)
++    prefix = f"A|{symbol}|"
++    for key in list(_NEAR):
++        if key.startswith(prefix) and key not in here:
++            _NEAR.discard(key)
++
++
++def _cancel_ice_limit(symbol: str, entry: float) -> None:
++    """The iceberg left. Take off the limit that was sitting on the old price."""
++    host = _HOST
++    if host is None:
++        return
++    try:
++        from zeus3.v19.signals_page import _execution_mt5
++
++        mt5 = _execution_mt5(host)
++    except Exception:
++        return
++    if mt5 is None:
++        return
++    try:
++        orders = mt5.orders_get() or []
++    except Exception:
++        return
++    for order in orders:
++        try:
++            price = float(getattr(order, "price_open", 0) or 0)
++            ticket = int(getattr(order, "ticket", 0) or 0)
++        except (TypeError, ValueError):
++            continue
++        if ticket <= 0 or abs(price - entry) > max(abs(entry) * 1e-5, 1e-4):
++            continue
++        comment = str(getattr(order, "comment", "") or "")
++        if "ZEUS" not in comment.upper() and "ICE" not in comment.upper():
++            continue
++        try:
++            mt5.order_send({"action": int(getattr(mt5, "TRADE_ACTION_REMOVE", 8)), "order": ticket})
++        except Exception:
++            continue
++
++
++def announce(payload: dict[str, Any]) -> None:
++    """A tradeable row gets one message with TRADE. A scalp or iceberg with its own auto on is sent without the tap."""
++    global _FOCUS
++    token, chat, risk, auto, ice = _read()
++    if not token or not chat or not payload.get("ok"):
++        return
++    symbol = str(payload.get("symbol") or "")
++    _FOCUS = symbol
++    if ice and symbol in {"NAS100", "WTI", "XAGUSD", "BTCUSD"} and symbol in _ICE_REST:
++        held = _ICE_REST[symbol]
++        still = False
++        for row in payload.get("rows") or []:
++            if (
++                isinstance(row, dict)
++                and str(row.get("chart") or "") == "ICEBERG"
++                and str(row.get("ice_order") or "") == "limit"
++                and row.get("button")
++                and row.get("entry") is not None
++                and abs(float(row["entry"]) - held) <= max(abs(held) * 1e-5, 1e-4)
++            ):
++                still = True
++                break
++        if not still:
++            _cancel_ice_limit(symbol, held)
++            _ICE_REST.pop(symbol, None)
++    label = _LABELS.get(symbol, payload.get("label") or symbol)
++    watch_areas(payload, token, chat)
++    for row in payload.get("rows") or []:
++        if not isinstance(row, dict) or not row.get("side") or row.get("entry") is None or row.get("stop") is None:
++            continue
++        chart = str(row.get("chart") or "")
++        if chart not in {"INTRADAY", "INTERDAY", "SCALP", "SWING", "ICEBERG", "RESPONSIVE"}:
++            continue
++        target = row.get("target")
++        targets = row.get("targets") if isinstance(row.get("targets"), list) else []
++        if target is None and targets:
++            target = targets[0]
++        if target is None:
++            continue
++        guide = str(row.get("guide") or "").strip()
++        late = bool(row.get("late") or row.get("missed") or str(row.get("state") or "") == "LATE")
++        open_trade = str(row.get("state") or "") == "OPEN" or str(row.get("reason") or "") == "OPEN"
++        stop = row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop")
++        first = targets[0] if targets else target
++        key = f"T|{symbol}|{chart}|{row.get('side')}|{stop}|{first}"
++        if row.get("tradeable") and row.get("button") and not late and not open_trade and _fresh(key):
++            offer = token_hex(4)
++            cash = _cash_amount()
++            money = _money(row, payload.get("account"), _order_percent({"risk": risk, "cash": cash}) or risk, cash)
++            risk_line = _risk_line(risk, cash, payload.get("account"))
++            with _LOCK:
++                _OFFERS[offer] = {
++                    "symbol": symbol,
++                    "chart": chart,
++                    "side": str(row.get("side")),
++                    "entry": float(row["entry"]),
++                    "stop": float(row["stop"]),
++                    "target": float(target),
++                    "targets": [float(price) for price in targets if price is not None] or [float(target)],
++                    "reason": str(row.get("reason") or ""),
++                    "risk": risk,
++                    "cash": cash,
++                    "money": money,
++                    "risk_line": risk_line,
++                    "at": time(),
++                }
++            text = (
++                f"{label} {chart} {row.get('side')}\n"
++                f"Entry {row.get('entry')}\n"
++                f"Stop {row.get('stop')}\n"
++                f"Next {target}\n"
++                f"{risk_line}"
++            )
++            if money:
++                text += f"\n{money}"
++            if guide:
++                text += f"\n{guide}"
++                _mark(f"G|{symbol}|{chart}|{row.get('side')}|{guide}")
++            text += "\nTap EDIT. It shows the risk, target, and stop. Reply with only the line you want to change."
++            photo = _picture(payload, label, chart, row, target, targets)
++            if chart == "SCALP" and auto:
++                with _LOCK:
++                    row_offer = _OFFERS.pop(offer)
++                _submit(token, chat, row_offer, "Scalp auto. ")
++                if photo:
++                    try:
++                        _send(token, chat, text, photo=photo)
++                    except Exception:
++                        pass
++                _share(token, text, photo)
++                continue
++            if chart == "ICEBERG" and ice and symbol in {"NAS100", "WTI", "XAGUSD", "BTCUSD"}:
++                market = str(row.get("ice_order") or "") == "market"
++                with _LOCK:
++                    row_offer = _OFFERS.pop(offer)
++                if not market:
++                    row_offer["limit"] = True
++                    _ICE_REST[symbol] = float(row_offer["entry"])
++                else:
++                    _ICE_REST.pop(symbol, None)
++                _submit(token, chat, row_offer, "Iceberg auto. ")
++                if photo:
++                    try:
++                        _send(token, chat, text, photo=photo)
++                    except Exception:
++                        pass
++                _share(token, text, photo)
++                continue
++            if chart == "ICEBERG" and ice and str(row.get("reason") or "") != "ICEBERG_BREAK":
++                with _LOCK:
++                    row_offer = _OFFERS.pop(offer)
++                row_offer["limit"] = True
++                _submit(token, chat, row_offer, "Iceberg auto. ")
++                if photo:
++                    try:
++                        _send(token, chat, text, photo=photo)
++                    except Exception:
++                        pass
++                _share(token, text, photo)
++                continue
++            buttons = [("MARKET", f"t{offer}"), ("EDIT", f"z{offer}")]
++            if chart in _LIMIT_ROWS:
++                buttons = [("MARKET", f"t{offer}"), ("LIMIT", f"l{offer}"), ("EDIT", f"z{offer}")]
++            try:
++                _send(token, chat, text, buttons, one_row=True, photo=photo)
++                _share(token, text, photo)
++            except Exception:
++                with _LOCK:
++                    _OFFERS.pop(offer, None)
++                _SENT.pop(key, None)
++        if open_trade and guide and _fresh(f"G|{symbol}|{chart}|{row.get('side')}|{guide}"):
++            text = f"{label} {chart} {row.get('side')}\n{guide}"
++            buttons = _manage_buttons(symbol, str(row.get("side") or ""))
++            if buttons:
++                text += "\nBE moves the stop to the entry. 50% banks half. Or send /sl, /tp, or /r."
++            photo = _picture(payload, label, chart, row, target, targets)
++            try:
++                _send(token, chat, text, buttons or None, photo=photo)
++            except Exception:
++                _SENT.pop(f"G|{symbol}|{chart}|{row.get('side')}|{guide}", None)
++
++
++def _mark(key: str) -> None:
++    with _LOCK:
++        _SENT[key] = monotonic()
++
++
++def _fresh(key: str) -> bool:
++    now = monotonic()
++    with _LOCK:
++        if now - _SENT.get(key, 0.0) < 6 * 3600:
++            return False
++        _SENT[key] = now
++        if len(_SENT) > 400:
++            oldest = sorted(_SENT, key=_SENT.get)[:100]
++            for item in oldest:
++                _SENT.pop(item, None)
++    return True
++
++
++def _poll() -> None:
++    global _OFFSET
++    while True:
++        token, chat, risk, auto, ice = _read()
++        if not token:
++            return
++        try:
++            data = _api(token, "getUpdates", {"timeout": 25, "offset": _OFFSET, "allowed_updates": ["message", "callback_query"]})
++        except Exception:
++            threading.Event().wait(3)
++            continue
++        for update in data.get("result") or []:
++            if not isinstance(update, dict):
++                continue
++            _OFFSET = int(update.get("update_id") or _OFFSET) + 1
++            try:
++                _handle(token, chat, risk, auto, ice, update)
++            except Exception:
++                continue
++
++
++def _handle(token: str, chat: str, risk: float, auto: bool, ice: bool, update: dict[str, Any]) -> None:
++    message = update.get("message") if isinstance(update.get("message"), dict) else None
++    if message is not None:
++        incoming = str(message.get("chat", {}).get("id") or "")
++        text = str(message.get("text") or "").strip()
++        if text.startswith("/start") and incoming:
++            if not chat:
++                _write(token, incoming, risk, auto, ice)
++                chat = incoming
++            if incoming != chat:
++                return
++            state = "on" if auto else "off"
++            ice_state = "on" if ice else "off"
++            _send(token, chat, f"Zeus will message this chat when a row is a trade. Tap TRADE, then CONFIRM. Scalp auto is {state}. Iceberg auto is {ice_state}. Send /scalp on or /ice on to send that one without the tap. /manage on moves the stop. Banking stays a button. /risk sets the percent. /sl, /tp, and /r edit the open trade. A price walking toward a zone is not a message.")
++            return
++        if incoming != chat:
++            return
++        reply_to = message.get("reply_to_message") if isinstance(message.get("reply_to_message"), dict) else None
++        reply_id = int(reply_to.get("message_id") or 0) if reply_to else 0
++        if reply_id and reply_id in _REPLIES:
++            _apply_reply(token, chat, _REPLIES[reply_id], text)
++            return
++        lower = text.lower()
++        if lower in {"/pnl", "/balance"}:
++            _send(token, chat, _stamp() or "No broker read yet.")
++            return
++        if lower.startswith("/scalp"):
++            parts = lower.split()
++            if len(parts) != 2 or parts[1] not in {"on", "off"}:
++                _send(token, chat, f"Scalp auto is {'on' if auto else 'off'}. Send /scalp on or /scalp off.")
++                return
++            nxt = parts[1] == "on"
++            _write(token, chat, risk, nxt, ice)
++            if nxt:
++                _send(token, chat, "Scalp auto is on. A scalp that is already a trade is sent. Intraday, interday, and swing still need a tap.")
++            else:
++                _send(token, chat, "Scalp auto is off. A scalp needs a tap again.")
++            return
++        if lower.startswith("/ice"):
++            parts = lower.split()
++            if len(parts) != 2 or parts[1] not in {"on", "off"}:
++                _send(token, chat, f"Iceberg auto is {'on' if ice else 'off'}. Send /ice on or /ice off.")
++                return
++            nxt_ice = parts[1] == "on"
++            _write(token, chat, risk, auto, nxt_ice)
++            if nxt_ice:
++                _send(token, chat, "Iceberg auto is on. A gold, oil, or Nasdaq iceberg that has already refilled is sent. The other rows still need a tap.")
++            else:
++                _send(token, chat, "Iceberg auto is off. An iceberg needs a tap again.")
++            return
++        if lower.startswith("/manage"):
++            parts = lower.split()
++            if len(parts) != 2 or parts[1] not in {"on", "off"}:
++                from zeus3.v19.signals_page import manage_enabled
++                _send(token, chat, f"Manage is {'on' if manage_enabled() else 'off'}. Send /manage on or /manage off.")
++                return
++            from zeus3.v19.signals_page import set_manage
++            set_manage(parts[1] == "on")
++            if parts[1] == "on":
++                _send(token, chat, "Manage is on. At 1R the stop moves to the entry. Near the first target Zeus tells you to bank. It does not close the trade.")
++            else:
++                _send(token, chat, "Manage is off. Open tickets are left alone.")
++            return
++        if not lower.startswith("/risk"):
++            if _command(token, chat, text):
++                return
++            return
++        parts = text.split()
++        if len(parts) != 2:
++            _send(token, chat, "Send /risk 2 for 2 percent, or /risk $100 to risk 100 dollars.")
++            return
++        raw = parts[1].strip()
++        dollar = raw.startswith("$")
++        try:
++            number = float(raw[1:] if dollar else raw)
++        except ValueError:
++            number = 0
++        if not 0 < number:
++            _send(token, chat, "Risk must be above 0.")
++            return
++        if dollar:
++            _write(token, chat, risk, auto, ice, cash=number)
++            pending = _pending()
++            if pending is not None:
++                _touch(pending[0], cash=number)
++                _send(token, chat, f"This trade now risks ${number:g}. The lot is sized from that.")
++                _confirm(token, chat, pending[0])
++                return
++            _send(token, chat, f"Next Telegram order risks ${number:g}. The lot is sized from that.")
++            return
++        _write(token, chat, number, auto, ice, cash=0)
++        pending = _pending()
++        if pending is not None:
++            _touch(pending[0], risk=number, cash=0)
++            _send(token, chat, f"This trade now risks {number:g} percent.")
++            _confirm(token, chat, pending[0])
++            return
++        _send(token, chat, f"Next Telegram order risks {number:g} percent.")
++        return
++    query = update.get("callback_query") if isinstance(update.get("callback_query"), dict) else None
++    if query is None:
++        return
++    incoming = str(query.get("message", {}).get("chat", {}).get("id") or query.get("from", {}).get("id") or "")
++    if incoming != chat:
++        _api(token, "answerCallbackQuery", {"callback_query_id": query.get("id"), "text": "This chat is not the one Zeus is using."})
++        return
++    data = str(query.get("data") or "")
++    _api(token, "answerCallbackQuery", {"callback_query_id": query.get("id")})
++    if data.startswith("t"):
++        with _LOCK:
++            chosen = _OFFERS.get(data[1:])
++            if chosen is not None:
++                chosen["limit"] = False
++        _confirm(token, chat, data[1:])
++    elif data.startswith("z"):
++        _ask_edit(token, chat, data[1:])
++    elif data.startswith("l"):
++        with _LOCK:
++            chosen = _OFFERS.get(data[1:])
++            if chosen is not None:
++                chosen["limit"] = True
++        _confirm(token, chat, data[1:])
++    elif data.startswith("y"):
++        _place(token, chat, data[1:])
++    elif data.startswith("n"):
++        with _LOCK:
++            _OFFERS.pop(data[1:], None)
++        _send(token, chat, "Not sent.")
++    elif data[:1] in {"e", "h", "x", "H", "X"}:
++        _manage_tap(token, chat, data[:1], data[1:])
++
++
++def _ask_edit(token: str, chat: str, offer_id: str) -> None:
++    with _LOCK:
++        offer = _OFFERS.get(offer_id)
++    if not offer or "symbol" not in offer or time() - float(offer.get("at") or 0) > 600:
++        _send(token, chat, "That trade has expired. Wait for the next one.")
++        return
++    label = _LABELS.get(str(offer["symbol"]), str(offer["symbol"]))
++    message_id = _send(
++        token,
++        chat,
++        (
++            f"{label} {offer['side']}\n"
++            f"risk {float(offer.get('risk') or 0):g}\n"
++            f"tp {offer.get('target')}\n"
++            f"sl {offer.get('stop')}\n"
++            "Reply to this message with only the line you want to change.\n"
++            "risk 1\n"
++            "The other two stay as they are."
++        ),
++        reply=True,
++    )
++    if message_id is None:
++        return
++    _REPLIES[message_id] = offer_id
++    if len(_REPLIES) > 40:
++        for key in list(_REPLIES)[:10]:
++            _REPLIES.pop(key, None)
++
++
++def _apply_reply(token: str, chat: str, offer_id: str, text: str) -> None:
++    with _LOCK:
++        offer = _OFFERS.get(offer_id)
++    if not offer or "symbol" not in offer or time() - float(offer.get("at") or 0) > 600:
++        _send(token, chat, "That trade has expired. Wait for the next one.")
++        return
++    lower = text.lower()
++    dollar = bool(re.search(r"risk\s*[:=]?\s*\$", lower))
++    found: dict[str, float] = {}
++    for key, pattern in (
++        ("risk", r"risk\s*[:=]?\s*\$?\s*([0-9]+(?:\.[0-9]+)?)"),
++        ("tp", r"(?:tp|target)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)"),
++        ("sl", r"(?:sl|stop)\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)"),
++        ("r", r"(?<![a-z])r\s*[:=]?\s*([0-9]+(?:\.[0-9]+)?)"),
++    ):
++        match = re.search(pattern, lower)
++        if match:
++            found[key] = float(match.group(1))
++    if not found:
++        _send(token, chat, "Reply to that message with risk 1, tp 63400, or sl 64600.")
++        return
++    if "risk" in found and not 0 < found["risk"]:
++        _send(token, chat, "Risk must be above 0.")
++        return
++    changes: dict[str, Any] = {}
++    if "risk" in found:
++        if dollar:
++            changes["cash"] = found["risk"]
++        else:
++            changes["risk"] = found["risk"]
++            changes["cash"] = 0.0
++    if "sl" in found:
++        changes["stop"] = found["sl"]
++    if "tp" in found:
++        changes["target"] = found["tp"]
++    elif "r" in found:
++        entry = float(offer.get("entry") or 0)
++        stop = float(changes.get("stop", offer.get("stop") or 0))
++        span = abs(entry - stop)
++        if entry <= 0 or span <= 0:
++            _send(token, chat, "No R on this trade. Reply with tp and the price.")
++            return
++        changes["target"] = entry + span * found["r"] if offer.get("side") == "BUY" else entry - span * found["r"]
++    _touch(offer_id, **changes)
++    if "cash" in changes or "risk" in changes:
++        _, _, stored, auto, ice = _read()
++        _write(
++            token,
++            chat,
++            float(changes.get("risk", stored)),
++            auto,
++            ice,
++            cash=float(changes.get("cash", 0)),
++        )
++    _send(token, chat, "Updated. Confirm this one.")
++    _confirm(token, chat, offer_id)
++
++
++def _positions(symbol: str) -> list[dict[str, Any]]:
++    host = _HOST
++    if host is None or not symbol:
++        return []
++    try:
++        from zeus3.v19.signals_page import _positions as listed
++    except Exception:
++        return []
++    try:
++        return [row for row in listed(host, symbol) if int(row.get("ticket") or 0) > 0]
++    except Exception:
++        return []
++
++
++def _one_position(symbol: str, side: str = "") -> dict[str, Any] | None:
++    rows = _positions(symbol)
++    if side:
++        same = [row for row in rows if row.get("side") == side]
++        if len(same) == 1:
++            return same[0]
++    return rows[0] if len(rows) == 1 else None
++
++
++def _manage_buttons(symbol: str, side: str) -> list[tuple[str, str]]:
++    position = _one_position(symbol, side)
++    if position is None:
++        return []
++    offer = token_hex(4)
++    with _LOCK:
++        _OFFERS[offer] = {
++            "kind": "manage",
++            "ticket": int(position["ticket"]),
++            "entry": float(position.get("price_open") or 0),
++            "at": time(),
++        }
++    return [("BE", f"e{offer}"), ("50%", f"h{offer}"), ("CLOSE", f"x{offer}")]
++
++
++def _parse_edit(text: str) -> tuple[str, str, float] | None:
++    parts = text.split()
++    if not parts or not parts[0].startswith("/"):
++        return None
++    cmd = parts[0].lower()
++    if cmd not in {"/sl", "/tp", "/r"}:
++        return None
++    names = {name.lower(): key for key, name in _LABELS.items()}
++    names.update({key.lower(): key for key in _LABELS})
++    if len(parts) == 3 and parts[1].lower() in names:
++        try:
++            return cmd, names[parts[1].lower()], float(parts[2])
++        except ValueError:
++            return None
++    if len(parts) == 2 and _FOCUS:
++        try:
++            return cmd, _FOCUS, float(parts[1])
++        except ValueError:
++            return None
++    return None
++
++
++def _pending() -> tuple[str, dict[str, Any]] | None:
++    now = time()
++    best: tuple[str, dict[str, Any]] | None = None
++    with _LOCK:
++        for key, offer in _OFFERS.items():
++            if offer.get("kind") == "manage" or "symbol" not in offer:
++                continue
++            if now - float(offer.get("at") or 0) > 600:
++                continue
++            if best is None or float(offer.get("at") or 0) >= float(best[1].get("at") or 0):
++                best = (key, offer)
++    return best
++
++
++def _offer_money(offer: dict[str, Any]) -> str:
++    account: dict[str, Any] = {}
++    truth = _truth()
++    row = getattr(truth, "account", None)
++    if row is not None:
++        account = {"equity": getattr(row, "equity", None), "balance": getattr(row, "balance", None)}
++    return _money(
++        {
++            "entry": offer.get("entry"),
++            "stop": offer.get("stop"),
++            "risk_stop": offer.get("risk_stop") or offer.get("stop"),
++            "target": offer.get("target"),
++            "targets": offer.get("targets") or [offer.get("target")],
++        },
++        account,
++        float(offer.get("risk") or 0),
++        float(offer.get("cash") or 0),
++    )
++
++
++def _touch(offer_id: str, **changes: Any) -> None:
++    with _LOCK:
++        offer = _OFFERS.get(offer_id)
++        if offer is None:
++            return
++        offer.update(changes)
++        offer["at"] = time()
++        offer["money"] = _offer_money(offer)
++
++
++def _command(token: str, chat: str, text: str) -> bool:
++    raw = text.strip()
++    if raw[:1] != "/":
++        raw = "/" + raw
++    parsed = _parse_edit(raw)
++    if parsed is None:
++        lower = raw.lower()
++        if lower.startswith("/sl") or lower.startswith("/tp") or lower.startswith("/r"):
++            _send(token, chat, "Send /sl 3832.46, /tp 3881.1, or /r 2. That changes the trade waiting for CONFIRM. If none is waiting, it changes the open ticket.")
++            return True
++        return False
++    cmd, symbol, number = parsed
++    if number <= 0:
++        _send(token, chat, "That number has to be above 0.")
++        return True
++    pending = _pending()
++    named = len(raw.split()) == 3
++    if pending is not None and (not named or symbol == pending[1].get("symbol")):
++        offer_id, offer = pending
++        if cmd == "/sl":
++            _touch(offer_id, stop=number)
++            _send(token, chat, f"Stop on this {_LABELS.get(offer['symbol'], offer['symbol'])} {offer['side']} is now {number}.")
++        elif cmd == "/tp":
++            _touch(offer_id, target=number)
++            _send(token, chat, f"Target on this {_LABELS.get(offer['symbol'], offer['symbol'])} {offer['side']} is now {number}.")
++        else:
++            entry = float(offer.get("entry") or 0)
++            stop = float(offer.get("stop") or 0)
++            span = abs(entry - stop)
++            if entry <= 0 or span <= 0:
++                _send(token, chat, "No R on this trade. Send /tp and the price.")
++                return True
++            price = entry + span * number if offer.get("side") == "BUY" else entry - span * number
++            _touch(offer_id, target=price)
++            _send(token, chat, f"Target is now {price}, which is {number:g}R.")
++        _confirm(token, chat, offer_id)
++        return True
++    position = _one_position(symbol)
++    if position is None:
++        rows = _positions(symbol)
++        if not rows:
++            _send(token, chat, f"No open {_LABELS.get(symbol, symbol)} trade to edit.")
++        else:
++            listed = ", ".join(f"{row['side']} {row['ticket']}" for row in rows)
++            _send(token, chat, f"More than one {_LABELS.get(symbol, symbol)} trade is open ({listed}). Close one on the desk first.")
++        return True
++    entry = float(position.get("price_open") or 0)
++    stop = float(position.get("stop_loss") or 0)
++    if cmd == "/sl":
++        _apply(token, chat, int(position["ticket"]), "MODIFY_POSITION", stop_loss=number)
++    elif cmd == "/tp":
++        _apply(token, chat, int(position["ticket"]), "MODIFY_POSITION", take_profits=(number,))
++    else:
++        risk = abs(entry - stop)
++        if entry <= 0 or stop <= 0 or risk <= 0:
++            _send(token, chat, "No R. The open trade has no stop, so send /tp and the price.")
++            return True
++        price = entry + risk * number if position.get("side") == "BUY" else entry - risk * number
++        _apply(token, chat, int(position["ticket"]), "MODIFY_POSITION", take_profits=(price,))
++    return True
++
++
++def _manage_tap(token: str, chat: str, kind: str, offer_id: str) -> None:
++    with _LOCK:
++        offer = _OFFERS.get(offer_id)
++    if not offer or offer.get("kind") != "manage" or time() - float(offer.get("at") or 0) > 3600:
++        _send(token, chat, "That management button has expired.")
++        return
++    ticket = int(offer["ticket"])
++    if kind == "e":
++        entry = float(offer.get("entry") or 0)
++        if entry <= 0:
++            _send(token, chat, "Not moved. The entry price is missing.")
++            return
++        _apply(token, chat, ticket, "BREAK_EVEN", stop_loss=entry)
++    elif kind == "h":
++        _send(token, chat, f"Close 50% of ticket {ticket}?", [("CONFIRM", f"H{offer_id}"), ("CANCEL", f"n{offer_id}")])
++    elif kind == "x":
++        _send(token, chat, f"Close ticket {ticket} at the market?", [("CONFIRM", f"X{offer_id}"), ("CANCEL", f"n{offer_id}")])
++    elif kind == "H":
++        _apply(token, chat, ticket, "PARTIAL", partial_pct=50)
++    elif kind == "X":
++        _apply(token, chat, ticket, "CLOSE")
++
++
++def _apply(token: str, chat: str, ticket: int, action: str, **kwargs: Any) -> None:
++    host = _HOST
++    if host is None:
++        _send(token, chat, "Not sent. Zeus is not ready.")
++        return
++    try:
++        from zeus3.v19.signals_page import _ticket_by_volume
++        with _charts_aside():
++            result = _ticket_by_volume(
++                host,
++                ticket,
++                action,
++                kwargs.get("partial_pct"),
++                kwargs.get("stop_loss"),
++                kwargs.get("take_profits"),
++            )
++    except Exception as exc:
++        _send(token, chat, f"Not changed. {exc}")
++        return
++    management = result.get("management") if isinstance(result, dict) and isinstance(result.get("management"), dict) else {}
++    if management.get("ok") is False:
++        _send(token, chat, "Not changed. " + str(management.get("reason") or "the broker did not accept"))
++        return
++    if action == "BREAK_EVEN" and result.get("stop"):
++        text = f"Stop moved to {result.get('stop')}."
++    else:
++        done = {"BREAK_EVEN": "Stop moved past the entry.", "PARTIAL": "50% closed.", "CLOSE": "Closed.", "MODIFY_POSITION": "Sent to MT5."}
++        text = done.get(action, "Sent to MT5.")
++    held = _stamp()
++    _send(token, chat, text + (("\n" + held) if held else ""))
++
++
++def announce_manage(symbol: str, text: str, ticket: int, entry: float) -> None:
++    """One message when the stop moves or the bank line changes. The half is still a tap."""
++    token, chat, _risk, _auto, _ice = _read()
++    if not token or not chat or not text:
++        return
++    key = f"M|{ticket}|{text}"
++    if not _fresh(key):
++        return
++    offer_id = token_hex(4)
++    buttons = None
++    if text.startswith("Bank half"):
++        with _LOCK:
++            _OFFERS[offer_id] = {"kind": "manage", "ticket": ticket, "entry": entry, "at": time()}
++        buttons = [("BANK HALF", f"h{offer_id}")]
++    elif text.startswith("Bank"):
++        with _LOCK:
++            _OFFERS[offer_id] = {"kind": "manage", "ticket": ticket, "entry": entry, "at": time()}
++        buttons = [("BANK", f"x{offer_id}")]
++    label = _LABELS.get(symbol, symbol)
++    try:
++        _send(token, chat, f"{label}\n{text}", buttons)
++    except Exception:
++        _SENT.pop(key, None)
++
++
++def _confirm(token: str, chat: str, offer_id: str) -> None:
++    with _LOCK:
++        offer = _OFFERS.get(offer_id)
++    if not offer or time() - float(offer["at"]) > 600:
++        _send(token, chat, "That trade has expired. Wait for the next one.")
++        return
++    label = _LABELS.get(offer["symbol"], offer["symbol"])
++    cash = float(offer.get("cash") or 0)
++    risk_line = str(offer.get("risk_line") or (_risk_line(float(offer["risk"]), cash, None)))
++    _send(
++        token,
++        chat,
++        (
++            f"Send a {'LIMIT' if offer.get('limit') else 'MARKET'} {offer['side']} on {label}?\n"
++            + (f"Limit {offer['entry']}\n" if offer.get("limit") else "")
++            + f"Stop {offer['stop']}\n"
++            f"Target {offer['target']}\n"
++            + risk_line + "\n"
++            + (str(offer.get("money") or "") + "\n" if offer.get("money") else "")
++            + "This goes to the MT5 account that is logged in."
++        ),
++        [("CONFIRM", f"y{offer_id}"), ("CANCEL", f"n{offer_id}")],
++    )
++
++
++def _quote(symbol: str) -> tuple[float, float] | None:
++    host = _HOST
++    if host is None:
++        return None
++    try:
++        quote = host.runtime.projection.market_data.quote(symbol)
++    except Exception:
++        return None
++    try:
++        return float(quote.bid), float(quote.ask)
++    except (AttributeError, TypeError, ValueError):
++        return None
++
++
++def _place(token: str, chat: str, offer_id: str) -> None:
++    with _LOCK:
++        offer = _OFFERS.pop(offer_id, None)
++    if not offer or time() - float(offer["at"]) > 600:
++        _send(token, chat, "Not sent. That trade has expired.")
++        return
++    _submit(token, chat, offer, "")
++
++
++def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
++    if str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto"):
++        _send(token, chat, prefix + "Advice. Not sent. Only the desk auto sends.")
++        return
++    live = _quote(str(offer["symbol"]))
++    limit = bool(offer.get("limit"))
++    if live is not None:
++        bid, ask = live
++        if offer["side"] == "BUY" and not (offer["stop"] < bid and offer["target"] > ask):
++            _send(token, chat, prefix + "Not sent. Price has already gone through this buy.")
++            return
++        if offer["side"] == "SELL" and not (offer["stop"] > ask and offer["target"] < bid):
++            _send(token, chat, prefix + "Not sent. Price has already gone through this sell.")
++            return
++    elif limit:
++        _send(token, chat, prefix + "Not sent. No live quote, so the order cannot be checked.")
++        return
++    host = _HOST
++    if host is None:
++        _send(token, chat, prefix + "Not sent. Zeus is not ready.")
++        return
++    percent = _order_percent(offer)
++    if percent is None or percent <= 0:
++        _send(token, chat, prefix + "Not sent. The account balance is not on the page, so the dollar risk cannot be sized.")
++        return
++    if limit:
++        order_type = "BUY_LIMIT" if offer["side"] == "BUY" else "SELL_LIMIT"
++        entry_ref = float(offer["entry"])
++    else:
++        order_type = "MARKET_BUY" if offer["side"] == "BUY" else "MARKET_SELL"
++        entry_ref = None
++        if live is not None:
++            bid, ask = live
++            entry_ref = bid if offer["side"] == "SELL" else ask
++    try:
++        from zeus3.contracts.market_data import Timeframe
++
++        with _charts_aside():
++            result = host.runtime.execute_owner_order_fast(
++                symbol=str(offer["symbol"]),
++                timeframe=Timeframe("H4" if offer["chart"] == "SWING" else "M1"),
++                order_type=order_type,
++                requested_entry=entry_ref,
++                stop=float(offer["stop"]),
++                targets=(float(offer["target"]),),
++                target_specs=(),
++                requested_risk_pct=percent,
++                horizon_lane="INTRADAY",
++                owner_note=f"TELEGRAM {offer['chart']} {offer['reason']}",
++            )
++    except Exception as exc:
++        _send(token, chat, prefix + f"Not sent. {exc}")
++        return
++    label = _LABELS.get(offer["symbol"], offer["symbol"])
++    if not isinstance(result, dict):
++        _send(token, chat, prefix + f"Sent. {offer['side']} {label}.")
++        return
++    execution = result.get("execution") if isinstance(result.get("execution"), dict) else result
++    blockers = [str(item) for item in (execution.get("blockers") or result.get("blockers") or []) if item]
++    blocked = " ".join(blockers)
++    if (result.get("submitted") is False or execution.get("submitted") is False) and ("CACHE" in blocked or "UNRESOLVED" in blocked):
++        try:
++            with _charts_aside():
++                result = host.runtime.execute_owner_order_clean(
++                    symbol=str(offer["symbol"]),
++                    timeframe=Timeframe("H4" if offer["chart"] == "SWING" else "M1"),
++                    order_type=order_type,
++                    requested_entry=entry_ref if limit else None,
++                    stop=float(offer["stop"]),
++                    targets=(float(offer["target"]),),
++                    target_specs=(),
++                    requested_risk_pct=percent,
++                    horizon_lane="INTRADAY",
++                    owner_note=f"TELEGRAM {offer['chart']} {offer['reason']}",
++                )
++        except Exception as exc:
++            _send(token, chat, prefix + f"Not sent. {exc}")
++            return
++        execution = result.get("execution") if isinstance(result, dict) and isinstance(result.get("execution"), dict) else result
++        blockers = [str(item) for item in ((execution or {}).get("blockers") or (result or {}).get("blockers") or []) if item]
++    if not isinstance(result, dict) or result.get("ok") is False or (execution or {}).get("submitted") is False or result.get("submitted") is False:
++        reason = "the broker did not accept"
++        if isinstance(result, dict):
++            reason = str(result.get("message") or reason)
++        _send(token, chat, prefix + "Not sent. " + (" · ".join(blockers) or reason))
++        return
++    timings = result.get("timings_ms") if isinstance(result.get("timings_ms"), dict) else {}
++    ms = f"\n{timings.get('total')} ms" if timings.get("total") is not None else ""
++    try:
++        from zeus3.v19.signals_engine import note_placed
++
++        execution = result.get("execution") if isinstance(result.get("execution"), dict) else {}
++        broker = execution.get("broker_result") if isinstance(execution.get("broker_result"), dict) else {}
++        ticket = 0
++        for source in (execution, broker, result):
++            if not isinstance(source, dict):
++                continue
++            for key in ("position_id", "position", "ticket", "deal", "order", "order_id"):
++                try:
++                    number = int(source.get(key) or 0)
++                except (TypeError, ValueError):
++                    number = 0
++                if number > 0:
++                    ticket = number
++                    break
++            if ticket:
++                break
++        targets = offer.get("targets") if isinstance(offer.get("targets"), list) else [offer.get("target")]
++        note_placed({
++            "who": "manual",
++            "auto": False,
++            "symbol": offer.get("symbol"),
++            "chart": offer.get("chart"),
++            "side": offer.get("side"),
++            "entry": offer.get("entry"),
++            "stop": offer.get("stop"),
++            "original_stop": offer.get("stop"),
++            "target": offer.get("target"),
++            "targets": targets,
++            "ticket": ticket,
++            "order": "LIMIT" if limit else "MARKET",
++            "note": "TELEGRAM",
++            "reason": offer.get("reason") or "",
++        })
++    except Exception:
++        pass
++    _send(token, chat, prefix + f"Sent. {offer['side']} {label}.{ms}")
+diff --git a/zeus_stage0/src/zeus3/v19/v1_demo_execution_bridge.py b/zeus_stage0/src/zeus3/v19/v1_demo_execution_bridge.py
+new file mode 100755
+index 0000000..2ceae99
+--- /dev/null
++++ b/zeus_stage0/src/zeus3/v19/v1_demo_execution_bridge.py
+@@ -0,0 +1,254 @@
++"""Additive recovered-V1 candidate -> existing ZEUS V3 native DEMO executor.
++
++No direct MetaTrader5 module, no MT5 polling, no Sierra bridge changes, no
++recreation of the unknown original upstream five-family generator.
++This bridge ONLY consumes independently timestamped original V1 setup events.
++Never put source_snapshot_json from a later revision into this bridge and call
++it original pretrade evidence.
++
++Important: the shipping integrated World Brain V0.6 has BLOCKED research states.
++They MUST remain blocked until a separate validated World Brain producer is
++installed and has earned AUTO_ELIGIBLE. This adapter does not grant authority.
++"""
++from __future__ import annotations
++
++from dataclasses import dataclass
++from datetime import datetime, timezone
++import hashlib
++import json
++import math
++from typing import Any, Mapping
++
++from zeus3.contracts.broker import BrokerEnvironment
++from zeus3.contracts.market_data import Timeframe
++
++SEVEN = frozenset(("XAUUSD", "XAGUSD", "NAS100", "BTCUSD", "EURUSD", "USDJPY", "WTI"))
++FAMILIES = frozenset((
++    "HTF_TREND_CONTINUATION", "LIQUIDITY_REVERSAL", "ZONE_REACTION",
++    "COUNTERTREND_LIQUIDITY_REVERSAL", "STRUCTURE_CONTINUATION", "RANGE_REVERSION",
++))
++STRATEGY_ID = "ZEUS_V1_TC_INTRADAY_RECOVERED"
++APPROVED_STAGES = frozenset(("WATCH", "ARMED", "CONFIRMED", "READY", "ENTRY_ACTIVE"))
++CONFIRMED_STAGES = frozenset(("ARMED", "CONFIRMED", "READY", "ENTRY_ACTIVE"))
++
++
++def _parse_utc(raw: str) -> datetime:
++    ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
++    if ts.tzinfo is None:
++        raise ValueError("timestamp missing UTC offset")
++    return ts.astimezone(timezone.utc)
++
++
++def _num(v: Any) -> float:
++    n = float(v)
++    if not math.isfinite(n) or n <= 0:
++        raise ValueError("nonpositive/nonfinite price")
++    return n
++
++
++def decision_gate(event: Mapping[str, Any], *, now: datetime, bid: float, ask: float,
++                  quote_timestamp: datetime, allow_watch_zone: bool = True) -> dict:
++    """Recovered Virtual Lab admission shape; no invented family classifier.
++
++    WAIT remains nonexecuting; WATCH needs an explicit zone and valid broker quote.
++    This is only preflight; physical V3 risk and order gates still decide.
++    """
++    blockers: list[str] = []
++    symbol = str(event.get("canonical_symbol") or "").upper()
++    family = str(event.get("setup_family") or "").upper()
++    side = str(event.get("direction") or "").upper()
++    stage = str(event.get("stage") or "").upper()
++    permission = str(event.get("permission") or "").upper()
++    if symbol not in SEVEN: blockers.append("CANONICAL_SYMBOL_NOT_IN_SEVEN")
++    if family not in FAMILIES: blockers.append("ORIGINAL_FAMILY_NOT_RECOGNIZED")
++    if side not in ("BUY", "SELL"): blockers.append("BUY_SELL_NOT_PRESENT")
++    # Legacy V1 Virtual Lab admitted some directional WATCH+zone candidates
++    # *before* a Trade Coach briefing was READY. Treat this only as the
++    # explicit EARLY_ZONE_DEMO lane, never as a fully confirmed live signal.
++    early_zone = (stage == "WATCH" and isinstance(event.get("entry_zone"), Mapping)
++                  and allow_watch_zone and permission in ("WAIT", "READY", ""))
++    if permission in ("OBSERVE", "PASS", "REJECTED") or (permission == "WAIT" and not early_zone):
++        blockers.append("BRIEFING_WAIT_UNLESS_V1_EARLY_ZONE_DEMO")
++    if stage not in APPROVED_STAGES: blockers.append("ORIGINAL_STAGE_NOT_ELIGIBLE")
++    try:
++        age = (now - _parse_utc(str(event["generated_at_utc"]))).total_seconds()
++        if age < 0 or age > 15: blockers.append("SIGNAL_STALE_OR_FUTURE")
++    except Exception: blockers.append("SIGNAL_TIMESTAMP_INVALID")
++    try:
++        quote_age = (now - quote_timestamp.astimezone(timezone.utc)).total_seconds()
++        if quote_age < 0 or quote_age > 5: blockers.append("BROKER_QUOTE_STALE")
++    except Exception: blockers.append("BROKER_QUOTE_TIME_INVALID")
++    if not (0 < bid <= ask): blockers.append("BROKER_BID_ASK_INVALID")
++    try:
++        entry = float(ask if side == "BUY" else bid)
++        stop = _num(event["stop"])
++        target = _num(event["target"])
++        if (side == "BUY" and not stop < entry < target) or (side == "SELL" and not target < entry < stop):
++            blockers.append("BROKER_EXECUTION_GEOMETRY_INVALID")
++    except Exception:
++        entry,stop,target=0.0,0.0,0.0
++        blockers.append("ENTRY_STOP_TARGET_MISSING_OR_INVALID")
++    try:
++        score = float(event.get("score"))
++        if score < 30 or not math.isfinite(score): blockers.append("V1_SCORE_BELOW_30")
++    except Exception: blockers.append("V1_SCORE_MISSING")
++    zone = event.get("entry_zone")
++    if zone is not None:
++        try:
++            low, high = float(zone["low"]), float(zone["high"])
++            if not (0 < low <= high) or not (low <= entry <= high):
++                blockers.append("QUOTE_OUTSIDE_OR_INVALID_ZONE")
++        except Exception: blockers.append("ENTRY_ZONE_INVALID")
++    elif stage not in CONFIRMED_STAGES:
++        blockers.append("WATCH_WITHOUT_ENTRY_ZONE")
++    else:
++        try:
++            original = _num(event["planned_entry"])
++            risk = abs(original-stop)
++            if risk <= 0 or (side == "BUY" and entry < original-0.35*risk) or (
++                    side == "SELL" and entry > original+0.35*risk):
++                blockers.append("BEYOND_V1_ADVERSE_DRIFT_0_35R")
++        except Exception: blockers.append("PLANNED_ENTRY_MISSING")
++    if stage == "WATCH" and not allow_watch_zone: blockers.append("WATCH_ZONE_MODE_DISABLED")
++    if not str(event.get("original_setup_id") or "").strip(): blockers.append("ORIGINAL_SETUP_ID_MISSING")
++    if not str(event.get("generator_source_sha256") or "").strip():
++        blockers.append("UPSTREAM_GENERATOR_PROVENANCE_MISSING")
++    if not str(event.get("rule_hash") or "").strip(): blockers.append("RULE_HASH_MISSING")
++    return {"status":"READY" if not blockers else "BLOCKED", "blockers":list(dict.fromkeys(blockers)),
++            "symbol":symbol, "family":family, "direction":side, "entry":entry, "stop":stop, "target":target,
++            "entry_lane":"V1_EARLY_ZONE_DEMO" if early_zone else "V1_CONFIRMED_DEMO"}
++
++
++def v1_source_dispatch_id(event: Mapping[str, Any]) -> str:
++    """Stable original setup identity; never derived from rolling quote time."""
++    fields=("original_setup_id", "generator_source_sha256", "rule_hash",
++            "canonical_symbol", "direction", "timeframe", "source_bar_timestamp")
++    if any(event.get(k) in (None, "") for k in fields):
++        raise ValueError("V1_IDENTITY_SOURCE_FIELDS_MISSING")
++    identity={k:event[k] for k in fields}
++    return "V1-"+hashlib.sha256(json.dumps(identity,sort_keys=True,
++                                          separators=(",",":")).encode()).hexdigest()
++
++
++class V1DemoExecutionBridge:
++    """Call from a SINGLE server-owner loop; not a new worker or MT5 client.
++
++    Required explicit source manifest is maintained separately from current V3
++    research data. For demo auto: runtime must already have BOTH canonical
++    World Brain AUTO_ELIGIBLE and owner risk/promotion/strategy authorization.
++    No gate is rewritten here. Keeping model and execution separated prevents
++    a reconstructed or retrospective V1 label from silently trading.
++    """
++    def __init__(self, *, expected_login: int, expected_server: str,
++                 generator_sha256: str, allow_watch_zone: bool = True):
++        if expected_login <= 0 or not expected_server.strip() or len(generator_sha256) != 64:
++            raise ValueError("exact demo login/server and original generator SHA-256 required")
++        self.expected_login=int(expected_login)
++        self.expected_server=expected_server.strip()
++        self.generator_sha256=generator_sha256.lower()
++        self.allow_watch_zone=allow_watch_zone
++
++    def _identity_blockers(self, runtime: Any) -> list[str]:
++        try:
++            account = runtime.worker.account_snapshot()  # existing V3 worker - no extra MT5 polling
++            out=[]
++            if account.environment != BrokerEnvironment.DEMO: out.append("BOUND_ACCOUNT_NOT_DEMO")
++            if account.login != self.expected_login or account.server != self.expected_server:
++                out.append("BOUND_ACCOUNT_IDENTITY_MISMATCH")
++            if not account.trade_allowed: out.append("BROKER_TRADE_NOT_ALLOWED")
++            return out
++        except Exception as exc:
++            return [f"ACCOUNT_IDENTITY_UNAVAILABLE:{type(exc).__name__}"]
++
++    def evaluate(self, runtime: Any, event: Mapping[str,Any], *, now: datetime | None = None) -> dict:
++        now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
++        blockers=self._identity_blockers(runtime)
++        if str(event.get("generator_source_sha256") or "").lower() != self.generator_sha256:
++            blockers.append("UNRECOVERED_OR_MISMATCHED_UPSTREAM_GENERATOR")
++        symbol=str(event.get("canonical_symbol") or "").upper()
++        # Existing V3 cached quote ONLY. No new MT5 subscriptions and no broker worker polling.
++        try:
++            q=runtime.core.quote(symbol)
++            bid=float(q.bid); ask=float(q.ask)
++            quote_time=q.broker_timestamp_utc
++        except Exception:
++            bid=0.0; ask=0.0; quote_time=datetime.fromtimestamp(0, timezone.utc)
++            blockers.append("V3_EXISTING_QUOTE_NOT_AVAILABLE")
++        pre=decision_gate(event,now=now,bid=bid,ask=ask,quote_timestamp=quote_time,
++                          allow_watch_zone=self.allow_watch_zone)
++        blockers.extend(pre["blockers"])
++        try:
++            source_decision_id=v1_source_dispatch_id(event)
++        except (ValueError, TypeError, KeyError):
++            source_decision_id=None
++            blockers.append("V1_SOURCE_DECISION_ID_INVALID")
++        try:
++            wb=runtime.world_brain.snapshot(symbol)
++            if wb.get("data_status") != "FRESH": blockers.append("V3_WORLD_BRAIN_NOT_FRESH")
++            if wb.get("execution_authority") != "AUTO_ELIGIBLE":
++                blockers.append("V3_WORLD_BRAIN_NOT_AUTO_ELIGIBLE")
++            if wb.get("research_flags"): blockers.append("V3_WORLD_BRAIN_RESEARCH_FLAGS")
++            if source_decision_id is None or wb.get("decision_id") != source_decision_id:
++                blockers.append("V1_CANONICAL_DECISION_ID_MISMATCH")
++            plan=wb.get("auto_proposal")
++            if not isinstance(plan, Mapping) or (
++                str(plan.get("symbol") or "").upper()!=symbol or
++                str(plan.get("direction") or "").upper()!=str(event.get("direction") or "").upper() or
++                str(plan.get("timeframe") or "").upper()!=str(event.get("timeframe") or "").upper() or
++                str(plan.get("horizon_lane") or "").upper()!="INTRADAY" or
++                str(plan.get("strategy_id") or "").upper()!=STRATEGY_ID or
++                _num(plan.get("stop"))!=_num(event.get("stop")) or
++                tuple(_num(v) for v in (plan.get("targets") or ()))!=(_num(event.get("target")),)
++            ):
++                blockers.append("V1_CANONICAL_PROPOSAL_MISMATCH")
++        except Exception:
++            blockers.append("V1_CANONICAL_PROPOSAL_UNAVAILABLE")
++        try:
++            policy=runtime.execution_acceptance_policy.load()
++            if not policy.acceptance_armed: blockers.append("V3_ACCEPTANCE_NOT_ARMED")
++            from .independent_v1_authority import v1_demo_promotion_blockers
++            blockers.extend(v1_demo_promotion_blockers(runtime, symbol))
++            # Risk is owned and explicitly adjustable in V3. 2%/6% are
++            # application defaults, NOT a hard-coded V1 strategy ceiling.
++            # The native V3 executor rechecks *actual broker-rounded risk*
++            # atomically against these caps and current account exposure.
++            configured=float(runtime.execution_acceptance_policy.requested_risk_pct(
++                lane="INTRADAY",canonical_symbol=symbol))
++            max_single=float(policy.max_single_trade_risk_pct)
++            max_total=float(policy.max_total_open_unprotected_risk_pct)
++            default_risk=float(getattr(policy, "default_trade_risk_pct", configured))
++            if not all(math.isfinite(v) for v in (configured,max_single,max_total,default_risk)):
++                blockers.append("OWNER_RISK_POLICY_NONFINITE")
++            elif not (0 < default_risk <= max_single <= max_total <= 100):
++                blockers.append("OWNER_RISK_CAPS_INVALID")
++            elif not (0 < configured <= max_single):
++                blockers.append("REQUESTED_RISK_EXCEEDS_OWNER_SINGLE_CAP")
++            if not runtime.strategy_portfolio.rules().get(f"{STRATEGY_ID}::{symbol}"):
++                blockers.append("RECOVERED_V1_STRATEGY_PERMISSION_MISSING")
++            else:
++                rule=runtime.strategy_portfolio.rules()[f"{STRATEGY_ID}::{symbol}"]
++                if rule.mode.value != "EXECUTE":blockers.append("RECOVERED_V1_STRATEGY_NOT_EXECUTE")
++                if "INTRADAY" not in rule.enabled_horizons:blockers.append("INTRADAY_HORIZON_NOT_ENABLED")
++                if str(event.get("timeframe") or "") not in rule.enabled_timeframes:
++                    blockers.append("TIMEFRAME_NOT_ENABLED")
++        except Exception as exc: blockers.append(f"V3_RISK_PERMISSION_MISSING:{type(exc).__name__}")
++        try:
++            t=Timeframe(str(event.get("timeframe") or "").upper())
++        except Exception:
++            t=None;blockers.append("UNSUPPORTED_TIMEFRAME")
++        # Unique, immutable signal key; NOT generated from each repeated quote/tick.
++        key=source_decision_id
++        return {**pre,"status":"READY" if not blockers else "BLOCKED", "blockers":list(dict.fromkeys(blockers)),
++                "dispatch_key":key,"timeframe":t,"strategy_id":STRATEGY_ID,"broker_writes":0}
++
++    def tick(self, runtime: Any, event: Mapping[str,Any], *, now: datetime | None = None) -> dict:
++        """Advice only. A ready V1 event does not call the native broker path."""
++        verdict=self.evaluate(runtime,event,now=now)
++        if verdict["status"]!="READY":
++            return verdict
++        return {
++            **verdict,
++            "status": "ADVICE",
++            "advice": "The V1 bridge does not send. Only the desk auto sends. Nothing was sent.",
++            "broker_writes": 0,
++        }
+diff --git a/zeus_stage0/tests/test_manager_replacement.py b/zeus_stage0/tests/test_manager_replacement.py
+old mode 100644
+new mode 100755
+index 2a87952..e1f534e
+--- a/zeus_stage0/tests/test_manager_replacement.py
++++ b/zeus_stage0/tests/test_manager_replacement.py
+@@ -600,7 +600,7 @@ def test_installer_refuses_the_same_folder_and_restores(tmp_path: Path) -> None:
+     mod.install(dest, source)
+     text = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+     assert 'MANAGER_MODE = "shadow"' in text
+-    assert "2026.12.31-stage1" in text
++    assert "2026.12.31-stage2" in text
+     backup = mod.rollback(dest)
+     assert backup.is_dir()
+     restored = (dest / "src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
+diff --git a/zeus_stage0/tests/test_stage2_one_trader.py b/zeus_stage0/tests/test_stage2_one_trader.py
+new file mode 100755
+index 0000000..3ddb9d1
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage2_one_trader.py
+@@ -0,0 +1,276 @@
++"""Stage 2. One automatic sender. Shadow stays shadow. Caps stay where they were."""
++
++from __future__ import annotations
++
++import json
++import sys
++import types
++from pathlib import Path
++
++import pytest
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules:
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda *args, **kwargs: None
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19 import telegram_alert as alert
++from zeus3.v19.native_auto_dispatcher import V19NativeAutoDispatcher
++from zeus3.v19.v1_demo_execution_bridge import V1DemoExecutionBridge
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++class _Broker:
++    def __init__(self) -> None:
++        self.calls: list[tuple[str, dict]] = []
++
++    def execute_owner_order_clean(self, **kwargs):
++        self.calls.append(("clean", kwargs))
++        return {"submitted": True, "execution": {"position_id": 501, "volume": 0.1}}
++
++    def execute_owner_order_fast(self, **kwargs):
++        self.calls.append(("fast", kwargs))
++        return {"ok": True, "submitted": True, "execution": {"submitted": True, "position_id": 77}, "timings_ms": {}}
++
++    def execute_native_auto_signal(self, **kwargs):
++        self.calls.append(("native", kwargs))
++        raise AssertionError("native auto sent")
++
++
++class _Host:
++    def __init__(self) -> None:
++        self.runtime = _Broker()
++
++
++def _ready_cfg(**extra) -> dict:
++    cfg = {
++        "armed": True,
++        "symbols": ["XAUUSD"],
++        "unit": "usd",
++        "risk": 200.0,
++        "max_risk": 400.0,
++        "compound": False,
++        "base_balance": None,
++        "sent": {},
++        "log": [],
++        "symbol_rows": {"XAUUSD": ["UNFINISHED"]},
++    }
++    cfg.update(extra)
++    return cfg
++
++
++def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host()
++    cfg = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert host.runtime.calls == []
++    assert any("Advice" in line and "unfinished" in line for line in cfg["log"])
++
++    page._SCALP_SENT.clear()
++    monkeypatch.setattr(page, "scalp_enabled", lambda: True)
++    monkeypatch.setattr(page, "scalp_risk", lambda: 1.0)
++    monkeypatch.setattr(page, "_positions", lambda host, name: [])
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert host.runtime.calls == []
++    saved = json.loads((tmp_path / "zeus_auto.json").read_text(encoding="utf-8"))
++    assert any("scalp auto was not sent" in line for line in saved["log"])
++
++    native = V19NativeAutoDispatcher.__new__(V19NativeAutoDispatcher)
++    native._last = {}
++    native.evaluate = lambda runtime: {"status": "READY", "blockers": [], "dispatch_key": "ready-key"}
++    out = native.tick(host.runtime)
++    assert out["status"] == "ADVICE"
++    assert out["broker_writes"] == 0
++    assert host.runtime.calls == []
++
++    bridge = V1DemoExecutionBridge.__new__(V1DemoExecutionBridge)
++    bridge.evaluate = lambda runtime, event, now=None: {"status": "READY", "symbol": "XAUUSD"}
++    blocked = bridge.tick(host.runtime, {})
++    assert blocked["status"] == "ADVICE"
++    assert blocked["broker_writes"] == 0
++
++    sent: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: sent.append(str(args[-1] if args else "")))
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "SCALP", "stop": 1, "target": 2}, "Scalp auto. ")
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "stop": 1, "target": 2}, "Iceberg auto. ")
++    assert host.runtime.calls == []
++    assert all("Advice" in line for line in sent)
++
++
++def test_manual_click_and_private_still_send() -> None:
++    page_source = Path("/workspace/zeus_build/src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
++    click = page_source[page_source.index("async function submitOrder"):page_source.index("async function submitOrder") + 400]
++    assert "/api/v19/owner-order/submit" in click
++    web = Path("/workspace/zeus_build/src/zeus3/v19/web.py").read_text(encoding="utf-8")
++    owner = web[web.index("async def owner_order_submit"):web.index("async def owner_manual_live_management")]
++    assert "execute_owner_order_clean" in owner
++    private = Path("/workspace/zeus_build/src/zeus3/v19/private_book.py").read_text(encoding="utf-8")
++    assert "execute_owner_order_clean" in private
++    assert "order_send" in private
++    auto = page_source[page_source.index("def _auto_pass"):page_source.index("def _log_rest")]
++    assert "execute_owner_order_clean" in auto
++    switch = page_source[page_source.index("def _switch_send"):page_source.index("def _switch_cancel")]
++    scalp = page_source[page_source.index("def _scalp_auto_send"):page_source.index("async def signals_scalp")]
++    assert "execute_owner_order_clean" not in switch
++    assert "execute_owner_order_clean" not in scalp
++    native = Path("/workspace/zeus_build/src/zeus3/v19/native_auto_dispatcher.py").read_text(encoding="utf-8")
++    tick = native[native.index("def tick"):native.index("def snapshot")]
++    assert "execute_native_auto_signal" not in tick
++    bridge = Path("/workspace/zeus_build/src/zeus3/v19/v1_demo_execution_bridge.py").read_text(encoding="utf-8")
++    bridge_tick = bridge[bridge.index("def tick"):bridge.index("def tick") + 700]
++    assert "execute_native_auto_signal" not in bridge_tick
++
++
++def test_telegram_confirm_still_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host()
++    monkeypatch.setattr(alert, "_HOST", host)
++    monkeypatch.setattr(alert, "_quote", lambda symbol: (100.0, 100.2))
++    monkeypatch.setattr(alert, "_order_percent", lambda offer: 1.0)
++    told: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: told.append(str(args[-1] if args else "")))
++    alert._submit("token", "chat", {
++        "symbol": "XAUUSD",
++        "side": "BUY",
++        "chart": "UNFINISHED",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104],
++        "reason": "EARLY",
++    }, "")
++    assert [name for name, _payload in host.runtime.calls] == ["fast"]
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["ticket"] == 77
++    assert sent[0]["auto"] is False
++    assert sent[0]["chart"] == "UNFINISHED"
++    assert sent[0]["original_stop"] == 98
++    assert sent[0]["context"]["trend"] == ""
++    alert._submit("token", "chat", {
++        "symbol": "XAUUSD",
++        "side": "BUY",
++        "chart": "UNFINISHED",
++        "entry": 100,
++        "stop": 98,
++        "target": 104,
++        "targets": [104],
++    }, "")
++    assert len([row for row in _live(tmp_path) if row.get("event") == "SENT" and row.get("ticket") == 77]) == 1
++
++
++def test_desk_auto_respects_caps_and_writes_one_sent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    default = page._auto_default()
++    assert default["armed"] is False
++    assert default["risk"] == 200.0
++    assert default["max_risk"] == 400.0
++    host = _Host()
++    monkeypatch.setattr(page, "_account", lambda host: {"balance": 10000, "equity": 10000})
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [])
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD", "rows": []})
++    page._auto_pass(host, _ready_cfg(risk=500, max_risk=400))
++    assert host.runtime.calls == []
++
++    page._auto_pass(host, _ready_cfg())
++    assert host.runtime.calls == []
++
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [{"symbol": "XAUUSD", "protected": False, "ticket": 9}])
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD"})
++    page._auto_pass(host, _ready_cfg())
++    assert host.runtime.calls == []
++
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [{"symbol": "NAS100", "protected": False, "ticket": 8}])
++    waiting = _ready_cfg(sent={"NAS100": {"risk_usd": 400}})
++    page._auto_pass(host, waiting)
++    assert host.runtime.calls == []
++    assert any("waits" in line for line in waiting["log"])
++
++    row = {
++        "chart": "UNFINISHED",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "target": 104,
++        "targets": [104, 108],
++        "reason": "EARLY",
++        "market": "BULLISH",
++        "time": "2026-12-31 00:00:00",
++    }
++    monkeypatch.setattr(page, "_auto_positions", lambda host: [])
++    monkeypatch.setattr(page, "_auto_choose", lambda rows: row)
++    monkeypatch.setattr(page, "_payload", lambda *args, **kwargs: {"feed": {"market": "OPEN"}, "broker": "XAUUSD", "rows": [row], "market": "BULLISH"})
++    page._auto_pass(host, _ready_cfg())
++    assert len(host.runtime.calls) == 1
++    assert host.runtime.calls[0][0] == "clean"
++    assert host.runtime.calls[0][1]["requested_risk_pct"] == pytest.approx(2.0)
++    sent = [line for line in _live(tmp_path) if line.get("event") == "SENT"]
++    assert len(sent) == 1
++    line = sent[0]
++    assert line["ticket"] == 501
++    assert line["auto"] is True
++    assert line["chart"] == "UNFINISHED"
++    assert line["side"] == "BUY"
++    assert line["entry"] == 100
++    assert line["stop"] == 98
++    assert line["original_stop"] == 98
++    assert line["targets"] == [104, 108]
++    assert line["owner"] == "manager"
++    assert "context" in line
++    from zeus3.v19.signals_engine import note_placed
++
++    note_placed({"who": "manual", "symbol": "XAUUSD", "chart": "UNFINISHED", "side": "BUY", "entry": 100, "stop": 98, "target": 104, "targets": [104], "ticket": 501, "order": "MARKET"})
++    assert len([item for item in _live(tmp_path) if item.get("event") == "SENT" and item.get("ticket") == 501]) == 1
++
++
++def test_private_line_is_not_marked_auto(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    from zeus3.v19.manager_book import MANAGER_MODE
++    from zeus3.v19.signals_engine import note_placed
++
++    assert MANAGER_MODE == "shadow"
++    note_placed({
++        "who": "machine",
++        "symbol": "XAUUSD",
++        "chart": "RESPONSIVE",
++        "side": "BUY",
++        "entry": 100,
++        "stop": 98,
++        "original_stop": 98,
++        "target": 104,
++        "targets": [104],
++        "ticket": 90,
++        "order": "MARKET",
++        "note": "ZEUS PRIVATE",
++        "owner": "private",
++    })
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["auto"] is False
++    assert sent[0]["owner"] == "private"

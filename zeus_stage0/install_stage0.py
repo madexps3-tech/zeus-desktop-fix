@@ -22,8 +22,11 @@ FILES = (
     "src/zeus3/v19/part_owners.py",
     "src/zeus3/v19/web.py",
     "src/zeus3/v19/backfill_closes.py",
+    "src/zeus3/v19/telegram_alert.py",
+    "src/zeus3/v19/native_auto_dispatcher.py",
+    "src/zeus3/v19/v1_demo_execution_bridge.py",
 )
-VERSION = "2026.12.31-stage1"
+VERSION = "2026.12.31-stage2"
 
 
 def _same(left: Path, right: Path) -> bool:

@@ -6049,7 +6049,7 @@ _SCALP_LOCK = threading.Lock()
 
 
 def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
-    """The selected symbol only. One fresh scalp at 1.5R inside the stop band. Nothing else."""
+    """The selected symbol only. A fresh scalp is advice. It does not send."""
     if not scalp_enabled() or not isinstance(payload, dict):
         return
     symbol = str(payload.get("symbol") or "")
@@ -6058,7 +6058,6 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
     for name in PAIRS:
         if _positions(host, name):
             return
-    broker = str(payload.get("broker") or symbol)
     row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
     if row is None or not row.get("button") or not row.get("tradeable"):
         return
@@ -6104,50 +6103,12 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
             return
         _SCALP_SENT.add(key)
     try:
-        result = host.runtime.execute_owner_order_clean(
-            symbol=broker,
-            timeframe=Timeframe.M1,
-            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
-            requested_entry=None,
-            stop=stop,
-            targets=(target,),
-            target_specs=(),
-            requested_risk_pct=float(typed),
-            horizon_lane="INTRADAY",
-            owner_note="ZEUS SCALP AUTO",
-        )
-    except Exception:
-        with _SCALP_LOCK:
-            _SCALP_SENT.discard(key)
-        return
-    if not isinstance(result, dict) or not result.get("submitted"):
-        with _SCALP_LOCK:
-            _SCALP_SENT.discard(key)
-        return
-    try:
-        from zeus3.v19.signals_engine import note_placed
-
-        note_placed({
-            "who": "machine",
-            "symbol": symbol,
-            "chart": "SCALP",
-            "side": side,
-            "reason": row.get("reason"),
-            "entry": entry,
-            "stop": stop,
-            "original_stop": stop,
-            "target": target,
-            "targets": row.get("targets") or [target],
-            "market": row.get("market") or "",
-            "time": row.get("time") or "",
-            "ticket": _switch_ticket(result) if isinstance(result, dict) else None,
-            "lot": _switch_lot(result) if isinstance(result, dict) else None,
-            "order": "MARKET",
-            "owner": "manager",
-            "note": "ZEUS SCALP AUTO",
-        })
+        cfg = _auto_load()
+        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
+        _auto_store(cfg)
     except Exception:
         pass
+    return
 
 
 async def signals_scalp(host: Any, request: web.Request) -> web.Response:
@@ -6841,29 +6802,10 @@ def _switch_send(
     target: float,
     risk_pct: float,
 ) -> tuple[int | None, float | None]:
+    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
     label = LABELS.get(symbol, symbol)
-    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
-    try:
-        result = host.runtime.execute_owner_order_clean(
-            symbol=str(payload.get("broker") or symbol),
-            timeframe=Timeframe.M1,
-            order_type=order_type,
-            requested_entry=entry,
-            stop=float(stop),
-            targets=(float(target),),
-            target_specs=(),
-            requested_risk_pct=float(risk_pct),
-            horizon_lane="INTRADAY",
-            owner_note="SIGNALS PAGE " + chart,
-        )
-    except Exception as exc:
-        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
-        return None, None
-    if not isinstance(result, dict) or not result.get("submitted"):
-        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
-        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
-        return None, None
-    return _switch_ticket(result), _switch_lot(result)
+    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
+    return None, None
 
 
 def _switch_cancel(host: Any, ticket: int) -> bool:
@@ -7813,6 +7755,34 @@ def _auto_pass(host: Any, cfg: dict[str, Any]) -> None:
         open_risk += risk_usd
         placed = True
         _auto_say(cfg, "SENT " + symbol + " " + str(row.get("chart")) + " " + str(row.get("side")) + " risk " + format(risk_usd, ".0f"))
+        if isinstance(result, dict) and result.get("submitted"):
+            try:
+                from zeus3.v19.signals_engine import note_placed
+
+                targets = list(row.get("targets") or [])
+                if not targets:
+                    targets = [target]
+                note_placed({
+                    "who": "machine",
+                    "auto": True,
+                    "symbol": symbol,
+                    "chart": row.get("chart"),
+                    "side": row.get("side"),
+                    "reason": row.get("reason") or row.get("chart"),
+                    "entry": row.get("entry"),
+                    "stop": row.get("stop"),
+                    "original_stop": row.get("original_stop") if row.get("original_stop") is not None else row.get("stop"),
+                    "target": target,
+                    "targets": targets,
+                    "market": row.get("market") or "",
+                    "time": row.get("time") or "",
+                    "ticket": _switch_ticket(result),
+                    "lot": _switch_lot(result),
+                    "order": "MARKET",
+                    "note": "ZEUS AUTO",
+                })
+            except Exception as exc:
+                _auto_say(cfg, symbol + " order is on. " + str(exc))
         break
     if not placed and len(cfg.get("log") or []) == said:
         _auto_say(cfg, "Looking. Nothing new to send.")

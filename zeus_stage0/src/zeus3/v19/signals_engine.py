@@ -7306,6 +7306,7 @@ def note_placed(row: dict[str, Any]) -> None:
         "delta_5s": row.get("delta_5s"),
         "delta_60s": row.get("delta_60s"),
         "note": note,
+        "auto": row.get("auto") is True,
     }
     try:
         from zeus3.v19.desk_rules import trade_context

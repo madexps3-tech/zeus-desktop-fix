@@ -1,5 +1,5 @@
 --- /workspace/artifacts/ZEUS_AMENDED/src/zeus3/v19/signals_page.py	2026-12-10 20:19:06.399000000 +0000
-+++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2026-12-31 19:32:56.210735013 +0000
++++ /workspace/zeus_build/src/zeus3/v19/signals_page.py	2027-01-01 02:33:57.291791455 +0000
 @@ -31,16 +31,19 @@
      place_yen,
      place_value,
@@ -2700,7 +2700,24 @@
  def ice_enabled() -> bool:
      try:
          from zeus3.v19.telegram_alert import ice_enabled as saved
-@@ -4489,7 +6070,7 @@
+@@ -4468,7 +6049,7 @@
+ 
+ 
+ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
+-    """The selected symbol only. One fresh scalp at 1.5R inside the stop band. Nothing else."""
++    """The selected symbol only. A fresh scalp is advice. It does not send."""
+     if not scalp_enabled() or not isinstance(payload, dict):
+         return
+     symbol = str(payload.get("symbol") or "")
+@@ -4477,7 +6058,6 @@
+     for name in PAIRS:
+         if _positions(host, name):
+             return
+-    broker = str(payload.get("broker") or symbol)
+     row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
+     if row is None or not row.get("button") or not row.get("tradeable"):
+         return
+@@ -4489,7 +6069,7 @@
          return
      side = str(row.get("side") or "")
      market = str(row.get("market") or payload.get("market") or "").upper()
@@ -2709,7 +2726,7 @@
          return
      try:
          multiple = float(row.get("r") or 0)
-@@ -4500,7 +6081,11 @@
+@@ -4500,7 +6080,11 @@
          return
      if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
          return
@@ -2722,23 +2739,54 @@
          return
      if symbol == "BTCUSD":
          quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
-@@ -4550,7 +6135,15 @@
-             "reason": row.get("reason"),
-             "entry": entry,
-             "stop": stop,
-+            "original_stop": stop,
-             "target": target,
-+            "targets": row.get("targets") or [target],
-+            "market": row.get("market") or "",
-+            "time": row.get("time") or "",
-+            "ticket": _switch_ticket(result) if isinstance(result, dict) else None,
-+            "lot": _switch_lot(result) if isinstance(result, dict) else None,
-+            "order": "MARKET",
-+            "owner": "manager",
-             "note": "ZEUS SCALP AUTO",
-         })
+@@ -4519,42 +6103,12 @@
+             return
+         _SCALP_SENT.add(key)
+     try:
+-        result = host.runtime.execute_owner_order_clean(
+-            symbol=broker,
+-            timeframe=Timeframe.M1,
+-            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
+-            requested_entry=None,
+-            stop=stop,
+-            targets=(target,),
+-            target_specs=(),
+-            requested_risk_pct=float(typed),
+-            horizon_lane="INTRADAY",
+-            owner_note="ZEUS SCALP AUTO",
+-        )
+-    except Exception:
+-        with _SCALP_LOCK:
+-            _SCALP_SENT.discard(key)
+-        return
+-    if not isinstance(result, dict) or not result.get("submitted"):
+-        with _SCALP_LOCK:
+-            _SCALP_SENT.discard(key)
+-        return
+-    try:
+-        from zeus3.v19.signals_engine import note_placed
+-
+-        note_placed({
+-            "who": "machine",
+-            "symbol": symbol,
+-            "chart": "SCALP",
+-            "side": side,
+-            "reason": row.get("reason"),
+-            "entry": entry,
+-            "stop": stop,
+-            "target": target,
+-            "note": "ZEUS SCALP AUTO",
+-        })
++        cfg = _auto_load()
++        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
++        _auto_store(cfg)
      except Exception:
-@@ -4574,6 +6167,104 @@
+         pass
++    return
+ 
+ 
+ async def signals_scalp(host: Any, request: web.Request) -> web.Response:
+@@ -4574,6 +6128,104 @@
      return web.json_response({"ok": True, "on": scalp_enabled(), "risk": scalp_risk()})
  
  
@@ -2843,7 +2891,7 @@
  async def signals_positions(host: Any, request: web.Request) -> web.Response:
      """Profit from the broker snapshot already in memory. No chart rebuild."""
      symbol = str(request.query.get("symbol") or "").upper()
-@@ -4583,10 +6274,19 @@
+@@ -4583,10 +6235,19 @@
              for row in _positions(host, name):
                  row["symbol"] = name
                  found.append(row)
@@ -2864,7 +2912,7 @@
  
  
  def _quick_view(symbol: str, chart: str) -> dict[str, Any] | None:
-@@ -4608,17 +6308,66 @@
+@@ -4608,17 +6269,66 @@
      return quick
  
  
@@ -2933,7 +2981,7 @@
      if view and not scan and isinstance(_VIEW.get(symbol), dict):
          locked = _LOCK.acquire(timeout=2)
          if locked:
-@@ -4644,6 +6393,8 @@
+@@ -4644,6 +6354,8 @@
          cached = _LAST.get(symbol + "|" + chart)
          if cached and cached.get("candles"):
              return web.json_response(cached)
@@ -2942,7 +2990,7 @@
          return web.json_response({"ok": False, "message": "Still reading MetaTrader."}, status=503)
      try:
          payload = await asyncio.to_thread(_payload, symbol, chart, host, scan)
-@@ -4657,6 +6408,7 @@
+@@ -4657,6 +6369,7 @@
      if not scan and payload.get("candles"):
          _LAST[symbol + "|" + chart] = payload
          _VIEW[symbol] = payload
@@ -2950,7 +2998,7 @@
      try:
          from zeus3.v19.telegram_alert import announce, start
  
-@@ -4695,10 +6447,38 @@
+@@ -4695,10 +6408,38 @@
          return web.json_response({"ok": False, "message": "bad json"}, status=400)
      try:
          research = mark_taken(body if isinstance(body, dict) else {})
@@ -2989,7 +3037,7 @@
  _AUTO_HOST: Any = None
  _AUTO_THREAD: threading.Thread | None = None
  _AUTO_GUARD = threading.Lock()
-@@ -4795,22 +6575,1154 @@
+@@ -4795,22 +6536,1135 @@
      return False
  
  
@@ -3080,11 +3128,12 @@
 +    want = "BUY" if side == "BUY" else "SELL"
 +    for row in _positions(host, symbol):
 +        if row.get("working") != "limit" or want not in str(row.get("side") or ""):
-+            continue
+             continue
+-        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
 +        price = _switch_float(row.get("price_open"))
 +        if price is None:
              continue
--        if str(row.get("state") or "") in {"LATE", "OPEN"} or row.get("late"):
+-        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
 +        if abs(price - entry) <= max(abs(entry) * 1e-5, 0.02):
 +            return int(row.get("ticket") or 0)
 +    return 0
@@ -3095,8 +3144,7 @@
 +    pad = max(float(spread or 0.0), abs(entry) * 1e-5, 1e-6)
 +    for job in jobs:
 +        if job.get("symbol") != symbol:
-             continue
--        if str(row.get("reason") or "") in {"POTENTIAL", "OPEN", "ICEBERG_BREAK"}:
++            continue
 +        price = _switch_float(job.get("entry"))
 +        if price is not None and abs(price - entry) <= pad:
 +            return True
@@ -3266,29 +3314,10 @@
 +    target: float,
 +    risk_pct: float,
 +) -> tuple[int | None, float | None]:
++    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
 +    label = LABELS.get(symbol, symbol)
-+    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
-+    try:
-+        result = host.runtime.execute_owner_order_clean(
-+            symbol=str(payload.get("broker") or symbol),
-+            timeframe=Timeframe.M1,
-+            order_type=order_type,
-+            requested_entry=entry,
-+            stop=float(stop),
-+            targets=(float(target),),
-+            target_specs=(),
-+            requested_risk_pct=float(risk_pct),
-+            horizon_lane="INTRADAY",
-+            owner_note="SIGNALS PAGE " + chart,
-+        )
-+    except Exception as exc:
-+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + str(exc))
-+        return None, None
-+    if not isinstance(result, dict) or not result.get("submitted"):
-+        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
-+        _auto_say(cfg, label + " " + chart.lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
-+        return None, None
-+    return _switch_ticket(result), _switch_lot(result)
++    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
++    return None, None
 +
 +
 +def _switch_cancel(host: Any, ticket: int) -> bool:
@@ -3396,7 +3425,8 @@
 +        elif side.startswith("SELL"):
 +            side = "SELL"
 +        else:
-+            continue
+             continue
+-        return row
 +        jobs.append({
 +            "symbol": symbol,
 +            "chart": chart,
@@ -3756,8 +3786,7 @@
 +        try:
 +            found = int(pos.get("ticket") or 0)
 +        except (TypeError, ValueError):
-             continue
--        return row
++            continue
 +        if found == int(ticket) and str(pos.get("working") or "") == "limit":
 +            return True
 +    return False
@@ -4153,7 +4182,7 @@
      return None
  
  
-@@ -4843,7 +7755,8 @@
+@@ -4843,7 +7697,8 @@
              continue
          remembered = sent.get(str(row.get("symbol"))) if isinstance(sent.get(str(row.get("symbol"))), dict) else {}
          open_risk += float(remembered.get("risk_usd") or risk_usd)
@@ -4163,7 +4192,40 @@
      if not chosen_symbols:
          _auto_say(cfg, "Auto is on. No symbol is selected.")
          return
-@@ -4905,22 +7818,72 @@
+@@ -4900,27 +7755,105 @@
+         open_risk += risk_usd
+         placed = True
+         _auto_say(cfg, "SENT " + symbol + " " + str(row.get("chart")) + " " + str(row.get("side")) + " risk " + format(risk_usd, ".0f"))
++        if isinstance(result, dict) and result.get("submitted"):
++            try:
++                from zeus3.v19.signals_engine import note_placed
++
++                targets = list(row.get("targets") or [])
++                if not targets:
++                    targets = [target]
++                note_placed({
++                    "who": "machine",
++                    "auto": True,
++                    "symbol": symbol,
++                    "chart": row.get("chart"),
++                    "side": row.get("side"),
++                    "reason": row.get("reason") or row.get("chart"),
++                    "entry": row.get("entry"),
++                    "stop": row.get("stop"),
++                    "original_stop": row.get("original_stop") if row.get("original_stop") is not None else row.get("stop"),
++                    "target": target,
++                    "targets": targets,
++                    "market": row.get("market") or "",
++                    "time": row.get("time") or "",
++                    "ticket": _switch_ticket(result),
++                    "lot": _switch_lot(result),
++                    "order": "MARKET",
++                    "note": "ZEUS AUTO",
++                })
++            except Exception as exc:
++                _auto_say(cfg, symbol + " order is on. " + str(exc))
+         break
+     if not placed and len(cfg.get("log") or []) == said:
          _auto_say(cfg, "Looking. Nothing new to send.")
  
  
@@ -4244,7 +4306,7 @@
  
  
  def _auto_view(host: Any) -> dict[str, Any]:
-@@ -5157,7 +8120,9 @@
+@@ -5157,7 +8090,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4254,7 +4316,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5248,7 +8213,9 @@
+@@ -5248,7 +8183,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4264,7 +4326,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5299,7 +8266,9 @@
+@@ -5299,7 +8236,9 @@
  <header>
    <span class="brand">ZEUS</span>
    <a href="/v19/private">Private</a>
@@ -4274,7 +4336,7 @@
    <a href="/v19/ftmo">FTMO</a>
  </header>
  <main>
-@@ -5355,7 +8324,7 @@
+@@ -5355,7 +8294,7 @@
    const acct=state.account||{};
    document.getElementById("money").textContent="Balance "+money(acct.balance)+" · equity "+money(acct.equity)+" · one trade "+money(state.risk_usd)+" · max open "+money(state.max_usd);
    const rows=state.positions||[];
@@ -4283,7 +4345,7 @@
    document.getElementById("log").textContent=(state.log||[]).join("\n")||"Quiet.";
  }
  async function save(armed){
-@@ -5526,6 +8495,25 @@
+@@ -5526,6 +8465,25 @@
      return None, None
  
  
@@ -4309,7 +4371,7 @@
  def _manage_live(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any] | None:
      """Close, break even, and the target go through the account that is logged in."""
      mt5 = _execution_mt5(host)
-@@ -5599,9 +8587,13 @@
+@@ -5599,9 +8557,13 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = float(getattr(info, "volume_step", 0) or 0)
@@ -4324,7 +4386,7 @@
          point = float(getattr(info, "point", 0) or 0)
          spread_points = int(round((ask - bid) / point)) if point > 0 else 0
          request = {
-@@ -5698,13 +8690,19 @@
+@@ -5698,13 +8660,19 @@
              except (TypeError, ValueError):
                  return {"management": {"ok": False, "reason": "The partial is not a number. Nothing was sent."}, "broker_writes": 0}
              step = 0.01
@@ -4346,7 +4408,7 @@
              if lot > volume:
                  lot = volume
          request = {
-@@ -5749,6 +8747,49 @@
+@@ -5749,6 +8717,49 @@
  
  def _ticket_by_volume(host: Any, ticket: int, action: str, partial: Any, stop: Any, targets: Any) -> dict[str, Any]:
      """Close, partial, and stop edits go out on the account that is logged in."""
@@ -4396,7 +4458,7 @@
      live = _manage_live(host, ticket, action, partial, stop, targets)
      if live is not None:
          return live
-@@ -5931,7 +8972,16 @@
+@@ -5931,7 +8942,16 @@
      comment = str(getattr(result, "comment", "") or "")
      if ret not in done:
          return {"ok": False, "submitted": False, "message": comment or ("The broker refused it (" + str(ret) + ")."), "volume": sized}
@@ -4414,7 +4476,7 @@
  
  
  async def signals_fast_lot(host: Any, request: web.Request) -> web.Response:
-@@ -5972,6 +9022,9 @@
+@@ -5972,6 +8992,9 @@
                  "entry": None,
                  "stop": None,
                  "target": None,
