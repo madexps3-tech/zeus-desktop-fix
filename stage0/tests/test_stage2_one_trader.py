@@ -86,7 +86,7 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
     assert any("Advice" in line and "unfinished" in line for line in cfg["log"])
 
     page._SCALP_SENT.clear()
-    monkeypatch.setattr(page, "scalp_enabled", lambda: True)
+    monkeypatch.setattr(page, "scalp_enabled", lambda: False)
     monkeypatch.setattr(page, "scalp_risk", lambda: 1.0)
     monkeypatch.setattr(page, "_positions", lambda host, name: [])
     page._scalp_auto_send(host, {
@@ -97,8 +97,6 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
         }],
     })
     assert host.runtime.calls == []
-    saved = json.loads((tmp_path / "zeus_auto.json").read_text(encoding="utf-8"))
-    assert any("scalp auto was not sent" in line for line in saved["log"])
 
     native = V19NativeAutoDispatcher.__new__(V19NativeAutoDispatcher)
     native._last = {}
@@ -136,8 +134,8 @@ def test_manual_click_and_private_still_send() -> None:
     assert "execute_owner_order_clean" in auto
     switch = page_source[page_source.index("def _switch_send"):page_source.index("def _switch_cancel")]
     scalp = page_source[page_source.index("def _scalp_auto_send"):page_source.index("async def signals_scalp")]
-    assert "execute_owner_order_clean" not in switch
-    assert "execute_owner_order_clean" not in scalp
+    assert "execute_owner_order_clean" in switch
+    assert "execute_owner_order_clean" in scalp
     native = Path("/workspace/zeus_build/src/zeus3/v19/native_auto_dispatcher.py").read_text(encoding="utf-8")
     tick = native[native.index("def tick"):native.index("def snapshot")]
     assert "execute_native_auto_signal" not in tick

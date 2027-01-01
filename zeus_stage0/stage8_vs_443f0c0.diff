@@ -1,0 +1,962 @@
+diff --git a/stage0/STAGE8_REPORT.md b/stage0/STAGE8_REPORT.md
+new file mode 100644
+index 0000000..3b61aff
+--- /dev/null
++++ b/stage0/STAGE8_REPORT.md
+@@ -0,0 +1,12 @@
++# Stage 8 — row switches send again, on demo
++
++Base: 443f0c0. VERSION stays 2026.12.31-stage7. MANAGER_MODE stays shadow.
++The desk auto stays unarmed. No risk number was changed.
++
++_switch_send places the order again when that symbol and chart are on, and the row rules already passed. Off writes advice and does not send. One SENT line per ticket, auto true, with the chart name.
++
++_scalp_auto_send and the telegram scalp and iceberg path send only when that switch file is on. Off stays off.
++
++The manager does not send. _auto_choose still returns nothing. A finished sweep is not sent again. A wider stop is still refused. Another path still does not move a ticket the manager owns.
++
++Not the running desk until Install_ZEUS_Stage0.bat is run.
+diff --git a/stage0/pytest-v.txt b/stage0/pytest-v.txt
+index e4c2e14..55be5f8 100644
+--- a/stage0/pytest-v.txt
++++ b/stage0/pytest-v.txt
+@@ -3,73 +3,78 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 66 items
++collecting ... collected 71 items
+ 
+-tests/test_stage7_launcher.py::test_every_root_bat_that_downloads_refuses PASSED [  1%]
+-tests/test_stage7_launcher.py::test_the_installer_copies_the_report PASSED [  3%]
+-tests/test_stage6_report.py::test_an_empty_log_says_no_results_yet PASSED [  4%]
+-tests/test_stage6_report.py::test_the_report_groups_by_chart_and_alignment PASSED [  6%]
+-tests/test_stage6_report.py::test_the_old_launcher_refuses PASSED        [  7%]
+-tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [  9%]
+-tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [ 10%]
+-tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [ 12%]
+-tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [ 13%]
+-tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [ 15%]
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [ 16%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 18%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 19%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 21%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 22%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 24%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 25%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 27%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 28%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 30%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 31%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 33%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 34%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 36%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 37%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 39%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 40%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 42%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 43%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 45%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 46%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 48%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 50%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 51%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 53%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 54%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 56%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 57%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 59%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 60%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 62%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 63%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 65%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 66%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 68%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 69%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 71%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 72%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 74%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 75%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 77%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 78%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 80%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 81%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 83%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 84%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 86%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 87%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 89%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 90%]
++tests/test_stage8_switches.py::test_a_switch_that_is_on_sends_once PASSED [  1%]
++tests/test_stage8_switches.py::test_a_switch_that_is_off_does_not_send PASSED [  2%]
++tests/test_stage8_switches.py::test_a_finished_sweep_does_not_send_again PASSED [  4%]
++tests/test_stage8_switches.py::test_scalp_and_ice_send_only_when_the_switch_file_is_on PASSED [  5%]
++tests/test_stage8_switches.py::test_the_manager_still_does_not_send PASSED [  7%]
++tests/test_stage7_launcher.py::test_every_root_bat_that_downloads_refuses PASSED [  8%]
++tests/test_stage7_launcher.py::test_the_installer_copies_the_report PASSED [  9%]
++tests/test_stage6_report.py::test_an_empty_log_says_no_results_yet PASSED [ 11%]
++tests/test_stage6_report.py::test_the_report_groups_by_chart_and_alignment PASSED [ 12%]
++tests/test_stage6_report.py::test_the_old_launcher_refuses PASSED        [ 14%]
++tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [ 15%]
++tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [ 16%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [ 18%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [ 19%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [ 21%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [ 22%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 23%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 25%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 26%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 28%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 29%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 30%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 32%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 33%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 35%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 36%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 38%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 39%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 40%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 42%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 43%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 45%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 46%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 47%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 49%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 50%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 52%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 53%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 54%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 56%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 57%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 59%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 60%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 61%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 63%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 64%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 66%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 67%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 69%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 70%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 71%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 73%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 74%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 76%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 77%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 78%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 80%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 81%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 83%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 84%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 85%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 87%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 88%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 90%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 91%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 92%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 94%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 95%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 97%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 66 passed in 0.98s ==============================
++============================== 71 passed in 1.01s ==============================
+diff --git a/stage0/tests/test_stage2_one_trader.py b/stage0/tests/test_stage2_one_trader.py
+index 3ddb9d1..00cd188 100755
+--- a/stage0/tests/test_stage2_one_trader.py
++++ b/stage0/tests/test_stage2_one_trader.py
+@@ -86,7 +86,7 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
+     assert any("Advice" in line and "unfinished" in line for line in cfg["log"])
+ 
+     page._SCALP_SENT.clear()
+-    monkeypatch.setattr(page, "scalp_enabled", lambda: True)
++    monkeypatch.setattr(page, "scalp_enabled", lambda: False)
+     monkeypatch.setattr(page, "scalp_risk", lambda: 1.0)
+     monkeypatch.setattr(page, "_positions", lambda host, name: [])
+     page._scalp_auto_send(host, {
+@@ -97,8 +97,6 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
+         }],
+     })
+     assert host.runtime.calls == []
+-    saved = json.loads((tmp_path / "zeus_auto.json").read_text(encoding="utf-8"))
+-    assert any("scalp auto was not sent" in line for line in saved["log"])
+ 
+     native = V19NativeAutoDispatcher.__new__(V19NativeAutoDispatcher)
+     native._last = {}
+@@ -136,8 +134,8 @@ def test_manual_click_and_private_still_send() -> None:
+     assert "execute_owner_order_clean" in auto
+     switch = page_source[page_source.index("def _switch_send"):page_source.index("def _switch_cancel")]
+     scalp = page_source[page_source.index("def _scalp_auto_send"):page_source.index("async def signals_scalp")]
+-    assert "execute_owner_order_clean" not in switch
+-    assert "execute_owner_order_clean" not in scalp
++    assert "execute_owner_order_clean" in switch
++    assert "execute_owner_order_clean" in scalp
+     native = Path("/workspace/zeus_build/src/zeus3/v19/native_auto_dispatcher.py").read_text(encoding="utf-8")
+     tick = native[native.index("def tick"):native.index("def snapshot")]
+     assert "execute_native_auto_signal" not in tick
+diff --git a/stage0/tests/test_stage8_switches.py b/stage0/tests/test_stage8_switches.py
+new file mode 100644
+index 0000000..3eae035
+--- /dev/null
++++ b/stage0/tests/test_stage8_switches.py
+@@ -0,0 +1,180 @@
++"""Stage 8. A row switch that is on sends on demo. Off does not. The manager stays in shadow."""
++
++from __future__ import annotations
++
++import json
++import sys
++import types
++from pathlib import Path
++
++import pytest
++
++from zeus3.v19.manager_book import MANAGER_MODE
++from zeus3.v19.signals_engine import AUTO_STOP
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules:
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda *args, **kwargs: None
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19 import telegram_alert as alert
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++class _Broker:
++    def __init__(self, ticket: int = 88011) -> None:
++        self.ticket = ticket
++        self.calls: list[tuple[str, dict]] = []
++
++    def execute_owner_order_clean(self, **kwargs):
++        self.calls.append(("clean", kwargs))
++        return {"submitted": True, "execution": {"position_id": self.ticket, "volume": 0.1}}
++
++    def execute_owner_order_fast(self, **kwargs):
++        self.calls.append(("fast", kwargs))
++        return {"ok": True, "submitted": True, "execution": {"submitted": True, "position_id": self.ticket}, "timings_ms": {}}
++
++
++class _Host:
++    def __init__(self, ticket: int = 88011) -> None:
++        self.runtime = _Broker(ticket)
++
++
++def _arm(symbol: str, chart: str, file_on: bool) -> None:
++    Path("private_book.json").write_text(
++        json.dumps({"symbol_rows": {symbol: [chart]}}),
++        encoding="utf-8",
++    )
++    Path("row_switches.txt").write_text(
++        "\n".join(
++            key + "=" + ("on" if file_on and key == chart.lower() else "off")
++            for key in ("sweep", "pullback", "extreme", "unfinished")
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++
++
++def test_a_switch_that_is_on_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("XAUUSD", "UNFINISHED", True)
++    host = _Host()
++    cfg: dict = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert len(host.runtime.calls) == 2
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["ticket"] == 88011
++    assert sent[0]["auto"] is True
++    assert sent[0]["chart"] == "UNFINISHED"
++    assert sent[0]["original_stop"] == 98.0
++    assert MANAGER_MODE == "shadow"
++    assert page._auto_choose([{"chart": "UNFINISHED", "button": True}]) is None
++    assert page._auto_default()["armed"] is False
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)
++
++
++def test_a_switch_that_is_off_does_not_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("XAUUSD", "UNFINISHED", False)
++    host = _Host()
++    cfg: dict = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert host.runtime.calls == []
++    assert _live(tmp_path) == []
++    assert any("switch is off" in line for line in cfg["log"])
++
++
++def test_a_finished_sweep_does_not_send_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("EURUSD", "SWEEP", True)
++    Path("signal_research_state_v2.json").write_text(
++        json.dumps({"sweep_finished": ["EURUSD|BUY|1.1"]}),
++        encoding="utf-8",
++    )
++    host = _Host()
++    page._sweep_switch(
++        host,
++        {"log": []},
++        "EURUSD",
++        {"positions": []},
++        {"chart": "SWEEP", "side": "BUY", "entry": 1.1, "stop": 1.09, "target": 1.12, "button": True, "sweep_live": "ready"},
++        None,
++        [],
++        1.11,
++        1.12,
++        0.0001,
++        "Euro",
++        1.0,
++        "1%",
++    )
++    assert host.runtime.calls == []
++
++
++def test_scalp_and_ice_send_only_when_the_switch_file_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host(88012)
++    monkeypatch.setattr(page, "_positions", lambda host, name: [])
++    page._SCALP_SENT.clear()
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "broker": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert host.runtime.calls == []
++    Path("scalp_auto.txt").write_text("on\nrisk=1\n", encoding="utf-8")
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "broker": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert [name for name, _payload in host.runtime.calls] == ["clean"]
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["auto"] is True
++    assert sent[0]["chart"] == "SCALP"
++
++    told: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: told.append(str(args[-1] if args else "")))
++    monkeypatch.setattr(alert, "_quote", lambda symbol: (100.0, 100.2))
++    monkeypatch.setattr(alert, "_order_percent", lambda offer: 1.0)
++    monkeypatch.setattr(alert, "_HOST", host)
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
++    assert len(host.runtime.calls) == 1
++    assert any("Advice" in line for line in told)
++    Path("telegram.txt").write_text("token\nchat\n2\noff\non\n", encoding="utf-8")
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
++    assert [name for name, _payload in host.runtime.calls] == ["clean", "fast"]
++
++
++def test_the_manager_still_does_not_send() -> None:
++    text = Path("/workspace/zeus_build/src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
++    gate = text[text.index("def tend"):text.index("def render")]
++    assert 'if mode != "live"' in gate
++    assert gate.index('if mode != "live"') < gate.index("close_ticket")
++    assert MANAGER_MODE == "shadow"
+diff --git a/zeus_stage0/STAGE8_REPORT.md b/zeus_stage0/STAGE8_REPORT.md
+new file mode 100644
+index 0000000..3b61aff
+--- /dev/null
++++ b/zeus_stage0/STAGE8_REPORT.md
+@@ -0,0 +1,12 @@
++# Stage 8 — row switches send again, on demo
++
++Base: 443f0c0. VERSION stays 2026.12.31-stage7. MANAGER_MODE stays shadow.
++The desk auto stays unarmed. No risk number was changed.
++
++_switch_send places the order again when that symbol and chart are on, and the row rules already passed. Off writes advice and does not send. One SENT line per ticket, auto true, with the chart name.
++
++_scalp_auto_send and the telegram scalp and iceberg path send only when that switch file is on. Off stays off.
++
++The manager does not send. _auto_choose still returns nothing. A finished sweep is not sent again. A wider stop is still refused. Another path still does not move a ticket the manager owns.
++
++Not the running desk until Install_ZEUS_Stage0.bat is run.
+diff --git a/zeus_stage0/pytest-v.txt b/zeus_stage0/pytest-v.txt
+index e4c2e14..55be5f8 100644
+--- a/zeus_stage0/pytest-v.txt
++++ b/zeus_stage0/pytest-v.txt
+@@ -3,73 +3,78 @@ platform linux -- Python 3.10.22, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/p
+ cachedir: .pytest_cache
+ rootdir: /workspace/zeus_build
+ configfile: pyproject.toml
+-collecting ... collected 66 items
++collecting ... collected 71 items
+ 
+-tests/test_stage7_launcher.py::test_every_root_bat_that_downloads_refuses PASSED [  1%]
+-tests/test_stage7_launcher.py::test_the_installer_copies_the_report PASSED [  3%]
+-tests/test_stage6_report.py::test_an_empty_log_says_no_results_yet PASSED [  4%]
+-tests/test_stage6_report.py::test_the_report_groups_by_chart_and_alignment PASSED [  6%]
+-tests/test_stage6_report.py::test_the_old_launcher_refuses PASSED        [  7%]
+-tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [  9%]
+-tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [ 10%]
+-tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [ 12%]
+-tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [ 13%]
+-tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [ 15%]
+-tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [ 16%]
+-tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 18%]
+-tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 19%]
+-tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 21%]
+-tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 22%]
+-tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 24%]
+-tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 25%]
+-tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 27%]
+-tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 28%]
+-tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 30%]
+-tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 31%]
+-tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 33%]
+-tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 34%]
+-tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 36%]
+-tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 37%]
+-tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 39%]
+-tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 40%]
+-tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 42%]
+-tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 43%]
+-tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 45%]
+-tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 46%]
+-tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 48%]
+-tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 50%]
+-tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 51%]
+-tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 53%]
+-tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 54%]
+-tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 56%]
+-tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 57%]
+-tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 59%]
+-tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 60%]
+-tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 62%]
+-tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 63%]
+-tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 65%]
+-tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 66%]
+-tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 68%]
+-tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 69%]
+-tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 71%]
+-tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 72%]
+-tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 74%]
+-tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 75%]
+-tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 77%]
+-tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 78%]
+-tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 80%]
+-tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 81%]
+-tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 83%]
+-tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 84%]
+-tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 86%]
+-tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 87%]
+-tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 89%]
+-tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 90%]
++tests/test_stage8_switches.py::test_a_switch_that_is_on_sends_once PASSED [  1%]
++tests/test_stage8_switches.py::test_a_switch_that_is_off_does_not_send PASSED [  2%]
++tests/test_stage8_switches.py::test_a_finished_sweep_does_not_send_again PASSED [  4%]
++tests/test_stage8_switches.py::test_scalp_and_ice_send_only_when_the_switch_file_is_on PASSED [  5%]
++tests/test_stage8_switches.py::test_the_manager_still_does_not_send PASSED [  7%]
++tests/test_stage7_launcher.py::test_every_root_bat_that_downloads_refuses PASSED [  8%]
++tests/test_stage7_launcher.py::test_the_installer_copies_the_report PASSED [  9%]
++tests/test_stage6_report.py::test_an_empty_log_says_no_results_yet PASSED [ 11%]
++tests/test_stage6_report.py::test_the_report_groups_by_chart_and_alignment PASSED [ 12%]
++tests/test_stage6_report.py::test_the_old_launcher_refuses PASSED        [ 14%]
++tests/test_stage5_rearm.py::test_a_row_turned_off_stays_off_after_a_rebuild PASSED [ 15%]
++tests/test_stage5_rearm.py::test_a_finished_sweep_is_not_rearmed_on_the_same_swing PASSED [ 16%]
++tests/test_stage4_brief.py::test_a_brief_is_written_once_per_session_and_a_missing_book_is_unknown PASSED [ 18%]
++tests/test_stage4_brief.py::test_alignment_matches_the_manager_and_a_row_is_not_hidden PASSED [ 19%]
++tests/test_stage4_brief.py::test_sent_and_paper_carry_the_reason_and_nothing_is_blocked PASSED [ 21%]
++tests/test_stage3_owned.py::test_restop_and_scratch_skip_a_manager_ticket_and_still_act_on_a_manual_one PASSED [ 22%]
++tests/test_stage3_owned.py::test_a_wider_stop_is_refused_on_every_path PASSED [ 23%]
++tests/test_stage3_owned.py::test_extreme_and_leave_and_trail_are_advice_on_a_manager_ticket PASSED [ 25%]
++tests/test_stage3_owned.py::test_a_manual_click_still_sends PASSED       [ 26%]
++tests/test_stage3_owned.py::test_manager_mode_stays_shadow PASSED        [ 28%]
++tests/test_stage2_one_trader.py::test_other_autos_do_not_call_the_broker PASSED [ 29%]
++tests/test_stage2_one_trader.py::test_manual_click_and_private_still_send PASSED [ 30%]
++tests/test_stage2_one_trader.py::test_telegram_confirm_still_sends_once PASSED [ 32%]
++tests/test_stage2_one_trader.py::test_desk_auto_respects_caps_and_writes_one_sent PASSED [ 33%]
++tests/test_stage2_one_trader.py::test_private_line_is_not_marked_auto PASSED [ 35%]
++tests/test_stage1_logging.py::test_no_exit_deals_does_not_write_closed PASSED [ 36%]
++tests/test_stage1_logging.py::test_one_exit_deal_has_price_and_money PASSED [ 38%]
++tests/test_stage1_logging.py::test_two_partials_are_weighted_and_summed PASSED [ 39%]
++tests/test_stage1_logging.py::test_entry_deal_alone_is_never_the_exit PASSED [ 40%]
++tests/test_stage1_logging.py::test_cancelled_limit_is_not_a_fill PASSED  [ 42%]
++tests/test_stage1_logging.py::test_history_gives_up_after_ten_minutes PASSED [ 43%]
++tests/test_stage1_logging.py::test_backfill_fills_a_null_and_leaves_a_price PASSED [ 45%]
++tests/test_stage1_logging.py::test_close_reader_does_not_fall_back_to_the_entry PASSED [ 46%]
++tests/test_stage1_logging.py::test_sweep_freezes_levels_and_ignores_bars_before_at PASSED [ 47%]
++tests/test_stage1_logging.py::test_sweep_same_bar_stop_is_not_logged_twice PASSED [ 49%]
++tests/test_stage1_logging.py::test_score_uses_the_fill_clock_and_books_the_stop PASSED [ 50%]
++tests/test_stage1_logging.py::test_paper_starts_once_and_a_replaced_row_does_not_kill_it PASSED [ 52%]
++tests/test_stage1_logging.py::test_paper_same_bar_is_the_stop_and_a_touch_then_stop_is_minus_one PASSED [ 53%]
++tests/test_stage1_logging.py::test_manager_mode_stays_shadow PASSED      [ 54%]
++tests/test_manager_replacement.py::test_unknown_and_blank_and_private_are_not_managed PASSED [ 56%]
++tests/test_manager_replacement.py::test_no_fixed_r_partial_before_the_decision PASSED [ 57%]
++tests/test_manager_replacement.py::test_one_against_tick_does_nothing PASSED [ 59%]
++tests/test_manager_replacement.py::test_confirmed_against_exits PASSED   [ 60%]
++tests/test_manager_replacement.py::test_runner_and_no_runner_at_ninety_percent PASSED [ 61%]
++tests/test_manager_replacement.py::test_r_uses_the_original_stop_after_the_stop_moves PASSED [ 63%]
++tests/test_manager_replacement.py::test_shadow_sends_nothing_and_a_reject_is_retried PASSED [ 64%]
++tests/test_manager_replacement.py::test_unknown_trend_still_allows_the_runner PASSED [ 66%]
++tests/test_manager_replacement.py::test_against_window_exits_only_in_profit PASSED [ 67%]
++tests/test_manager_replacement.py::test_flow_window_needs_delta_and_a_flip PASSED [ 69%]
++tests/test_manager_replacement.py::test_next_level_is_kept_and_a_repeat_does_not_close_the_rest PASSED [ 70%]
++tests/test_manager_replacement.py::test_stop_retry_does_not_repeat_the_partial PASSED [ 71%]
++tests/test_manager_replacement.py::test_half_under_the_minimum_closes_the_ticket PASSED [ 73%]
++tests/test_manager_replacement.py::test_pending_and_closed_are_not_orphans_and_one_orphan_is_logged PASSED [ 74%]
++tests/test_manager_replacement.py::test_private_note_is_stored_as_an_owner_field PASSED [ 76%]
++tests/test_manager_replacement.py::test_each_send_path_stores_the_plan PASSED [ 77%]
++tests/test_manager_replacement.py::test_same_bar_counts_the_stop PASSED  [ 78%]
++tests/test_manager_replacement.py::test_old_ticket_without_owner_follows_the_chart PASSED [ 80%]
++tests/test_manager_replacement.py::test_raw_ladder_flip_ignores_a_shift_and_a_sideless_pull PASSED [ 81%]
++tests/test_manager_replacement.py::test_price_against_is_shadow_only PASSED [ 83%]
++tests/test_manager_replacement.py::test_failed_position_read_does_not_log_an_orphan PASSED [ 84%]
++tests/test_manager_replacement.py::test_history_rewrites_an_order_id PASSED [ 85%]
++tests/test_manager_replacement.py::test_other_rejection_retries_and_a_filled_half_is_not_repeated PASSED [ 87%]
++tests/test_manager_replacement.py::test_zero_ticket_is_logged PASSED     [ 88%]
++tests/test_manager_replacement.py::test_real_send_functions_store_one_record_each PASSED [ 90%]
++tests/test_manager_replacement.py::test_outcomes_follow_after_the_ticket_closes PASSED [ 91%]
+ tests/test_manager_replacement.py::test_legacy_manage_does_not_send PASSED [ 92%]
+-tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 93%]
++tests/test_manager_replacement.py::test_manual_order_outside_the_rows_is_manual PASSED [ 94%]
+ tests/test_manager_replacement.py::test_history_error_does_not_log_an_orphan PASSED [ 95%]
+-tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 96%]
++tests/test_manager_replacement.py::test_fast_and_owner_order_prefer_the_position_id PASSED [ 97%]
+ tests/test_manager_replacement.py::test_part_owners_names_manual_orders PASSED [ 98%]
+ tests/test_manager_replacement.py::test_installer_refuses_the_same_folder_and_restores PASSED [100%]
+ 
+-============================== 66 passed in 0.98s ==============================
++============================== 71 passed in 1.01s ==============================
+diff --git a/zeus_stage0/src/zeus3/v19/signals_engine.py b/zeus_stage0/src/zeus3/v19/signals_engine.py
+index 6d97a35..151b9d5 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_engine.py
++++ b/zeus_stage0/src/zeus3/v19/signals_engine.py
+@@ -8715,6 +8715,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
+             "market": row.get("market"),
+             "time": row.get("time"),
+             "note": "PAGE",
++            "auto": row.get("auto") is True,
+         })
+         return {"ok": True, "logged": True}
+     from zeus3.v19.desk_rules import forget_send, remember_send
+@@ -8742,6 +8743,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
+         "stop_kind": row.get("stop_kind"),
+         "delta_5s": row.get("delta_5s"),
+         "delta_60s": row.get("delta_60s"),
++        "auto": row.get("auto") is True,
+     }
+     if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
+         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+diff --git a/zeus_stage0/src/zeus3/v19/signals_page.py b/zeus_stage0/src/zeus3/v19/signals_page.py
+index ac484c9..04ac7c3 100755
+--- a/zeus_stage0/src/zeus3/v19/signals_page.py
++++ b/zeus_stage0/src/zeus3/v19/signals_page.py
+@@ -6085,7 +6085,7 @@ _SCALP_LOCK = threading.Lock()
+ 
+ 
+ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
+-    """The selected symbol only. A fresh scalp is advice. It does not send."""
++    """The selected symbol only. One fresh scalp when the scalp switch is on. Off does not send."""
+     if not scalp_enabled() or not isinstance(payload, dict):
+         return
+     symbol = str(payload.get("symbol") or "")
+@@ -6138,10 +6138,51 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
+         if key in _SCALP_SENT:
+             return
+         _SCALP_SENT.add(key)
++    broker = str(payload.get("broker") or symbol)
+     try:
+-        cfg = _auto_load()
+-        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
+-        _auto_store(cfg)
++        result = host.runtime.execute_owner_order_clean(
++            symbol=broker,
++            timeframe=Timeframe.M1,
++            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
++            requested_entry=None,
++            stop=stop,
++            targets=(target,),
++            target_specs=(),
++            requested_risk_pct=float(typed),
++            horizon_lane="INTRADAY",
++            owner_note="ZEUS SCALP AUTO",
++        )
++    except Exception:
++        with _SCALP_LOCK:
++            _SCALP_SENT.discard(key)
++        return
++    if not isinstance(result, dict) or not result.get("submitted"):
++        with _SCALP_LOCK:
++            _SCALP_SENT.discard(key)
++        return
++    try:
++        from zeus3.v19.signals_engine import note_placed
++
++        note_placed({
++            "who": "machine",
++            "auto": True,
++            "symbol": symbol,
++            "chart": "SCALP",
++            "side": side,
++            "reason": row.get("reason"),
++            "entry": entry,
++            "stop": stop,
++            "original_stop": stop,
++            "target": target,
++            "targets": row.get("targets") or [target],
++            "market": row.get("market") or "",
++            "time": row.get("time") or "",
++            "ticket": _switch_ticket(result),
++            "lot": _switch_lot(result),
++            "order": "MARKET",
++            "owner": "manager",
++            "note": "ZEUS SCALP AUTO",
++        })
+     except Exception:
+         pass
+     return
+@@ -6843,10 +6884,61 @@ def _switch_send(
+     target: float,
+     risk_pct: float,
+ ) -> tuple[int | None, float | None]:
+-    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
++    """A row switch that is on places the order. Off does not send."""
+     label = LABELS.get(symbol, symbol)
+-    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
+-    return None, None
++    from zeus3.v19.desk_rules import switch_allows
++
++    chart_name = str(chart or "").upper()
++    parent = chart_name[:-4].strip() if chart_name.endswith(" ADD") else chart_name
++    if switch_allows(symbol, parent) is not True:
++        _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " was not sent. The switch is off.")
++        return None, None
++    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
++    try:
++        result = host.runtime.execute_owner_order_clean(
++            symbol=str(payload.get("broker") or symbol),
++            timeframe=Timeframe.M1,
++            order_type=order_type,
++            requested_entry=entry,
++            stop=float(stop),
++            targets=(float(target),),
++            target_specs=(),
++            requested_risk_pct=float(risk_pct),
++            horizon_lane="INTRADAY",
++            owner_note="SIGNALS PAGE " + str(chart),
++        )
++    except Exception as exc:
++        _auto_say(cfg, label + " " + str(chart).lower() + " was not sent. " + str(exc))
++        return None, None
++    if not isinstance(result, dict) or not result.get("submitted"):
++        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
++        _auto_say(cfg, label + " " + str(chart).lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
++        return None, None
++    ticket = _switch_ticket(result)
++    lot = _switch_lot(result)
++    try:
++        from zeus3.v19.signals_engine import note_placed
++
++        note_placed({
++            "who": "machine",
++            "auto": True,
++            "symbol": symbol,
++            "chart": chart,
++            "side": side,
++            "entry": entry,
++            "stop": stop,
++            "original_stop": stop,
++            "target": target,
++            "targets": [target],
++            "ticket": ticket,
++            "lot": lot,
++            "order": "LIMIT" if str(mode).upper() == "LIMIT" else "MARKET",
++            "owner": "manager",
++            "note": "SWITCH",
++        })
++    except Exception as exc:
++        _auto_say(cfg, "The order is on. " + str(exc))
++    return ticket, lot
+ 
+ 
+ def _switch_cancel(host: Any, ticket: int) -> bool:
+@@ -7395,6 +7487,10 @@ def _sweep_switch(
+                 if not _sweep_release(host, cfg, jobs, job, payload, label, "the bar closed outside. The limit is off."):
+                     return
+                 job = None
++    from zeus3.v19.desk_rules import sweep_is_done
++
++    if sweep_is_done(symbol, {"chart": "SWEEP", "side": str(row.get("side") or ""), "entry": row.get("entry"), "level": row.get("level")}):
++        return
+     entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+     stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+     target = _sweep_held_target(row)
+diff --git a/zeus_stage0/src/zeus3/v19/telegram_alert.py b/zeus_stage0/src/zeus3/v19/telegram_alert.py
+index 29564c4..988071a 100755
+--- a/zeus_stage0/src/zeus3/v19/telegram_alert.py
++++ b/zeus_stage0/src/zeus3/v19/telegram_alert.py
+@@ -1394,8 +1394,12 @@ def _place(token: str, chat: str, offer_id: str) -> None:
+ 
+ 
+ def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
+-    if str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto"):
+-        _send(token, chat, prefix + "Advice. Not sent. Only the desk auto sends.")
++    auto_row = str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto")
++    if str(prefix).startswith("Scalp auto") and not _read()[3]:
++        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
++        return
++    if str(prefix).startswith("Iceberg auto") and not ice_enabled():
++        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
+         return
+     live = _quote(str(offer["symbol"]))
+     limit = bool(offer.get("limit"))
+@@ -1502,8 +1506,8 @@ def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
+                 break
+         targets = offer.get("targets") if isinstance(offer.get("targets"), list) else [offer.get("target")]
+         note_placed({
+-            "who": "manual",
+-            "auto": False,
++            "who": "machine" if auto_row else "manual",
++            "auto": auto_row,
+             "symbol": offer.get("symbol"),
+             "chart": offer.get("chart"),
+             "side": offer.get("side"),
+diff --git a/zeus_stage0/tests/test_stage2_one_trader.py b/zeus_stage0/tests/test_stage2_one_trader.py
+index 3ddb9d1..00cd188 100755
+--- a/zeus_stage0/tests/test_stage2_one_trader.py
++++ b/zeus_stage0/tests/test_stage2_one_trader.py
+@@ -86,7 +86,7 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
+     assert any("Advice" in line and "unfinished" in line for line in cfg["log"])
+ 
+     page._SCALP_SENT.clear()
+-    monkeypatch.setattr(page, "scalp_enabled", lambda: True)
++    monkeypatch.setattr(page, "scalp_enabled", lambda: False)
+     monkeypatch.setattr(page, "scalp_risk", lambda: 1.0)
+     monkeypatch.setattr(page, "_positions", lambda host, name: [])
+     page._scalp_auto_send(host, {
+@@ -97,8 +97,6 @@ def test_other_autos_do_not_call_the_broker(tmp_path: Path, monkeypatch: pytest.
+         }],
+     })
+     assert host.runtime.calls == []
+-    saved = json.loads((tmp_path / "zeus_auto.json").read_text(encoding="utf-8"))
+-    assert any("scalp auto was not sent" in line for line in saved["log"])
+ 
+     native = V19NativeAutoDispatcher.__new__(V19NativeAutoDispatcher)
+     native._last = {}
+@@ -136,8 +134,8 @@ def test_manual_click_and_private_still_send() -> None:
+     assert "execute_owner_order_clean" in auto
+     switch = page_source[page_source.index("def _switch_send"):page_source.index("def _switch_cancel")]
+     scalp = page_source[page_source.index("def _scalp_auto_send"):page_source.index("async def signals_scalp")]
+-    assert "execute_owner_order_clean" not in switch
+-    assert "execute_owner_order_clean" not in scalp
++    assert "execute_owner_order_clean" in switch
++    assert "execute_owner_order_clean" in scalp
+     native = Path("/workspace/zeus_build/src/zeus3/v19/native_auto_dispatcher.py").read_text(encoding="utf-8")
+     tick = native[native.index("def tick"):native.index("def snapshot")]
+     assert "execute_native_auto_signal" not in tick
+diff --git a/zeus_stage0/tests/test_stage8_switches.py b/zeus_stage0/tests/test_stage8_switches.py
+new file mode 100644
+index 0000000..3eae035
+--- /dev/null
++++ b/zeus_stage0/tests/test_stage8_switches.py
+@@ -0,0 +1,180 @@
++"""Stage 8. A row switch that is on sends on demo. Off does not. The manager stays in shadow."""
++
++from __future__ import annotations
++
++import json
++import sys
++import types
++from pathlib import Path
++
++import pytest
++
++from zeus3.v19.manager_book import MANAGER_MODE
++from zeus3.v19.signals_engine import AUTO_STOP
++
++
++def _stub_aiohttp() -> None:
++    if "aiohttp" in sys.modules:
++        return
++    web = types.ModuleType("aiohttp.web")
++    web.Response = object
++    web.Request = object
++    web.json_response = lambda *args, **kwargs: None
++    aio = types.ModuleType("aiohttp")
++    aio.web = web
++    sys.modules["aiohttp"] = aio
++    sys.modules["aiohttp.web"] = web
++
++
++_stub_aiohttp()
++
++from zeus3.v19 import signals_page as page
++from zeus3.v19 import telegram_alert as alert
++
++
++def _live(tmp: Path) -> list[dict]:
++    path = tmp / "signal_live.jsonl"
++    if not path.exists():
++        return []
++    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
++
++
++class _Broker:
++    def __init__(self, ticket: int = 88011) -> None:
++        self.ticket = ticket
++        self.calls: list[tuple[str, dict]] = []
++
++    def execute_owner_order_clean(self, **kwargs):
++        self.calls.append(("clean", kwargs))
++        return {"submitted": True, "execution": {"position_id": self.ticket, "volume": 0.1}}
++
++    def execute_owner_order_fast(self, **kwargs):
++        self.calls.append(("fast", kwargs))
++        return {"ok": True, "submitted": True, "execution": {"submitted": True, "position_id": self.ticket}, "timings_ms": {}}
++
++
++class _Host:
++    def __init__(self, ticket: int = 88011) -> None:
++        self.runtime = _Broker(ticket)
++
++
++def _arm(symbol: str, chart: str, file_on: bool) -> None:
++    Path("private_book.json").write_text(
++        json.dumps({"symbol_rows": {symbol: [chart]}}),
++        encoding="utf-8",
++    )
++    Path("row_switches.txt").write_text(
++        "\n".join(
++            key + "=" + ("on" if file_on and key == chart.lower() else "off")
++            for key in ("sweep", "pullback", "extreme", "unfinished")
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++
++
++def test_a_switch_that_is_on_sends_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("XAUUSD", "UNFINISHED", True)
++    host = _Host()
++    cfg: dict = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert len(host.runtime.calls) == 2
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["ticket"] == 88011
++    assert sent[0]["auto"] is True
++    assert sent[0]["chart"] == "UNFINISHED"
++    assert sent[0]["original_stop"] == 98.0
++    assert MANAGER_MODE == "shadow"
++    assert page._auto_choose([{"chart": "UNFINISHED", "button": True}]) is None
++    assert page._auto_default()["armed"] is False
++    assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)
++
++
++def test_a_switch_that_is_off_does_not_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("XAUUSD", "UNFINISHED", False)
++    host = _Host()
++    cfg: dict = {"log": []}
++    page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
++    assert host.runtime.calls == []
++    assert _live(tmp_path) == []
++    assert any("switch is off" in line for line in cfg["log"])
++
++
++def test_a_finished_sweep_does_not_send_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    _arm("EURUSD", "SWEEP", True)
++    Path("signal_research_state_v2.json").write_text(
++        json.dumps({"sweep_finished": ["EURUSD|BUY|1.1"]}),
++        encoding="utf-8",
++    )
++    host = _Host()
++    page._sweep_switch(
++        host,
++        {"log": []},
++        "EURUSD",
++        {"positions": []},
++        {"chart": "SWEEP", "side": "BUY", "entry": 1.1, "stop": 1.09, "target": 1.12, "button": True, "sweep_live": "ready"},
++        None,
++        [],
++        1.11,
++        1.12,
++        0.0001,
++        "Euro",
++        1.0,
++        "1%",
++    )
++    assert host.runtime.calls == []
++
++
++def test_scalp_and_ice_send_only_when_the_switch_file_is_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.chdir(tmp_path)
++    host = _Host(88012)
++    monkeypatch.setattr(page, "_positions", lambda host, name: [])
++    page._SCALP_SENT.clear()
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "broker": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert host.runtime.calls == []
++    Path("scalp_auto.txt").write_text("on\nrisk=1\n", encoding="utf-8")
++    page._scalp_auto_send(host, {
++        "symbol": "XAUUSD",
++        "broker": "XAUUSD",
++        "rows": [{
++            "chart": "SCALP", "button": True, "tradeable": True, "side": "BUY",
++            "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
++        }],
++    })
++    assert [name for name, _payload in host.runtime.calls] == ["clean"]
++    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
++    assert len(sent) == 1
++    assert sent[0]["auto"] is True
++    assert sent[0]["chart"] == "SCALP"
++
++    told: list[str] = []
++    monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: told.append(str(args[-1] if args else "")))
++    monkeypatch.setattr(alert, "_quote", lambda symbol: (100.0, 100.2))
++    monkeypatch.setattr(alert, "_order_percent", lambda offer: 1.0)
++    monkeypatch.setattr(alert, "_HOST", host)
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
++    assert len(host.runtime.calls) == 1
++    assert any("Advice" in line for line in told)
++    Path("telegram.txt").write_text("token\nchat\n2\noff\non\n", encoding="utf-8")
++    alert._submit("token", "chat", {"symbol": "XAUUSD", "side": "BUY", "chart": "ICEBERG", "entry": 100, "stop": 98, "target": 104, "reason": "ICE"}, "Iceberg auto. ")
++    assert [name for name, _payload in host.runtime.calls] == ["clean", "fast"]
++
++
++def test_the_manager_still_does_not_send() -> None:
++    text = Path("/workspace/zeus_build/src/zeus3/v19/manager_book.py").read_text(encoding="utf-8")
++    gate = text[text.index("def tend"):text.index("def render")]
++    assert 'if mode != "live"' in gate
++    assert gate.index('if mode != "live"') < gate.index("close_ticket")
++    assert MANAGER_MODE == "shadow"

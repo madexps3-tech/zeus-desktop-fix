@@ -1394,8 +1394,12 @@ def _place(token: str, chat: str, offer_id: str) -> None:
 
 
 def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
-    if str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto"):
-        _send(token, chat, prefix + "Advice. Not sent. Only the desk auto sends.")
+    auto_row = str(prefix).startswith("Scalp auto") or str(prefix).startswith("Iceberg auto")
+    if str(prefix).startswith("Scalp auto") and not _read()[3]:
+        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
+        return
+    if str(prefix).startswith("Iceberg auto") and not ice_enabled():
+        _send(token, chat, prefix + "Advice. Not sent. The switch is off.")
         return
     live = _quote(str(offer["symbol"]))
     limit = bool(offer.get("limit"))
@@ -1502,8 +1506,8 @@ def _submit(token: str, chat: str, offer: dict[str, Any], prefix: str) -> None:
                 break
         targets = offer.get("targets") if isinstance(offer.get("targets"), list) else [offer.get("target")]
         note_placed({
-            "who": "manual",
-            "auto": False,
+            "who": "machine" if auto_row else "manual",
+            "auto": auto_row,
             "symbol": offer.get("symbol"),
             "chart": offer.get("chart"),
             "side": offer.get("side"),

@@ -6085,7 +6085,7 @@ _SCALP_LOCK = threading.Lock()
 
 
 def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
-    """The selected symbol only. A fresh scalp is advice. It does not send."""
+    """The selected symbol only. One fresh scalp when the scalp switch is on. Off does not send."""
     if not scalp_enabled() or not isinstance(payload, dict):
         return
     symbol = str(payload.get("symbol") or "")
@@ -6138,10 +6138,51 @@ def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = No
         if key in _SCALP_SENT:
             return
         _SCALP_SENT.add(key)
+    broker = str(payload.get("broker") or symbol)
     try:
-        cfg = _auto_load()
-        _auto_say(cfg, "Advice. " + LABELS.get(symbol, symbol) + " scalp auto was not sent. Only the desk auto sends.")
-        _auto_store(cfg)
+        result = host.runtime.execute_owner_order_clean(
+            symbol=broker,
+            timeframe=Timeframe.M1,
+            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
+            requested_entry=None,
+            stop=stop,
+            targets=(target,),
+            target_specs=(),
+            requested_risk_pct=float(typed),
+            horizon_lane="INTRADAY",
+            owner_note="ZEUS SCALP AUTO",
+        )
+    except Exception:
+        with _SCALP_LOCK:
+            _SCALP_SENT.discard(key)
+        return
+    if not isinstance(result, dict) or not result.get("submitted"):
+        with _SCALP_LOCK:
+            _SCALP_SENT.discard(key)
+        return
+    try:
+        from zeus3.v19.signals_engine import note_placed
+
+        note_placed({
+            "who": "machine",
+            "auto": True,
+            "symbol": symbol,
+            "chart": "SCALP",
+            "side": side,
+            "reason": row.get("reason"),
+            "entry": entry,
+            "stop": stop,
+            "original_stop": stop,
+            "target": target,
+            "targets": row.get("targets") or [target],
+            "market": row.get("market") or "",
+            "time": row.get("time") or "",
+            "ticket": _switch_ticket(result),
+            "lot": _switch_lot(result),
+            "order": "MARKET",
+            "owner": "manager",
+            "note": "ZEUS SCALP AUTO",
+        })
     except Exception:
         pass
     return
@@ -6843,10 +6884,61 @@ def _switch_send(
     target: float,
     risk_pct: float,
 ) -> tuple[int | None, float | None]:
-    """Advice only. A row switch does not send. The desk auto is the only automatic sender."""
+    """A row switch that is on places the order. Off does not send."""
     label = LABELS.get(symbol, symbol)
-    _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " " + str(side).lower() + " " + str(mode).lower() + " was not sent. Only the desk auto sends.")
-    return None, None
+    from zeus3.v19.desk_rules import switch_allows
+
+    chart_name = str(chart or "").upper()
+    parent = chart_name[:-4].strip() if chart_name.endswith(" ADD") else chart_name
+    if switch_allows(symbol, parent) is not True:
+        _auto_say(cfg, "Advice. " + label + " " + str(chart).lower() + " was not sent. The switch is off.")
+        return None, None
+    order_type = ("BUY_LIMIT" if side == "BUY" else "SELL_LIMIT") if mode == "LIMIT" else ("MARKET_BUY" if side == "BUY" else "MARKET_SELL")
+    try:
+        result = host.runtime.execute_owner_order_clean(
+            symbol=str(payload.get("broker") or symbol),
+            timeframe=Timeframe.M1,
+            order_type=order_type,
+            requested_entry=entry,
+            stop=float(stop),
+            targets=(float(target),),
+            target_specs=(),
+            requested_risk_pct=float(risk_pct),
+            horizon_lane="INTRADAY",
+            owner_note="SIGNALS PAGE " + str(chart),
+        )
+    except Exception as exc:
+        _auto_say(cfg, label + " " + str(chart).lower() + " was not sent. " + str(exc))
+        return None, None
+    if not isinstance(result, dict) or not result.get("submitted"):
+        blockers = [str(item) for item in ((result or {}).get("blockers") or []) if item] if isinstance(result, dict) else []
+        _auto_say(cfg, label + " " + str(chart).lower() + " was not sent. " + (" · ".join(blockers) or "the broker did not accept"))
+        return None, None
+    ticket = _switch_ticket(result)
+    lot = _switch_lot(result)
+    try:
+        from zeus3.v19.signals_engine import note_placed
+
+        note_placed({
+            "who": "machine",
+            "auto": True,
+            "symbol": symbol,
+            "chart": chart,
+            "side": side,
+            "entry": entry,
+            "stop": stop,
+            "original_stop": stop,
+            "target": target,
+            "targets": [target],
+            "ticket": ticket,
+            "lot": lot,
+            "order": "LIMIT" if str(mode).upper() == "LIMIT" else "MARKET",
+            "owner": "manager",
+            "note": "SWITCH",
+        })
+    except Exception as exc:
+        _auto_say(cfg, "The order is on. " + str(exc))
+    return ticket, lot
 
 
 def _switch_cancel(host: Any, ticket: int) -> bool:
@@ -7395,6 +7487,10 @@ def _sweep_switch(
                 if not _sweep_release(host, cfg, jobs, job, payload, label, "the bar closed outside. The limit is off."):
                     return
                 job = None
+    from zeus3.v19.desk_rules import sweep_is_done
+
+    if sweep_is_done(symbol, {"chart": "SWEEP", "side": str(row.get("side") or ""), "entry": row.get("entry"), "level": row.get("level")}):
+        return
     entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
     stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
     target = _sweep_held_target(row)

@@ -8715,6 +8715,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
             "market": row.get("market"),
             "time": row.get("time"),
             "note": "PAGE",
+            "auto": row.get("auto") is True,
         })
         return {"ok": True, "logged": True}
     from zeus3.v19.desk_rules import forget_send, remember_send
@@ -8742,6 +8743,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "stop_kind": row.get("stop_kind"),
         "delta_5s": row.get("delta_5s"),
         "delta_60s": row.get("delta_60s"),
+        "auto": row.get("auto") is True,
     }
     if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
