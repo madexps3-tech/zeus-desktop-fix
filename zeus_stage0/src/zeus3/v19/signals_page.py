@@ -7147,7 +7147,6 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
     from zeus3.v19.signals_engine import either_pays
 
     where = _switch_place(side, live, entry, spread)
-    state = _switch_state(payload, side)
     hit = str((payload.get("ladder") or {}).get("hit") or (payload.get("flow") or {}).get("stepping") or "")
     agrees = (side == "BUY" and hit == "BUYERS") or (side == "SELL" and hit == "SELLERS")
     pays = either_pays(side, live, stop, _switch_targets(row))
@@ -7168,11 +7167,11 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
     if chart == "EXTREME":
         if not button:
             return None
-        if row.get("market_on") is True and agrees and state != "against" and pays:
-            return ("MARKET", None)
-        if row.get("market_on") is not True and state == "defend":
-            return ("LIMIT", entry)
-        return None
+        if str(row.get("order_mode") or "").upper() == "MARKET" or str(row.get("book_play") or "") == "break":
+            return None
+        if where == "wrong":
+            return None
+        return ("LIMIT", entry)
     if chart == "UNFINISHED":
         if not (row.get("chase_early") or button):
             return None

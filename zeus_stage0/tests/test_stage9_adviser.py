@@ -542,6 +542,8 @@ def test_extreme_target_is_the_near_zone_not_the_far_one() -> None:
     assert row["target"] == 101.0
     assert row["order_mode"] == "LIMIT"
     assert row["book_play"] == "hold"
+    quote = {"quote": {"bid": 100.0, "ask": 100.2}}
+    assert page._switch_plan("XAUUSD", quote, "EXTREME", row) == ("LIMIT", 100.0)
 
 
 def test_a_sweep_with_no_book_play_uses_the_hold_exit() -> None:
