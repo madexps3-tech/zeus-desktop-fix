@@ -23,12 +23,12 @@ if not exist "%MT5%" (
 )
 
 set "PY=%ROOT%\runtime\python\python.exe"
-set "STAGE=7e860bb8ff3082a062b45c113fa1b32fe258e923"
+set "STAGE=de6802903f15cfeefbaa6f54bf8dd22731c94a7b"
 set "URL=https://github.com/madexps3-tech/zeus-desktop-fix/archive/%STAGE%.zip"
 set "WORK=%TEMP%\zeus_latest_%STAGE%"
 
 echo Using %ROOT%
-echo Downloading 7e860bb. A failed read keeps the candles, the book, and the zones.
+echo Downloading de68029. Every timeframe is read. A printed target drops the row.
 if exist "%WORK%" rmdir /s /q "%WORK%"
 mkdir "%WORK%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%' -OutFile '%WORK%\stage.zip'; exit 0 } catch { Write-Host $_.Exception.Message; exit 1 }"
@@ -92,6 +92,7 @@ start "ZEUS" /D "%ROOT%" "%PY%" -c "import webview; webview.create_window('ZEUS'
 
 echo.
 echo The header must read ZEUS 2026.12.31-stage9  MANAGER off.
-echo This source is 7e860bb. A failed read keeps the candles, the book, and the zones. Sierra has to be open on its own for the book lines.
+echo This source is de68029. Every timeframe is read on its own. A target that has printed drops the row.
+echo Sierra has to be open on its own for the book lines.
 echo.
 pause
