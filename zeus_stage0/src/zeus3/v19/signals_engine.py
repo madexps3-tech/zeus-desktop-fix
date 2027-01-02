@@ -7117,6 +7117,14 @@ def _gate(rows: list[dict[str, Any]], book: dict[str, Any] | None) -> None:
                 _say(row, "The book does not agree with this side.")
 
 
+def _score_series(bars_by_chart: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Every loaded chart. A target printed on the hour is not missed because the minute is short."""
+    series: list[dict[str, Any]] = []
+    for name in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
+        series.extend(bars_by_chart.get(name) or [])
+    return series
+
+
 def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, list[dict[str, Any]]]) -> None:
     """Keep a priced signal until its stop or its target. An opposite signal stays visible beside it."""
     state = _load_state()
@@ -7140,7 +7148,7 @@ def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, li
             continue
         fresh = dict(row) if row.get("side") and row.get("entry") is not None and row.get("tradeable") else None
         if held and held.get("reason") in MANUAL and held.get("entry") is not None:
-            result, _be, mfe, _when_hit = _score_path(held, _bars_for(held, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
+            result, _be, mfe, _when_hit = _score_path(held, _score_series(bars_by_chart) or _bars_for(held, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol)
             if result not in ("WIN", "LOSS", "BOTH"):
                 if fresh and fresh.get("side") != held.get("side"):
                     clean = {k: v for k, v in fresh.items() if k != "opposite"}
@@ -7157,7 +7165,7 @@ def _retain(symbol: str, rows: list[dict[str, Any]], bars_by_chart: dict[str, li
                 stored = held.get("opposite") if isinstance(held.get("opposite"), dict) else None
                 if stored and stored.get("side") != held.get("side") and stored.get("entry") is not None:
                     opp_result, _, opp_mfe, _opp_when = _score_path(
-                        stored, _bars_for(stored, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol
+                        stored, _score_series(bars_by_chart) or _bars_for(stored, bars_by_chart), float(BE_MOVE.get(symbol, 0.0)), symbol
                     )
                     if opp_result in ("WIN", "LOSS", "BOTH"):
                         held.pop("opposite", None)

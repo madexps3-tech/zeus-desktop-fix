@@ -1815,8 +1815,16 @@ def remember_ticket(row: dict[str, Any]) -> None:
 
 
 def stamp_rows(positions: list[dict[str, Any]]) -> None:
-    """The row name next to a ticket Zeus opened. Any other ticket stays a number."""
+    """The row name next to a ticket. A saved chart, or the same stop and target still on the desk."""
     data = _load_tickets()
+    try:
+        from zeus3.v19.signals_engine import _load_state
+
+        active = _load_state().get("active") or {}
+    except Exception:
+        active = {}
+    if not isinstance(active, dict):
+        active = {}
     for row in positions:
         try:
             key = str(int(row.get("ticket") or 0))
@@ -1825,6 +1833,35 @@ def stamp_rows(positions: list[dict[str, Any]]) -> None:
         saved = data.get(key)
         if isinstance(saved, dict) and saved.get("chart"):
             row["row"] = saved["chart"]
+            continue
+        symbol = str(row.get("symbol") or "").upper()
+        side = str(row.get("side") or "").split()[0]
+        try:
+            stop = float(row.get("stop_loss") or 0)
+        except (TypeError, ValueError):
+            stop = 0.0
+        try:
+            target = float(row.get("take_profit") or 0)
+        except (TypeError, ValueError):
+            target = 0.0
+        for name, held in active.items():
+            if not isinstance(held, dict) or not str(name).startswith(symbol + "|"):
+                continue
+            if str(held.get("side") or "") != side:
+                continue
+            try:
+                held_stop = float(held.get("stop") or 0)
+            except (TypeError, ValueError):
+                held_stop = 0.0
+            try:
+                held_target = float((held.get("targets") or [held.get("target")])[0] or 0)
+            except (TypeError, ValueError, IndexError):
+                held_target = 0.0
+            stop_hit = stop > 0 and held_stop > 0 and abs(held_stop - stop) <= max(abs(stop) * 1e-4, 1e-4)
+            target_hit = target > 0 and held_target > 0 and abs(held_target - target) <= max(abs(target) * 1e-4, 1e-4)
+            if stop_hit or target_hit:
+                row["row"] = str(held.get("chart") or str(name).split("|", 1)[-1])
+                break
 
 
 def _ticket_favor(saved: dict[str, Any], bid: float | None, ask: float | None) -> None:

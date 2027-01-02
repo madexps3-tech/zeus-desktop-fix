@@ -3305,7 +3305,7 @@ _BAR_NAME: dict[str, str] = {}
 _BAR_MISS: dict[str, float] = {}
 _CATALOG_CACHE: tuple[float, list[str]] | None = None
 _CATALOG_THREAD: threading.Thread | None = None
-_MISS_SECONDS = 15.0
+_MISS_SECONDS = 2.0
 
 
 def _as_candles(rows: Any) -> list[dict[str, Any]]:
@@ -3436,13 +3436,10 @@ def _bar_candidates(host: Any, symbol: str) -> list[str]:
 
 
 def _remember_miss(symbol: str, chart: str, tried: list[str]) -> None:
+    """One empty chart stays empty for two seconds. It does not blank the other charts."""
     key = symbol + "|" + chart
     _BAR_TRIED[key] = tried
-    _BAR_MISS[symbol] = monotonic()
-    for name in ("M1", "M5", "M15", "M30", "H1", "H4", "D1"):
-        other = symbol + "|" + name
-        if other not in _BAR_TRIED:
-            _BAR_TRIED[other] = list(tried)
+    _BAR_MISS[key] = monotonic()
 
 
 def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) -> list[dict[str, Any]]:
@@ -3452,7 +3449,7 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
         return cached[1] if cached else []
     if cached and cached[1] and monotonic() - cached[0] < max_age:
         return cached[1]
-    missed = _BAR_MISS.get(symbol)
+    missed = _BAR_MISS.get(key)
     if missed and monotonic() - missed < _MISS_SECONDS and not (cached and cached[1]):
         return []
     tried: list[str] = []
@@ -3489,7 +3486,7 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
     if not found:
         _remember_miss(symbol, chart, tried)
         return cached[1] if cached and cached[1] else []
-    _BAR_MISS.pop(symbol, None)
+    _BAR_MISS.pop(key, None)
     _BAR_TRIED.pop(key, None)
     _CACHE[key] = (monotonic(), found)
     _remember_bars(key, found)
@@ -3497,7 +3494,7 @@ def _bars(host: Any, symbol: str, chart: str, max_age: float, count: int = 160) 
 
 
 def _chart_bars(host: Any, symbol: str, chart: str, scan: bool) -> dict[str, list[dict[str, Any]]]:
-    """Saved candles paint first. M5 and M30 do not hold the rows up."""
+    """The chart on the screen is read now. One empty timeframe does not blank the others."""
     names = ("M1", "M15", "H1", "H4", "D1") if scan else _feed_names(chart)
     found: dict[str, list[dict[str, Any]]] = {}
     stale: list[str] = []
@@ -3507,6 +3504,11 @@ def _chart_bars(host: Any, symbol: str, chart: str, scan: bool) -> dict[str, lis
         found[name] = cached[1] if cached else []
         if not fresh:
             stale.append(name)
+    if not scan and not found.get(chart):
+        try:
+            found[chart] = _bars(host, symbol, chart, 0.0, 200)
+        except Exception:
+            found[chart] = []
     have_rows = all(found.get(name) for name in ROW_FEED)
     if scan and stale:
         for name in ROW_FEED:
@@ -3516,15 +3518,18 @@ def _chart_bars(host: Any, symbol: str, chart: str, scan: bool) -> dict[str, lis
                 found[name] = found.get(name) or []
         return found
     if have_rows:
-        if stale and not _ORDER_BUSY.is_set():
-            _refresh_later(host, symbol, stale)
+        pending = [name for name in stale if not (name == chart and found.get(chart))]
+        if pending and not _ORDER_BUSY.is_set():
+            _refresh_later(host, symbol, pending)
         return found
     for name in ROW_FEED:
+        if found.get(name):
+            continue
         try:
             found[name] = _bars(host, symbol, name, 90.0, 200)
         except Exception:
             found[name] = []
-    if chart not in ROW_FEED and not scan and not _ORDER_BUSY.is_set():
+    if chart not in ROW_FEED and not scan and not found.get(chart) and not _ORDER_BUSY.is_set():
         _refresh_later(host, symbol, [chart])
     return found
 
