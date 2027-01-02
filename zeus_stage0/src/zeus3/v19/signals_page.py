@@ -460,7 +460,16 @@ async function load(force, view){
       }
       if((j.candles||[]).length) setStatus("Candles are up. Reading the rows.", 15000);
       else if(j.candle_note) setStatus(j.candle_note, 15000);
-    }else data=j;
+    }else{
+      if(data && data.symbol===want && (data.chart||wantChart)===wantChart && (data.candles||[]).length && !(j.candles||[]).length){
+        j.candles=data.candles;
+        if(!(j.pools||[]).length && (data.pools||[]).length) j.pools=data.pools;
+        const next=j.flow||{}, prev=data.flow||{};
+        if(prev.mbo_line && !next.mbo_line && next.delta_5s==null && next.delta_60s==null) j.flow=prev;
+        if(data.ladder && data.ladder.shown && !(j.ladder&&j.ladder.shown)) j.ladder=data.ladder;
+      }
+      data=j;
+    }
     if(j.log_error) setStatus("LOG NOT WRITTEN · "+j.log_error, 20000);
     if(!j.partial) rememberView(j);
     $("clock").textContent=j.server_time||"";
@@ -488,9 +497,10 @@ async function load(force, view){
     draw(); paint(); consider(j); chaseTick(); leaveTick(); pullTick(); sweepTick(); armSwitches();
   }catch(e){
     if(e.name!=="AbortError" && id===loadId){
-      $("status").textContent="CHART ERROR · "+e.message;
+      const failed="CHART ERROR · "+e.message;
+      setStatus(failed, 20000);
       if(!data||data.symbol!==want){
-        data={symbol:want,candles:[],rows:[],quote:{},flow:{},positions:[],pools:[],broker:want};
+        data={symbol:want,chart:wantChart,candles:[],rows:[],quote:{},flow:{},positions:[],pools:[],broker:want,candle_note:failed,row_reason:failed};
         draw(); paint();
       }
     }
@@ -3294,6 +3304,7 @@ _BAR_TRIED: dict[str, list[str]] = {}
 _BAR_NAME: dict[str, str] = {}
 _BAR_MISS: dict[str, float] = {}
 _CATALOG_CACHE: tuple[float, list[str]] | None = None
+_CATALOG_THREAD: threading.Thread | None = None
 _MISS_SECONDS = 15.0
 
 
@@ -3327,20 +3338,32 @@ def _quote_terminal(host: Any, symbol: str) -> str:
 
 
 def _catalog_names(host: Any) -> list[str]:
-    """One terminal list a minute. A catalog read must not run once per chart."""
-    global _CATALOG_CACHE
+    """One terminal list a minute. A catalog that does not answer does not hold the page."""
+    global _CATALOG_CACHE, _CATALOG_THREAD
     now = monotonic()
     if _CATALOG_CACHE is not None and now - _CATALOG_CACHE[0] < 60.0:
         return list(_CATALOG_CACHE[1])
+    if _CATALOG_THREAD is not None and _CATALOG_THREAD.is_alive():
+        return list(_CATALOG_CACHE[1]) if _CATALOG_CACHE is not None else []
     worker = _worker(host)
     if worker is None:
         return []
-    try:
-        catalog = tuple(worker.symbol_catalog())
-    except Exception:
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["catalog"] = tuple(worker.symbol_catalog())
+        except Exception:
+            box["catalog"] = ()
+
+    thread = threading.Thread(target=work, name="zeus-catalog", daemon=True)
+    _CATALOG_THREAD = thread
+    thread.start()
+    thread.join(2.0)
+    if "catalog" not in box:
         return list(_CATALOG_CACHE[1]) if _CATALOG_CACHE is not None else []
     found: list[str] = []
-    for item in catalog:
+    for item in box["catalog"]:
         name = str(getattr(item, "broker_symbol", "") or item or "").strip()
         if name and name not in found:
             found.append(name)
@@ -6682,6 +6705,75 @@ def _fast_view(host: Any, symbol: str, chart: str) -> dict[str, Any] | None:
     }
 
 
+def _failed_view(symbol: str, chart: str, reason: str) -> dict[str, Any]:
+    """The read failed. Saved candles and the Sierra file still paint. The row says why."""
+    cached = _CACHE.get(symbol + "|" + chart)
+    candles = list(cached[1]) if cached and cached[1] else []
+    try:
+        book = _book(symbol)
+    except Exception as exc:
+        book = {"mbo_line": "No zeus_mbo file for this symbol. " + str(exc), "reason": "MBO_NOT_CONNECTED"}
+    if not isinstance(book, dict):
+        book = {}
+    tried = list(_BAR_TRIED.get(symbol + "|" + chart) or [])
+    listed = ", ".join(tried) if tried else "no terminal name"
+    candle_note = "" if candles else "No candles for " + symbol + " " + chart + ". Tried " + listed + ". " + reason
+    pools: list[dict[str, Any]] = []
+    try:
+        cached_m15 = _CACHE.get(symbol + "|M15")
+        m15_bars = list(cached_m15[1]) if cached_m15 and cached_m15[1] else []
+        if not m15_bars and chart == "M15":
+            m15_bars = list(candles)
+        if m15_bars:
+            pools = liquidity(session_levels(m15_bars), {"M15": m15_bars})
+    except Exception:
+        pools = []
+    text = "The read failed. " + reason
+    return {
+        "ok": True,
+        "symbol": symbol,
+        "chart": chart,
+        "candles": candles,
+        "candle_note": candle_note,
+        "candle_tried": tried,
+        "quote": {},
+        "rows": [{
+            "chart": "ROWS",
+            "state": "SHOWN",
+            "side": "",
+            "note": text,
+            "button": False,
+            "entry": None,
+            "stop": None,
+            "target": None,
+            "tradeable": False,
+        }],
+        "row_reason": text,
+        "flow": {
+            "delta_5s": book.get("delta_5s"),
+            "delta_60s": book.get("delta_60s"),
+            "vah": book.get("vah"),
+            "val": book.get("val"),
+            "poc": book.get("poc"),
+            "absorption": bool(book.get("absorption")),
+            "iceberg": bool(book.get("iceberg_refresh")),
+            "pulled": bool(book.get("size_pulled")),
+            "sweep_consumed": bool(book.get("sweep_consumed")),
+            "mbo_line": book.get("mbo_line") or "",
+            "note": text,
+        },
+        "ladder": {"reason": str(book.get("reason") or "")},
+        "depth_book": {"levels": book.get("levels") if isinstance(book.get("levels"), list) else []},
+        "pools": pools,
+        "positions": [],
+        "broker": symbol,
+        "partial": False,
+        "manager_mode": _manager_word(),
+        "version": _manager_version(),
+        "server_time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
+    }
+
+
 async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
     symbol = str(request.query.get("symbol") or "XAUUSD").upper()
     chart = str(request.query.get("chart") or "M5").upper()
@@ -6733,14 +6825,11 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
             return web.json_response(cached)
         if scan and isinstance(_BOARD.get(symbol), dict):
             return web.json_response(_BOARD[symbol])
-        return web.json_response({"ok": False, "message": "Still reading MetaTrader."}, status=503)
+        return web.json_response(_failed_view(symbol, chart, "Still reading MetaTrader."))
     try:
         payload = await asyncio.to_thread(_payload, symbol, chart, host, scan)
     except Exception as exc:
-        return web.json_response(
-            {"ok": False, "message": f"{symbol} is not on this MetaTrader feed. {exc}"},
-            status=503,
-        )
+        return web.json_response(_failed_view(symbol, chart, str(exc) or exc.__class__.__name__))
     finally:
         _LOCK.release()
     if not scan and payload.get("candles"):
