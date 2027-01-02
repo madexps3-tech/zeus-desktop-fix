@@ -5135,6 +5135,7 @@ def build_rows(
             row["next_vote"] = "NONE"
         rows.append(row)
     _retain(symbol, rows, bars_by_chart)
+    _held_scalp(rows, bid, ask)
     by_name = {row["chart"]: row for row in rows}
     intra = by_name.get("INTRADAY") or {}
     if intra.get("side") and str(intra.get("reason") or "") != "PUSH":
@@ -5523,7 +5524,23 @@ def _sweep_row(
     if forming:
         floor = stop_floor(symbol)
         stop = max(float(entry) + floor, float(extreme) + floor) if side == "SELL" else min(float(entry) - floor, float(extreme) - floor)
+        # The quote is the wick. A stop that has already printed is not moved further.
+        if side == "BUY" and float(bid) <= float(stop):
+            forming_dead = True
+        elif side == "SELL" and float(ask) >= float(stop):
+            forming_dead = True
+        else:
+            forming_dead = False
+            if side == "BUY" and float(bid) < float(extreme):
+                extreme = float(bid)
+                stop = min(float(entry) - floor, float(extreme) - floor)
+                place = False
+            elif side == "SELL" and float(ask) > float(extreme):
+                extreme = float(ask)
+                stop = max(float(entry) + floor, float(extreme) + floor)
+                place = False
     else:
+        forming_dead = False
         stop, _widened = structure_stop(symbol, side, float(entry), float(extreme), [])
     risk = abs(float(entry) - float(stop))
     first = float(entry) - risk if side == "SELL" else float(entry) + risk
@@ -5540,7 +5557,9 @@ def _sweep_row(
         return high >= second
 
     done = ""
-    if not forming:
+    if forming_dead:
+        done = "The wick stop has printed. Not a trade."
+    elif not forming:
         later = list(closed[born + 1 :]) if isinstance(born, int) else []
         if len(m15) > len(closed):
             later.append(m15[-1])
@@ -5565,7 +5584,17 @@ def _sweep_row(
                 done = "The second target has printed. Not a trade."
             elif side == "BUY" and float(ask) >= second:
                 done = "The second target has printed. Not a trade."
-    if forming and abs(float(extreme) - float(entry)) <= touch:
+    if forming_dead:
+        text = (
+            "The 15-minute "
+            + which
+            + " "
+            + format(round(entry, 5), ".5f")
+            + " has been traded. The stop "
+            + format(round(stop, 5), ".5f")
+            + " has printed."
+        )
+    elif forming and abs(float(extreme) - float(entry)) <= touch:
         text = (
             "The 15-minute "
             + which
@@ -5642,6 +5671,14 @@ def _sweep_row(
         "score_on": "M15",
         "time": _time(closed[born]) if born < len(closed) else "",
     }
+    if forming and not place and not done:
+        row["button"] = False
+        row["tradeable"] = False
+        row["auto_order"] = False
+        row["sweep_place"] = False
+        row["sweep_live"] = "off"
+        row["state"] = "SHOWN"
+        row["note"] = text + " Price has traded the level. The limit is not in front. Not a trade."
     if scratch_from is not None and (scratch_from[0] != side or abs(float(scratch_from[1]) - float(entry)) > touch):
         row["sweep_scratch_side"] = scratch_from[0]
         row["sweep_scratch_entry"] = round(float(scratch_from[1]), 5)
@@ -7115,6 +7152,32 @@ def _gate(rows: list[dict[str, Any]], book: dict[str, Any] | None) -> None:
                 _say(row, f"The 60-second book is only {longer}.")
             else:
                 _say(row, "The book does not agree with this side.")
+
+
+def _held_scalp(rows: list[dict[str, Any]], bid: float | None, ask: float | None) -> None:
+    """A kept scalp is not a live wall. The prices stay until the target or the stop. The button does not."""
+    for row in rows:
+        if str(row.get("chart") or "") != "SCALP" or row.get("entry") is None:
+            continue
+        side = str(row.get("side") or "")
+        mark = bid if side == "SELL" else ask
+        if not isinstance(mark, (int, float)) or isinstance(mark, bool) or float(mark) <= 0:
+            continue
+        try:
+            entry = float(row["entry"])
+            risk = abs(entry - float(row.get("stop") or entry))
+        except (TypeError, ValueError):
+            continue
+        if risk <= 0 or abs(float(mark) - entry) <= risk:
+            continue
+        row["button"] = False
+        row["tradeable"] = False
+        row["auto_order"] = False
+        row["state"] = "SHOWN"
+        line = "The wall is not at this price. The row stays until the target or the stop."
+        note = str(row.get("note") or "")
+        if line not in note:
+            row["note"] = (note + " " + line).strip()
 
 
 def _score_series(bars_by_chart: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:

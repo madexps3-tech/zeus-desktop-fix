@@ -1661,7 +1661,7 @@ function handOrder(r){
   return true;
 }
 function orderButtons(r){
-  if(!r||r.pyramid) return "";
+  if(!r||r.pyramid||r.button===false) return "";
   if(r.chart==="DOM"||r.chart==="NEWS") return "";
   if(r.state==="OPEN"||r.reason==="OPEN"||r.play==="open"){ delete buttonHold[r.chart]; return ""; }
   const note=String(r.note||"");
@@ -1770,7 +1770,40 @@ function paintBrief(){
   if(!brief.session){box.textContent="No brief for this session.";return}
   box.textContent=brief.session+" · "+(lines.moved||"unknown")+" · "+(lines.who||"unknown")+" · "+(lines.where||"unknown")+" · "+(lines.outlook||"unknown");
 }
+function liveSweep(){
+  if(!data) return false;
+  const q=data.quote||{};
+  const bid=Number(q.bid), ask=Number(q.ask);
+  if(!(bid>0)||!(ask>0)) return false;
+  const row=(data.rows||[]).find(function(r){return r&&r.chart==="SWEEP"&&(r.side==="BUY"||r.side==="SELL")&&r.entry!=null&&r.stop!=null;});
+  if(!row) return false;
+  const entry=Number(row.entry), stop=Number(row.risk_stop!=null?row.risk_stop:row.stop);
+  if(!(entry>0)||!(stop>0)) return false;
+  const before=String(row.note||"");
+  const was=row.button!==false;
+  if(row.side==="BUY"&&bid<=stop){
+    row.button=false; row.tradeable=false; row.auto_order=false; row.sweep_place=false; row.sweep_live="off"; row.state="WAIT"; row.side="";
+    row.note="The 15-minute low "+entry+" has been traded. The stop "+stop+" has printed. Not a trade.";
+  }else if(row.side==="SELL"&&ask>=stop){
+    row.button=false; row.tradeable=false; row.auto_order=false; row.sweep_place=false; row.sweep_live="off"; row.state="WAIT"; row.side="";
+    row.note="The 15-minute high "+entry+" has been traded. The stop "+stop+" has printed. Not a trade.";
+  }else if(row.side==="BUY"&&bid<entry){
+    const floor=Math.abs(entry-stop);
+    const next=Math.min(stop, bid-floor);
+    row.stop=next; row.risk_stop=next; row.wick=bid;
+    row.button=false; row.tradeable=false; row.auto_order=false; row.sweep_place=false; row.sweep_live="off"; row.state="SHOWN";
+    row.note="The 15-minute low "+entry+" has been traded. The stop is past the price, at "+next+". The limit is not in front. Not a trade.";
+  }else if(row.side==="SELL"&&ask>entry){
+    const floor=Math.abs(entry-stop);
+    const next=Math.max(stop, ask+floor);
+    row.stop=next; row.risk_stop=next; row.wick=ask;
+    row.button=false; row.tradeable=false; row.auto_order=false; row.sweep_place=false; row.sweep_live="off"; row.state="SHOWN";
+    row.note="The 15-minute high "+entry+" has been traded. The stop is past the price, at "+next+". The limit is not in front. Not a trade.";
+  }
+  return row.note!==before||was!==(row.button!==false);
+}
 function paint(){
+  liveSweep();
   paintBrief();
   paintMood();
   paintPlay();
@@ -2873,6 +2906,7 @@ async function fastQuote(){
       last.low=Math.min(Number(last.low),mid);
     }
     if(data.feed){data.feed.quote_stale=false;data.feed.quote_age=0;}
+    if(liveSweep()) paint();
     const now=performance.now();
     if(now-drawnAt>300){drawnAt=now;draw();}
     chaseTick(); leaveTick();
