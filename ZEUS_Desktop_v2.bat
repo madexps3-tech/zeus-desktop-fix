@@ -23,12 +23,12 @@ if not exist "%MT5%" (
 )
 
 set "PY=%ROOT%\runtime\python\python.exe"
-set "STAGE=de6802903f15cfeefbaa6f54bf8dd22731c94a7b"
+set "STAGE=e34a7c2d6f58079b231ef9b0e4c572292b302f1e"
 set "URL=https://github.com/madexps3-tech/zeus-desktop-fix/archive/%STAGE%.zip"
 set "WORK=%TEMP%\zeus_latest_%STAGE%"
 
 echo Using %ROOT%
-echo Downloading de68029. Every timeframe is read. A printed target drops the row.
+echo Downloading e34a7c2. A sweep dies when price trades its stop.
 if exist "%WORK%" rmdir /s /q "%WORK%"
 mkdir "%WORK%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%' -OutFile '%WORK%\stage.zip'; exit 0 } catch { Write-Host $_.Exception.Message; exit 1 }"
