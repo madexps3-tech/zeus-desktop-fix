@@ -759,6 +759,7 @@ def decide(
     closed_through: bool = False,
     gave_back: bool = False,
     adviser_with: bool | None = None,
+    play: str = "",
 ) -> dict[str, Any]:
     """Hold, bank, or take half. There is no fixed 0.5R partial.
 
@@ -795,6 +796,49 @@ def decide(
     if just_partial:
         confirmed = False
     base_name = _base_chart(name)
+    kind = str(play or "")
+    stop_hit = (side == "BUY" and float(live) <= stop) or (side == "SELL" and float(live) >= stop)
+    if base_name == "SWING":
+        if stop_hit:
+            return _leave("The original stop is the exit. Full loss.", **base)
+        if structure_fail:
+            return _leave("The structure failed. The ticket comes off.", action="bank", **base)
+        return _leave("The structure is still with it. The ticket stays.", **base)
+    if base_name == "SCALP":
+        if confirmed and (state == "against" or opposite):
+            return _leave("The book has been against the scalp. The ticket comes off.", action="bank", **base)
+        if first is not None and way is not None and way + 1e-12 >= 1.0:
+            return _leave("The scalp target printed. The whole ticket comes off.", action="bank", **base)
+        return _leave("The scalp stays. The 30-second window has not closed and the target has not printed.", **base)
+    if kind == "break":
+        if opposite or state == "against":
+            return _leave("The book flipped. The break comes off.", action="bank", **base)
+        if closed_through:
+            return _leave("Price closed back through the level. The break comes off.", action="bank", **base)
+        if first is not None and way is not None and way + 1e-12 >= 1.0:
+            return _leave("The next zone printed. The break comes off.", action="bank", **base)
+        return _leave("Held for the next zone.", **base)
+    if kind == "hold" or base_name in {"EXTREME", "PULLBACK", "UNFINISHED"}:
+        if base_name == "EXTREME" and structure_fail:
+            return _leave("The structure failed. The ticket comes off.", action="bank", **base)
+        under = first is None or way is None or way + 1e-12 < 1.0
+        if current_r is not None and current_r + 1e-12 >= 1.0 and under and not just_partial:
+            proposed = float(fill)
+            current = float(current_stop) if current_stop is not None else stop
+            return {
+                "action": "part",
+                "why": "At 1R and still under the target. Half off. The stop on the rest is the entry.",
+                "partial": 50,
+                "stop": _tighter(side, current, proposed, float(live)),
+                "target": first,
+                **base,
+            }
+        if first is not None and way is not None and way + 1e-12 >= 1.0:
+            return _leave("The target printed. The ticket comes off.", action="bank", **base)
+        stalled = state in {"quiet", "stall"} or hit in {"", "QUIET"}
+        if (not just_partial) and current_r is not None and current_r + 1e-12 >= 1.0 and (opposite or state == "against" or stalled):
+            return _leave("The book flipped or stalled. The rest comes off.", action="bank", **base)
+        return _leave("The hold stays.", **base)
     if base_name == "SWEEP":
         alt = decide(
             side, fill, stop, ladder, bid, ask, state, hit, "", trend, confirmed, spread, thin, next_level, just_partial, current_stop,
@@ -1552,6 +1596,7 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                 broker_stop if broker_stop is not None else original,
                 structure_fail=failed,
                 adviser_with=adviser_flag,
+                play=str(row.get("book_play") or ""),
             )
             action = str(call.get("action") or "leave")
             why = str(call.get("why") or "")
@@ -1710,6 +1755,85 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
     return report
 
 
+def weekly_report(lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Closed trades only. Count, average R, and how many reached 1R before the stop. It does not send or close."""
+    if lines is None:
+        lines = []
+        path = Path("signal_live.jsonl")
+        if path.exists():
+            for raw in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    item = json.loads(raw)
+                except Exception:
+                    continue
+                if isinstance(item, dict):
+                    lines.append(item)
+    groups: dict[str, dict[str, Any]] = {}
+    for item in lines:
+        if str(item.get("event") or "") != "CLOSED":
+            continue
+        if item.get("fill") is False or str(item.get("order") or "") == "cancelled":
+            continue
+        context = item.get("context") if isinstance(item.get("context"), dict) else {}
+        play = str(item.get("book_play") or "").lower()
+        book = str(context.get("book") or "").lower()
+        if play == "break" or book in {"against", "turned"}:
+            state = "break"
+        elif play == "hold" or book in {"defend", "hitting", "pushing"}:
+            state = "hold"
+        else:
+            state = "quiet"
+        align_words = str(item.get("day_line") or "")
+        if align_words.startswith("with the day"):
+            align = "with"
+        elif align_words.startswith("against the day"):
+            align = "against"
+        else:
+            align = str(context.get("alignment") or "unknown")
+            if align not in {"with", "against", "unknown"}:
+                align = "unknown"
+        distance = "under 1.5R"
+        try:
+            entry = float(item.get("entry"))
+            stop = float(item.get("original_stop") if item.get("original_stop") is not None else item.get("stop"))
+            target = float(item.get("target"))
+            risk = abs(entry - stop)
+            planned = abs(target - entry) / risk if risk > 0 else 0.0
+        except (TypeError, ValueError):
+            planned = 0.0
+        if planned >= 2.5:
+            distance = "over 2.5R"
+        elif planned >= 1.5:
+            distance = "1.5 to 2.5R"
+        key = state + "|" + align + "|" + distance
+        group = groups.setdefault(key, {"book": state, "alignment": align, "distance": distance, "n": 0, "sum": 0.0, "reached_1r": 0})
+        group["n"] += 1
+        try:
+            group["sum"] += float(item.get("r") or 0.0)
+        except (TypeError, ValueError):
+            pass
+        reached = False
+        try:
+            reached = float(item.get("favor_r") or 0.0) + 1e-9 >= 1.0
+        except (TypeError, ValueError):
+            reached = False
+        if not reached and item.get("targets_hit"):
+            reached = True
+        if reached:
+            group["reached_1r"] += 1
+    found = []
+    for group in groups.values():
+        found.append({
+            "book": group["book"],
+            "alignment": group["alignment"],
+            "distance": group["distance"],
+            "n": group["n"],
+            "average_r": round(group["sum"] / group["n"], 4) if group["n"] else 0.0,
+            "reached_1r": group["reached_1r"],
+        })
+    return {"groups": found}
+
+
 def shadow_report(lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Sample size and average R of each alternative, by row, alignment, and target distance."""
     if lines is None:
@@ -1751,7 +1875,7 @@ def shadow_report(lines: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     for group in groups.values():
         averages = {name: round(bucket["sum"] / bucket["n"], 4) for name, bucket in group["sums"].items() if bucket["n"]}
         found.append({"row": group["row"], "trend": group["trend"], "distance": group["distance"], "n": group["n"], "average_r": averages})
-    return {"groups": found}
+    return {"groups": found, "weekly": weekly_report()}
 
 
 def _result(saved: dict[str, Any], bid: float | None, ask: float | None) -> str:

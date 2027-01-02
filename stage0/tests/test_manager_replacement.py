@@ -74,7 +74,9 @@ def test_runner_and_no_runner_at_ninety_percent() -> None:
     assert runner["target"] == 160
     assert runner["stop"] is not None and runner["stop"] >= 100
     full = book.decide("BUY", 100, 90, [130], 127, 127, "defend", "BUYERS", "SCALP", "BULLISH", 0, 0.2, True, None, False, 90)
-    assert full["action"] == "bank"
+    assert full["action"] == "leave"
+    printed = book.decide("BUY", 100, 90, [130], 130, 130, "defend", "BUYERS", "SCALP", "BULLISH", 0, 0.2, True, None, False, 90)
+    assert printed["action"] == "bank"
     counter = book.decide("BUY", 100, 90, [130, 160], 127, 127, "defend", "BUYERS", "RESPONSIVE", "BEARISH", 0, 0.2, True, None, False, 90)
     assert counter["action"] == "bank"
 
@@ -155,7 +157,7 @@ def test_shadow_sends_nothing_and_a_reject_is_retried(tmp_path: Path, monkeypatc
     pos["price_open"] = 100
 
     def view_late(_symbol: str):
-        return 109, 109.2, {}, {"state": "defend", "hit": "BUYERS", "thin": False}
+        return 110, 110.2, {}, {"state": "defend", "hit": "BUYERS", "thin": False}
 
     book.tend(object(), positions, view_late, moment + timedelta(seconds=5))
     book.tend(object(), positions, view_late, moment + timedelta(seconds=6))

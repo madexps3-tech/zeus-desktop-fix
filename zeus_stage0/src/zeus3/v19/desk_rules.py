@@ -708,12 +708,10 @@ def _user_on(symbol: str) -> list[str]:
 
 
 def switch_allows(symbol: str, chart: str) -> bool | None:
-    """None when this chart has no switch. False when the user or the file left it off."""
+    """None when this chart has no switch. False only when the user left that symbol's switch off."""
     name = str(chart or "").upper()
     if name not in USER_SWITCH:
         return None
-    if name in FILE_SWITCH and not _switch_file().get(FILE_SWITCH[name]):
-        return False
     return name in _user_on(symbol)
 
 
@@ -777,25 +775,172 @@ def note_stays_off(symbol: str, chart: str) -> None:
 
 
 def hold_switches(symbol: str, rows: list[dict[str, Any]]) -> None:
-    """A later pass does not turn a switched-off row back on, and a finished sweep stays off."""
+    """A finished sweep or swing stays off. The switch does not take the button away."""
     for row in rows:
         if not isinstance(row, dict):
             continue
         chart = str(row.get("chart") or "")
-        allowed = switch_allows(symbol, chart)
         done = sweep_is_done(symbol, row) or swing_is_done(symbol, row)
-        if allowed is not False and not done:
+        if not done:
             continue
-        armed = row.get("button") is True or row.get("sweep_arm") is True or str(row.get("sweep_live") or "") == "ready"
         row["button"] = False
         row["auto_order"] = False
+        row["tradeable"] = False
         if chart.upper() == "SWEEP":
             row["sweep_arm"] = False
             row["sweep_place"] = False
             if str(row.get("sweep_live") or "") == "ready":
-                row["sweep_live"] = "done" if done else "off"
-        if allowed is False and armed:
-            note_stays_off(symbol, chart)
+                row["sweep_live"] = "done"
+
+
+def _value_target(symbol: str, side: str, entry: float, book: dict[str, Any] | None) -> float | None:
+    """VAL or POC, the nearer one on the trade side."""
+    engine = _engine()
+    area = engine._value_area(book, entry, symbol) if isinstance(book, dict) else None
+    prices: list[float] = []
+    if area is not None:
+        prices.extend((float(area[0]), float(area[1])))
+    elif isinstance(book, dict):
+        for name in ("val", "poc"):
+            try:
+                price = float(book.get(name))
+            except (TypeError, ValueError):
+                continue
+            if price > 0:
+                prices.append(price)
+    ahead = [price for price in prices if (side == "BUY" and price > entry) or (side == "SELL" and 0 < price < entry)]
+    if not ahead:
+        return None
+    ahead.sort(reverse=(side == "SELL"))
+    return round(ahead[0], 5)
+
+
+def _next_zone(symbol: str, side: str, entry: float, stop: float, book: dict[str, Any] | None) -> float | None:
+    engine = _engine()
+    risk = abs(float(entry) - float(stop))
+    chosen, nearest, _kind = engine._ahead_target(symbol, side, float(entry), risk, book)
+    price = chosen if chosen is not None else nearest
+    if price is None:
+        return None
+    return round(float(price), 5)
+
+
+def _tail(side: str, level: float, bid: float | None, ask: float | None) -> bool:
+    """Price printed the extreme and came back. A close through it is not a tail."""
+    if side == "SELL" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
+        return float(bid) < float(level)
+    if side == "BUY" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
+        return float(ask) > float(level)
+    return False
+
+
+def _book_seen(book: dict[str, Any] | None) -> bool:
+    """A clock or a size flag. An empty book is not a decision, so the row stays."""
+    if not isinstance(book, dict):
+        return False
+    if "absorption" in book or "size_pulled" in book:
+        return True
+    return book.get("delta_60s") is not None or book.get("delta_5s") is not None
+
+
+def _shape_book_rows(
+    symbol: str,
+    rows: list[dict[str, Any]],
+    book: dict[str, Any] | None,
+    bid: float | None,
+    ask: float | None,
+) -> None:
+    """Unfinished and sweep ask the book before the order. Extreme is a fade, and a later break drops it."""
+    if not _book_seen(book):
+        return
+    engine = _engine()
+    play = engine.book_play(book if isinstance(book, dict) else None)
+    hit = engine.who_hitting(book if isinstance(book, dict) else None)
+    pulled = bool(isinstance(book, dict) and book.get("size_pulled"))
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        chart = str(row.get("chart") or "")
+        side = str(row.get("side") or "")
+        if chart not in {"UNFINISHED", "SWEEP", "EXTREME"} or side not in {"BUY", "SELL"}:
+            continue
+        if str(row.get("sweep_live") or "") == "done":
+            continue
+        try:
+            entry = float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
+            stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+        except (TypeError, ValueError):
+            continue
+        if chart == "SWEEP":
+            try:
+                wick = float(row.get("wick"))
+            except (TypeError, ValueError):
+                wick = 0.0
+            if wick > 0:
+                entry = wick
+        if chart == "EXTREME":
+            level = float(row.get("level") or entry)
+            if play == "break" or not _tail(side, level, bid, ask):
+                _refuse(row, "The extreme broke. The row is off." if play == "break" else "No tail. Not a trade.")
+                row["market_on"] = False
+                continue
+            if play != "fade":
+                _refuse(row, "Neither is clear. No trade.")
+                row["market_on"] = False
+                continue
+            target = _next_zone(symbol, side, entry, stop, book)
+            if target is None:
+                _refuse(row, "No near zone. Not a trade.")
+                continue
+            row["book_play"] = "hold"
+            row["order_mode"] = "LIMIT"
+            row["button"] = True
+            row["tradeable"] = True
+            row["market_on"] = False
+            row["target"] = target
+            row["targets"] = [target]
+            note = str(row.get("note") or "")
+            line = "Fade. Limit at the rejection. Target is the near zone."
+            if line not in note:
+                row["note"] = (note + " " + line).strip()
+            continue
+        if play == "fade":
+            target = _value_target(symbol, side, entry, book)
+            if target is None:
+                _refuse(row, "No value target. No trade.")
+                continue
+            row["book_play"] = "hold"
+            row["order_mode"] = "LIMIT"
+            row["button"] = True
+            row["tradeable"] = True
+            row["market_on"] = False
+            row["target"] = target
+            row["targets"] = [target]
+            if chart == "SWEEP":
+                row["limit_entry"] = round(entry, 5)
+            line = "Fade. Limit at the level. Target is the value."
+        elif play == "break":
+            agrees = pulled or (side == "BUY" and hit == "BUYERS") or (side == "SELL" and hit == "SELLERS")
+            target = _next_zone(symbol, side, entry, stop, book)
+            if not agrees or target is None:
+                _refuse(row, "The break is not confirmed. No trade.")
+                continue
+            row["book_play"] = "break"
+            row["order_mode"] = "MARKET"
+            row["button"] = True
+            row["tradeable"] = True
+            row["market_on"] = True
+            row["target"] = target
+            row["targets"] = [target]
+            if chart == "SWEEP":
+                row["limit_entry"] = round(entry, 5)
+            line = "Break. One market. Target is the next zone."
+        else:
+            _refuse(row, "Neither is clear. No trade.")
+            continue
+        note = str(row.get("note") or "")
+        if line not in note:
+            row["note"] = (note + " " + line).strip()
 
 
 def enforce_desk(
@@ -974,11 +1119,6 @@ def enforce_desk(
             row["late"] = False
             row["missed"] = False
             row["tradeable"] = True
-            if switch_allows(symbol, chart) is False:
-                row["button"] = False
-                row["auto_order"] = False
-                note_stays_off(symbol, chart)
-                continue
             row["button"] = True
             if str(row.get("state") or "") == "LATE":
                 row["state"] = "READY"
@@ -1047,11 +1187,6 @@ def enforce_desk(
         if already_sent(symbol, chart, str(row.get("side") or ""), entry):
             _refuse(row, "The same signal was already sent.")
             continue
-        if switch_allows(symbol, chart) is False:
-            row["button"] = False
-            row["auto_order"] = False
-            note_stays_off(symbol, chart)
-            continue
         row["button"] = True
         if chart == "ICEBERG" and symbol in engine.ICE_AUTO and row.get("ice_order") in {"limit", "market"}:
             row["auto_order"] = True
@@ -1087,6 +1222,7 @@ def enforce_desk(
         apply_gates(symbol, rows, book, bid, ask, spread)
     except Exception:
         pass
+    _shape_book_rows(symbol, rows, book, bid, ask)
     hold_switches(symbol, rows)
     rows[:] = [row for row in rows if str(row.get("chart") or "") not in RETIRED_CHARTS]
 
@@ -1147,9 +1283,6 @@ def _session_gate(symbol: str, rows: list[dict[str, Any]], book: dict[str, Any] 
         side = str(row.get("side") or "")
         if chart == "INTRADAY":
             _refuse(row, "Intraday is not the order. Interday holds it.")
-            continue
-        if chart == "SWING":
-            _refuse(row, "Swing is off.")
             continue
 
 
@@ -1640,6 +1773,9 @@ def remember_ticket(row: dict[str, Any]) -> None:
         "closed": False,
         "tick_value": None,
         "tick_size": None,
+        "book_play": str(row.get("book_play") or ""),
+        "day_line": str(row.get("day_line") or ""),
+        "target": row.get("target"),
     }
     if row.get("level") not in (None, ""):
         data[key]["level"] = row.get("level")
@@ -2107,6 +2243,9 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
         "price": price,
         "dollars": info.get("dollars"),
         "r": result_r,
+        "target": saved.get("target"),
+        "book_play": str(saved.get("book_play") or ""),
+        "day_line": str(saved.get("day_line") or ""),
         "fill_time": info.get("fill_time") or "",
         "fill_price": info.get("fill_price"),
         "exit_time": info.get("exit_time") or "",

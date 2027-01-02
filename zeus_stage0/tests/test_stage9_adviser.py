@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from zeus3.v19.adviser import advise, auto_block
+from zeus3.v19.adviser import advise, auto_block, day_line
 from zeus3.v19.manager_book import MANAGER_MODE, VERSION, decide, manager_mode, set_manager_mode
 from zeus3.v19.signals_engine import AUTO_STOP, PAIRS, choose_swing_stop, swing_stop_after_hit
 
@@ -81,6 +81,7 @@ def test_fast_day_filter_and_slow_us30() -> None:
     assert reading["speed"] == "fast"
     assert reading["side"] == "up"
     assert reading["day"] == "down"
+    assert day_line(reading, "BUY") == "against the day. Market still in a sell"
     blocked = auto_block(
         "XAUUSD",
         "BUY",
@@ -97,7 +98,7 @@ def test_fast_day_filter_and_slow_us30() -> None:
         98,
         NOW,
     )
-    assert blocked == "Advice. Against the adviser."
+    assert blocked is None
     slow = {"M5": _bars("up", 5), "M15": _bars("down", 15), "M1": _bars("up", 1)}
     dow = advise("US30", slow, NOW)
     assert dow["speed"] == "slow"
@@ -123,11 +124,11 @@ def test_fast_day_filter_and_slow_us30() -> None:
     assert allowed is None
 
 
-def test_unknown_adviser_does_not_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unknown_adviser_is_written_and_still_sends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": ["UNFINISHED"]}}), encoding="utf-8")
     Path("row_switches.txt").write_text("unfinished=on\nsweep=off\npullback=off\textreme=off\n", encoding="utf-8")
-    host = _Host()
+    host = _Host(88111)
     cfg: dict = {"log": []}
     page._switch_send(host, cfg, {
         "broker": "XAUUSD",
@@ -136,16 +137,20 @@ def test_unknown_adviser_does_not_send(tmp_path: Path, monkeypatch: pytest.Monke
         "spread": 0.2,
         "flow": {"stepping": "BUYERS"},
         "brief": {"lines": {"outlook": "The M15 swing is up."}},
-        "adviser": {"speed": "fast", "side": "unknown", "day": "up"},
+        "adviser": {"speed": "fast", "side": "unknown", "day": "unknown"},
     }, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
-    assert host.runtime.calls == []
-    assert any(line.endswith("Advice. The adviser is unknown.") or "The adviser is unknown." in line for line in cfg["log"])
+    assert len(host.runtime.calls) == 1
+    assert host.runtime.calls[0][1]["requested_risk_pct"] == 1.0
+    assert any("day unknown" in line for line in cfg["log"]) or any(
+        "day unknown" in str(row.get("note") or "") or str(row.get("day_line") or "") == "day unknown"
+        for row in [json.loads(line) for line in (tmp_path / "signal_live.jsonl").read_text(encoding="utf-8").splitlines()]
+    )
 
 
 def test_book_spread_and_quiet_do_not_auto_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": ["SCALP"]}}), encoding="utf-8")
-    host = _Host()
+    host = _Host(88130)
     cfg: dict = {"log": []}
     base = {
         "broker": "XAUUSD",
@@ -158,31 +163,40 @@ def test_book_spread_and_quiet_do_not_auto_send(tmp_path: Path, monkeypatch: pyt
     missing = dict(base)
     missing["book_missing"] = True
     page._switch_send(host, cfg, missing, "XAUUSD", "SCALP", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
+    assert host.runtime.calls == []
+    quiet_row = auto_block("XAUUSD", "BUY", {"chart": "SCALP"}, {"matched": True, "flow": {"stepping": "QUIET"}, "spread": 0.2}, None, None)
+    assert quiet_row == "Advice. No one is hitting."
     quiet = dict(base)
     quiet["book_missing"] = False
     quiet["flow"] = {"stepping": "QUIET"}
     page._switch_send(host, cfg, quiet, "XAUUSD", "SCALP", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
+    assert len(host.runtime.calls) == 1
     wide = dict(base)
     wide["book_missing"] = False
     wide["spread"] = 5.0
     page._switch_send(host, cfg, wide, "XAUUSD", "SCALP", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
-    assert host.runtime.calls == []
+    assert len(host.runtime.calls) == 1
     text = "\n".join(cfg["log"])
     assert "Advice. No book." in text
-    assert "Advice. No one is hitting." in text
     assert "Advice. The spread is wider than the stop." in text
     unknown = dict(base)
     unknown["book_missing"] = False
     unknown["brief"] = {"lines": {"outlook": ""}}
+    unknown["adviser"] = {"speed": "fast", "side": "unknown", "day": "unknown"}
     page._switch_send(host, cfg, unknown, "XAUUSD", "SCALP", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
     against = dict(base)
     against["book_missing"] = False
     against["brief"] = {"lines": {"outlook": "The M15 swing is down."}}
+    against["adviser"] = {"speed": "fast", "side": "up", "day": "down"}
     page._switch_send(host, cfg, against, "XAUUSD", "SCALP", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
-    assert host.runtime.calls == []
+    assert len(host.runtime.calls) == 3
     text = "\n".join(cfg["log"])
-    assert "Advice. The brief is unknown." in text
-    assert "Advice. The brief is against the side." in text
+    assert "Advice. The brief is unknown." not in text
+    assert "Advice. The brief is against the side." not in text
+    assert day_line({"speed": "fast", "side": "unknown", "day": "unknown"}, "BUY") == "day unknown"
+    assert day_line({"speed": "fast", "side": "up", "day": "down"}, "BUY") == "against the day. Market still in a sell"
+    sent = [json.loads(line) for line in (tmp_path / "signal_live.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert any(row.get("day_line") == "with the day" for row in sent)
 
 
 def test_a_missing_symbol_does_not_raise_or_send() -> None:
@@ -402,6 +416,59 @@ class _Broker:
 class _Host:
     def __init__(self, ticket: int = 88021) -> None:
         self.runtime = _Broker(ticket)
+
+
+def test_weekly_report_groups_closed_trades(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    from zeus3.v19.manager_book import shadow_report, weekly_report
+
+    lines = [
+        {"event": "SENT", "r": 5},
+        {"event": "CLOSED", "fill": False, "order": "cancelled", "r": 1},
+        {
+            "event": "CLOSED", "order": "target", "fill": True, "r": 2,
+            "entry": 100, "stop": 90, "target": 120,
+            "day_line": "with the day", "book_play": "hold", "favor_r": 1.2, "targets_hit": ["TP1"],
+        },
+        {
+            "event": "CLOSED", "order": "stop", "fill": True, "r": -1,
+            "entry": 100, "stop": 90, "target": 140,
+            "day_line": "against the day. Market still in a sell", "book_play": "break", "favor_r": 0.2,
+        },
+        {
+            "event": "CLOSED", "order": "stop", "fill": True, "r": -1,
+            "entry": 100, "original_stop": 90, "target": 130, "day_line": "day unknown", "favor_r": 0,
+        },
+    ]
+    keys = {(row["book"], row["alignment"], row["distance"]): row for row in weekly_report(lines)["groups"]}
+    assert keys[("hold", "with", "1.5 to 2.5R")]["n"] == 1
+    assert keys[("hold", "with", "1.5 to 2.5R")]["average_r"] == 2
+    assert keys[("hold", "with", "1.5 to 2.5R")]["reached_1r"] == 1
+    assert keys[("break", "against", "over 2.5R")]["reached_1r"] == 0
+    assert keys[("quiet", "unknown", "over 2.5R")]["n"] == 1
+    assert "weekly" in shadow_report([])
+
+
+def test_two_stops_finish_the_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": ["UNFINISHED"]}}), encoding="utf-8")
+    Path("signal_live.jsonl").write_text(
+        "\n".join(
+            json.dumps({"event": "CLOSED", "order": "stop", "fill": True, "symbol": "XAUUSD", "entry": 100.0, "r": -1})
+            for _ in range(2)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    host = _Host(88112)
+    cfg: dict = {"log": []}
+    page._switch_send(
+        host, cfg,
+        {"broker": "XAUUSD", "matched": True, "book_missing": False, "spread": 0.2, "flow": {"stepping": "BUYERS"}, "adviser": {"speed": "fast", "side": "up", "day": "up"}},
+        "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0,
+    )
+    assert host.runtime.calls == []
+    assert any("That level is done." in line for line in cfg["log"])
 
 
 def test_risk_numbers_and_desk_auto_stay() -> None:

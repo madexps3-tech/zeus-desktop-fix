@@ -108,7 +108,8 @@ def test_an_add_follows_its_row() -> None:
     assert fast["action"] == "bank"
     pull = decide("BUY", 100, 90, [130, 160], 102, 102, "defend", "BUYERS", "PULLBACK ADD", "BULLISH", 30, 0.2, False, None, False, 90, structure_fail=True)
     assert pull["action"] == "leave"
-    assert "0.5R" in pull["why"]
+    assert "hold" in pull["why"].lower()
+    assert "0.5R" not in pull["why"]
     swing = decide("BUY", 100, 90, [130, 160], 105, 105, "defend", "BUYERS", "SWING ADD", "BULLISH", 0, 0.2, False, None, False, 90, structure_fail=True)
     assert swing["action"] == "bank"
 
@@ -172,7 +173,8 @@ def test_a_real_structure_fail_banks_in_profit_and_leaves_under_half(tmp_path: P
     book.tend(object(), positions, view, moment)
     assert called["n"] == 0
     line = json.loads((tmp_path / "manager_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert line["action"] == "bank"
+    assert line["action"] == "leave"
+    assert "hold" in line["did"].lower()
     assert "Shadow. Nothing sent." in line["did"]
     assert manager_mode() == "off"
     assert MANAGER_MODE == "shadow"
@@ -196,5 +198,6 @@ def test_a_real_structure_fail_banks_in_profit_and_leaves_under_half(tmp_path: P
     assert called["n"] == 0
     left = json.loads((tmp_path / "manager_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert left["action"] == "leave"
-    assert "0.5R" in left["did"]
+    assert "hold" in left["did"].lower()
+    assert "0.5R" not in left["did"]
     assert "Shadow. Nothing sent." in left["did"]

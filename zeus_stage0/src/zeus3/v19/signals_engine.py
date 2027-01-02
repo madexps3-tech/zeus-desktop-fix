@@ -146,6 +146,19 @@ def who_hitting(book: dict[str, Any] | None) -> str:
     return "QUIET"
 
 
+def book_play(book: dict[str, Any] | None) -> str:
+    """fade when size is sitting and absorbed. break when size is pulled or hits take new prices. Blank when neither is clear."""
+    if not isinstance(book, dict):
+        return ""
+    absorbed = bool(book.get("absorption"))
+    pulled = bool(book.get("size_pulled"))
+    if pulled or (who_hitting(book) in {"BUYERS", "SELLERS"} and not absorbed):
+        return "break"
+    if absorbed:
+        return "fade"
+    return ""
+
+
 def _beside(bars: list[dict[str, Any]], side: str) -> list[float]:
     """The candle next to the entry, including the one still forming. The stop is not put inside it."""
     field = "low" if side == "BUY" else "high"
@@ -1325,7 +1338,17 @@ def _swing(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], spread: 
             return None
         row["level"] = level
         row["swing_stop"] = swing_stop
+        row["normal_stop"] = swing_stop
+        row["tight_stop"] = stop
         row["tight"] = abs(stop - swing_stop) > 1e-9
+        left = pullback is not None and entry - float(pullback) > max(float(spread or 0.0), 1e-9)
+        row["order_mode"] = "MARKET" if left else "LIMIT"
+        if pullback is not None and not left:
+            row["limit_entry"] = round(float(pullback), 5)
+        note = str(row.get("note") or "")
+        extra = " Tight stop behind the last swing. Normal stop behind the structure. Exit is the structure only."
+        if extra.strip() not in note:
+            row["note"] = (note + extra).strip()
         return row
     if _break_side(closed, lows[-1]["price"], "SELL"):
         entry = _num(closed[-1], "close")
@@ -1341,7 +1364,17 @@ def _swing(symbol: str, bars_by_chart: dict[str, list[dict[str, Any]]], spread: 
             return None
         row["level"] = level
         row["swing_stop"] = swing_stop
+        row["normal_stop"] = swing_stop
+        row["tight_stop"] = stop
         row["tight"] = abs(stop - swing_stop) > 1e-9
+        left = pullback is not None and float(pullback) - entry > max(float(spread or 0.0), 1e-9)
+        row["order_mode"] = "MARKET" if left else "LIMIT"
+        if pullback is not None and not left:
+            row["limit_entry"] = round(float(pullback), 5)
+        note = str(row.get("note") or "")
+        extra = " Tight stop behind the last swing. Normal stop behind the structure. Exit is the structure only."
+        if extra.strip() not in note:
+            row["note"] = (note + extra).strip()
         return row
     return None
 
@@ -5599,6 +5632,7 @@ def _sweep_row(
         "level": "15-MINUTE " + which.upper(),
         "entry": round(entry, 5),
         "limit_entry": round(entry, 5),
+        "wick": round(float(extreme), 5),
         "stop": round(stop, 5),
         "risk_stop": round(stop, 5),
         "target": round(second, 5),
@@ -7446,6 +7480,8 @@ def note_placed(row: dict[str, Any]) -> None:
         "delta_60s": row.get("delta_60s"),
         "note": note,
         "auto": row.get("auto") is True,
+        "book_play": str(row.get("book_play") or ""),
+        "day_line": str(row.get("day_line") or ""),
     }
     if row.get("level") not in (None, ""):
         sent["level"] = row.get("level")
@@ -8827,6 +8863,9 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
             "time": row.get("time"),
             "note": "PAGE",
             "auto": row.get("auto") is True,
+            "book_play": str(row.get("book_play") or ""),
+            "day_line": str(row.get("day_line") or ""),
+            "level": row.get("level"),
         })
         return {"ok": True, "logged": True}
     from zeus3.v19.desk_rules import forget_send, remember_send
@@ -8847,7 +8886,7 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "order": row.get("order"),
         "market": row.get("market"),
         "time": row.get("time"),
-        "note": "PAGE",
+        "note": ("PAGE " + str(row.get("day_line") or "")).strip(),
         "r": row.get("r"),
         "switch": row.get("switch"),
         "hit": row.get("hit"),
@@ -8855,6 +8894,9 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "delta_5s": row.get("delta_5s"),
         "delta_60s": row.get("delta_60s"),
         "auto": row.get("auto") is True,
+        "book_play": str(row.get("book_play") or ""),
+        "day_line": str(row.get("day_line") or ""),
+        "level": row.get("level"),
     }
     if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")

@@ -51,7 +51,10 @@ def _sweep(entry: float = 1.1) -> dict:
 
 
 def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch) -> None:
+    """The hidden file does not veto. Switch off refuses the background send only. The button stays."""
     monkeypatch.chdir(tmp_path)
+    from zeus3.v19.desk_rules import switch_allows
+
     _switches(False)
     _rows(True)
     row = _sweep()
@@ -62,27 +65,20 @@ def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch)
     enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
     assert row in rows
     assert row["chart"] == "SWEEP"
-    assert row["button"] is False
-    assert row["sweep_arm"] is False
+    assert row["button"] is True
+    assert row["sweep_arm"] is True
     assert row["stop"] == stop
     assert row["targets"] == targets
-    notes = [item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]
-    assert len(notes) == 1
-    assert notes[0]["chart"] == "SWEEP"
+    assert [item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF] == []
     _switches(True)
     _rows(False)
-    row["button"] = True
-    row["sweep_live"] = "ready"
-    row["sweep_arm"] = True
-    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
-    assert row["button"] is False
-    assert len([item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF]) == 1
-    _rows(True)
-    row["button"] = True
-    row["sweep_live"] = "ready"
-    row["sweep_arm"] = True
     enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
     assert row["button"] is True
+    assert switch_allows("EURUSD", "SWEEP") is False
+    _rows(True)
+    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
+    assert row["button"] is True
+    assert switch_allows("EURUSD", "SWEEP") is True
     assert row["stop"] == stop
     assert MANAGER_MODE == "shadow"
     assert AUTO_STOP["XAUUSD"] == (2.0, 8.0)

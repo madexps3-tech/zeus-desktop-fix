@@ -77,6 +77,43 @@ def _fade(row: dict[str, Any] | None) -> bool:
     return False
 
 
+def day_line(reading: dict[str, Any] | None, side: str) -> str:
+    """Written on the row. It does not refuse the trade."""
+    found = reading if isinstance(reading, dict) else {}
+    trade = str(side or "").upper()
+    state = str(found.get("side") or "unknown")
+    day = found.get("day")
+    market = ""
+    if found.get("speed") == "slow":
+        if state == "up":
+            market = "buy"
+        elif state == "down":
+            market = "sell"
+    elif day == "up":
+        market = "buy"
+    elif day == "down":
+        market = "sell"
+    if not market or trade not in {"BUY", "SELL"}:
+        return "day unknown"
+    if (market == "buy" and trade == "BUY") or (market == "sell" and trade == "SELL"):
+        return "with the day"
+    return "against the day. Market still in a " + market
+
+
+def structure_finished(row: dict[str, Any] | None) -> bool:
+    """A side, an entry, and a stop. A quiet book does not refuse this."""
+    if not isinstance(row, dict):
+        return False
+    if str(row.get("side") or "") not in {"BUY", "SELL"}:
+        return False
+    try:
+        entry = float(row.get("entry"))
+        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
+    except (TypeError, ValueError):
+        return False
+    return entry > 0 and stop > 0 and abs(entry - stop) > 0
+
+
 def side_allows(reading: dict[str, Any] | None, side: str, row: dict[str, Any] | None = None) -> str | None:
     """None when this side may send. The sentence when it may not."""
     found = reading if isinstance(reading, dict) else {}
@@ -159,9 +196,8 @@ def auto_block(
         return "Advice. No book."
     flow = body.get("flow") if isinstance(body.get("flow"), dict) else {}
     hitting = str(flow.get("stepping") if flow.get("stepping") is not None else body.get("who_hitting") or "")
-    if hitting in {"", "QUIET"}:
+    if hitting in {"", "QUIET"} and not structure_finished(row):
         return "Advice. No one is hitting."
-    trade = str(side or "").upper()
     price = entry
     if price is None and isinstance(row, dict):
         try:
@@ -179,14 +215,4 @@ def auto_block(
         risk = abs(float(price) - float(risk_stop))
         if risk > 0 and spread > risk:
             return "Advice. The spread is wider than the stop."
-    brief = body.get("brief") if isinstance(body.get("brief"), dict) else {}
-    lines = brief.get("lines") if isinstance(brief.get("lines"), dict) else {}
-    outlook = lines.get("outlook") if "outlook" in lines else body.get("outlook")
-    blocked = _outlook_block("" if outlook is None else str(outlook), trade)
-    if blocked:
-        return blocked
-    reading = body.get("adviser") if isinstance(body.get("adviser"), dict) else None
-    if reading is None:
-        bars = body.get("bars") if isinstance(body.get("bars"), dict) else {}
-        reading = advise(symbol, bars, now)
-    return side_allows(reading, trade, row if isinstance(row, dict) else None)
+    return None

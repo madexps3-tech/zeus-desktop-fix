@@ -110,7 +110,8 @@ def test_a_switch_that_is_on_sends_once(tmp_path: Path, monkeypatch: pytest.Monk
 
 def test_a_switch_that_is_off_does_not_send(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    _arm("XAUUSD", "UNFINISHED", False)
+    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": []}}), encoding="utf-8")
+    Path("row_switches.txt").write_text("unfinished=on\nsweep=on\npullback=on\textreme=on\n", encoding="utf-8")
     host = _Host()
     cfg: dict = {"log": []}
     page._switch_send(host, cfg, {"broker": "XAUUSD"}, "XAUUSD", "UNFINISHED", "BUY", "LIMIT", 100.0, 98.0, 104.0, 1.0)
