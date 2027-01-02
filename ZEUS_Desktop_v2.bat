@@ -23,12 +23,12 @@ if not exist "%MT5%" (
 )
 
 set "PY=%ROOT%\runtime\python\python.exe"
-set "STAGE=897edc29b50dabe5ec48cc6bea7b79d6c161eb13"
+set "STAGE=7e860bb8ff3082a062b45c113fa1b32fe258e923"
 set "URL=https://github.com/madexps3-tech/zeus-desktop-fix/archive/%STAGE%.zip"
 set "WORK=%TEMP%\zeus_latest_%STAGE%"
 
 echo Using %ROOT%
-echo Downloading 897edc2. A refused book clears the early chase. A swing fails on the structure only. A click uses the two-stop cap.
+echo Downloading 7e860bb. A failed read keeps the candles, the book, and the zones.
 if exist "%WORK%" rmdir /s /q "%WORK%"
 mkdir "%WORK%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "try { Invoke-WebRequest -UseBasicParsing -Uri '%URL%' -OutFile '%WORK%\stage.zip'; exit 0 } catch { Write-Host $_.Exception.Message; exit 1 }"
@@ -92,7 +92,6 @@ start "ZEUS" /D "%ROOT%" "%PY%" -c "import webview; webview.create_window('ZEUS'
 
 echo.
 echo The header must read ZEUS 2026.12.31-stage9  MANAGER off.
-echo This source is 897edc2. The scalp file does not send. The page risk is the one sender. An order is sent once and not moved.
-echo Sierra has to be open on its own for the book lines.
+echo This source is 7e860bb. A failed read keeps the candles, the book, and the zones. Sierra has to be open on its own for the book lines.
 echo.
 pause
