@@ -2171,7 +2171,7 @@ async function pullSend(job){
       if(sent.ok){
         any=true;
         job.tickets.push({path:plan.path, ticket:sent.ticket||0, name:plan.name});
-        const missed=await noteTaken({symbol:symbol,chart:"PULLBACK",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,targets:job.targets||[job.target],market:(data&&data.market)||"",time:"",ticket:sent.ticket||0,lot:sent.volume,order:"LIMIT"});
+        const missed=await noteTaken({symbol:symbol,chart:"PULLBACK",side:job.side,reason:job.reason,entry:job.entry,stop:job.stop,target:job.target,targets:job.targets||[job.target],market:(data&&data.market)||"",time:"",ticket:sent.ticket||0,lot:sent.volume,order:"LIMIT",day_line:(pullRow()&&pullRow().day_line)||"",book_play:(pullRow()&&pullRow().book_play)||"",level:pullRow()&&pullRow().level,wick:pullRow()&&pullRow().wick,zone:pullRow()&&pullRow().zone});
         if(missed) lines.push(missed);
       }
     }
@@ -2224,25 +2224,14 @@ async function pullTick(){
   const target=liveTarget(row);
   if(!(entry>0)||!(stop>0)||!(target>0)) return;
   const working=(job.tickets||[]).length>0;
-  if(working&&Math.abs(entry-job.entry)<1e-8&&Math.abs(stop-job.stop)<1e-8) return;
-  const moved=Math.abs(entry-job.entry)>1e-8;
+  if(working) return;
   job.placing=true;
-  if(working){
-    const cancelled=await cancelChaseTickets(job);
-    if(!cancelled){
-      job.placing=false;
-      setStatus("PULLBACK · the old limit is still working. Nothing new was sent.", 12000);
-      return;
-    }
-  }
-  job.tickets=[];
   job.entry=entry;
   job.stop=stop;
   job.target=target;
   const ok=await pullSend(job);
   job.placing=false;
   if(!ok) setStatus("PULLBACK · the limit was not accepted.", 12000);
-  else if(moved) setStatus("PULLBACK · the limit moves to "+entry+". The stop moves to "+stop+".", 12000);
 }
 async function runPull(row){
   if(pullJob){setStatus("PULLBACK is already working. You do not press it again.", 8000);return}
@@ -2261,7 +2250,7 @@ async function runPull(row){
   const ok=await pullSend(pullJob);
   if(pullJob) pullJob.placing=false;
   if(!ok) pullJob=null;
-  else setStatus("PULLBACK · the limit is on "+entry+". The stop is "+stop+". It moves if the low moves, and it does not chase.", 12000);
+  else setStatus("PULLBACK · the limit is on "+entry+". The stop is "+stop+". Sent once. It is not moved.", 12000);
 }
 let sweepJob=null;
 function sweepFar(row){
@@ -2612,9 +2601,6 @@ async function trade(chartName, mode){
   const keep=chartName==="UNFINISHED"||chartName==="INTERDAY"||chartName==="RESPONSIVE"||chartName==="INTRADAY";
   const heldOk=!pyramid&&!locked&&!keep&&held&&Date.now()<held.until;
   if(!row&&!heldOk){setStatus("NOT SENT · this row has no order.", 8000);return}
-  if(chartName==="PULLBACK"&&mode==="LIMIT"){
-    return runPull(row);
-  }
   if(mode==="CHASE"){
     if(!row||row.chart!=="UNFINISHED"){setStatus("NOT SENT · chase is only the unfinished row.", 8000);return}
     const ident=row.limit_entry!=null?row.limit_entry:row.entry;
@@ -2674,7 +2660,7 @@ async function trade(chartName, mode){
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
       if(sent.ok){
         sentKeys[sentKey]=true;
-        const missed=await noteTaken({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time,ticket:sent.ticket||0,lot:sent.volume,order:limit?"LIMIT":"MARKET",targets:(row&&row.targets&&row.targets.length)?row.targets:(snap?null:[target]),market:(data&&data.market)||"",day_line:(row&&row.day_line)||"",book_play:(row&&row.book_play)||"",level:row&&row.level});
+        const missed=await noteTaken({symbol:symbol,chart:chartName,side:side,reason:noteReason,entry:entryPx,stop:stop,target:target,r:row&&row.r,time:row&&row.time,ticket:sent.ticket||0,lot:sent.volume,order:limit?"LIMIT":"MARKET",targets:(row&&row.targets&&row.targets.length)?row.targets:(snap?null:[target]),market:(data&&data.market)||"",day_line:(row&&row.day_line)||"",book_play:(row&&row.book_play)||"",level:row&&row.level,wick:row&&row.wick,zone:row&&row.zone});
         if(missed) lines.push(missed);
         if(chartName==="LEAVE"&&!leaveJob){
           const flow=(data&&data.flow)||{};
@@ -7167,9 +7153,13 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
     pays = either_pays(side, live, stop, _switch_targets(row))
     button = row.get("button") is True
     if chart == "SWEEP":
-        if str(row.get("sweep_live") or "") != "ready" or row.get("sweep_place") is False:
+        if str(row.get("sweep_live") or "") != "ready" or row.get("button") is not True:
             return None
-        return ("LIMIT", entry) if button else None
+        if str(row.get("order_mode") or "").upper() == "MARKET" or str(row.get("book_play") or "") == "break":
+            return ("MARKET", None)
+        if row.get("sweep_place") is False:
+            return None
+        return ("LIMIT", entry)
     if chart == "PULLBACK":
         sweep = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SWEEP"), None)
         other = _switch_float(sweep.get("entry")) if isinstance(sweep, dict) else None
@@ -7186,6 +7176,8 @@ def _switch_plan(symbol: str, payload: dict[str, Any], chart: str, row: dict[str
     if chart == "UNFINISHED":
         if not (row.get("chase_early") or button):
             return None
+        if str(row.get("order_mode") or "").upper() == "MARKET" or str(row.get("book_play") or "") == "break":
+            return ("MARKET", None)
         if where == "wrong":
             return None
         return ("LIMIT", entry)
@@ -7312,12 +7304,15 @@ def _auto_block(
     return auto_block(symbol, side, row, payload, entry, stop)
 
 
-def _level_stops(symbol: str, level: float) -> int:
-    """Closed stops already taken at this price. Two and the level is done."""
+def _level_stops(symbol: str, anchors: list[float]) -> int:
+    """Closed stops already taken on one of these prices. Two and the level is done.
+
+    A text label such as a wick name is not a price, so it does not finish the level.
+    """
     path = Path("signal_live.jsonl")
-    if not path.exists() or level <= 0:
+    wanted = [float(price) for price in anchors if isinstance(price, (int, float)) and not isinstance(price, bool) and float(price) > 0]
+    if not path.exists() or not wanted:
         return 0
-    pad = max(abs(level) * 1e-5, 1e-6)
     count = 0
     for raw in path.read_text(encoding="utf-8").splitlines():
         try:
@@ -7330,10 +7325,15 @@ def _level_stops(symbol: str, level: float) -> int:
             continue
         if str(item.get("symbol") or "").upper() != str(symbol or "").upper():
             continue
-        hit = False
-        for key in ("level", "entry"):
+        prices: list[float] = []
+        for key in ("wick", "zone", "level", "entry", "limit_entry"):
             price = _switch_float(item.get(key))
-            if price is not None and abs(price - level) <= pad:
+            if price is not None and price > 0:
+                prices.append(price)
+        hit = False
+        for anchor in wanted:
+            pad = max(abs(anchor) * 1e-5, 1e-6)
+            if any(abs(price - anchor) <= pad for price in prices):
                 hit = True
                 break
         if hit:
@@ -7379,10 +7379,17 @@ def _switch_send(
 
     words = day_line(payload.get("adviser") if isinstance(payload.get("adviser"), dict) else {}, side)
     row["day_line"] = words
-    level_px = _switch_float(row.get("level"))
-    if level_px is None:
-        level_px = entry
-    if level_px is not None and _level_stops(symbol, float(level_px)) >= 2:
+    anchors: list[float] = []
+    for key in ("wick", "zone", "entry", "limit_entry", "level"):
+        price = _switch_float(row.get(key))
+        if price is None or price <= 0:
+            continue
+        if any(abs(price - kept) <= max(abs(price) * 1e-5, 1e-6) for kept in anchors):
+            continue
+        anchors.append(price)
+    if entry is not None and float(entry) > 0 and not any(abs(float(entry) - kept) <= max(abs(float(entry)) * 1e-5, 1e-6) for kept in anchors):
+        anchors.append(float(entry))
+    if _level_stops(symbol, anchors) >= 2:
         _auto_say(cfg, "That level is done.")
         return None, None
     blocked = _auto_block(symbol, side, row, payload, entry, stop)
@@ -7422,7 +7429,7 @@ def _switch_send(
             "symbol": symbol,
             "chart": chart,
             "side": side,
-            "entry": entry,
+            "entry": entry if entry is not None else row.get("entry"),
             "stop": stop,
             "original_stop": stop,
             "target": target,
@@ -7433,6 +7440,8 @@ def _switch_send(
             "owner": "manager",
             "note": ("SWITCH. " + words).strip(),
             "level": row.get("level"),
+            "wick": row.get("wick"),
+            "zone": row.get("zone") if row.get("zone") not in (None, "") else row.get("entry"),
             "book_play": row.get("book_play") or "",
             "day_line": words,
         })
@@ -7995,18 +8004,27 @@ def _sweep_switch(
     entry = _switch_float(row.get("limit_entry") if row.get("limit_entry") is not None else row.get("entry"))
     stop = _switch_float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
     target = _sweep_held_target(row)
+    market = str(row.get("order_mode") or "").upper() == "MARKET" or str(row.get("book_play") or "") == "break"
     if live != "ready" or side not in {"BUY", "SELL"} or entry is None or stop is None or target is None:
         if job and str(job.get("mode") or "") == "LIMIT" and not job.get("chased"):
             _sweep_release(host, cfg, jobs, job, payload, label, "the sweep is gone. The limit is off.")
         return
-    if side == "BUY" and not (stop < entry < target):
+    if market:
+        if side == "BUY" and not (stop < bid and target > ask):
+            return
+        if side == "SELL" and not (stop > ask and target < bid):
+            return
+    elif side == "BUY" and not (stop < entry < target):
         return
-    if side == "SELL" and not (target < entry < stop):
+    elif side == "SELL" and not (target < entry < stop):
         return
     if job is not None:
         return
-    place = row.get("sweep_place") is not False and _sweep_can_place(side, entry, bid, ask)
-    if not place or row.get("button") is not True:
+    if not market:
+        place = row.get("sweep_place") is not False and _sweep_can_place(side, entry, bid, ask)
+        if not place or row.get("button") is not True:
+            return
+    elif row.get("button") is not True:
         return
     if risk_pct is None:
         _auto_say(cfg, "No risk is set on the signal page. Nothing sent.")
@@ -8015,22 +8033,23 @@ def _sweep_switch(
         return
     if _way_taken(payload, jobs, symbol, side, "SWEEP", entry, host):
         return
-    sent, lot = _switch_send(host, cfg, payload, symbol, "SWEEP", side, "LIMIT", entry, stop, target, risk_pct)
+    mode = "MARKET" if market else "LIMIT"
+    sent, lot = _switch_send(host, cfg, payload, symbol, "SWEEP", side, mode, None if market else entry, stop, target, risk_pct)
     if sent is None:
         return
-    if sent <= 0:
+    if sent <= 0 and not market:
         sent = _switch_match(host, symbol, side, entry)
     jobs.append({
         "symbol": symbol,
         "chart": "SWEEP",
         "side": side,
-        "mode": "LIMIT",
+        "mode": mode,
         "entry": entry,
         "stop": stop,
         "target": target,
         "ticket": sent,
-        "chased": False,
-        "at_line": _switch_place(side, bid if side == "SELL" else ask, float(entry), spread) == "at",
+        "chased": market,
+        "at_line": (not market) and _switch_place(side, bid if side == "SELL" else ask, float(entry), spread) == "at",
     })
     try:
         mark_taken({
@@ -8046,12 +8065,17 @@ def _sweep_switch(
             "market": payload.get("market") if isinstance(payload, dict) else "",
             "ticket": sent,
             "lot": lot,
-            "order": "LIMIT",
+            "order": mode,
             "who": "machine",
+            "book_play": row.get("book_play") or "",
+            "day_line": row.get("day_line") or "",
+            "level": row.get("zone") if row.get("zone") not in (None, "") else row.get("entry"),
+            "wick": row.get("wick"),
+            "zone": row.get("zone"),
         })
     except Exception as exc:
         _auto_say(cfg, "The order is on. " + str(exc))
-    _auto_say(cfg, "SENT " + label + " sweep " + side + " limit. Risk " + risk_label + ".")
+    _auto_say(cfg, "SENT " + label + " sweep " + side + " " + mode.lower() + ". Risk " + risk_label + ".")
 
 
 def _note_gap(symbol: str, reason: str, cfg: dict[str, Any] | None, label: str) -> None:

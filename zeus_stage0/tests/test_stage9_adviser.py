@@ -485,3 +485,108 @@ def test_swing_zones_are_built_before_the_row() -> None:
         rows = build_rows(symbol, {}, None, 0.2, {"levels": []}, 100.0, 100.2)
         assert any(row.get("chart") == "SWING" for row in rows)
 
+
+def test_a_confirmed_break_plans_a_market() -> None:
+    quote = {"quote": {"bid": 100.0, "ask": 100.2}}
+    row = {
+        "side": "BUY", "entry": 99.0, "stop": 97.0, "risk_stop": 97.0,
+        "target": 104.0, "targets": [104.0], "button": True,
+        "order_mode": "MARKET", "book_play": "break",
+    }
+    assert page._switch_plan("XAUUSD", quote, "UNFINISHED", row) == ("MARKET", None)
+    sweep = dict(row, chart="SWEEP", sweep_live="ready", sweep_place=False, entry=100.0, limit_entry=100.0)
+    assert page._switch_plan("XAUUSD", quote, "SWEEP", sweep) == ("MARKET", None)
+    fade = dict(row, order_mode="LIMIT", book_play="hold")
+    assert page._switch_plan("XAUUSD", quote, "UNFINISHED", fade) == ("LIMIT", 99.0)
+
+
+def test_a_confirmed_sweep_break_sends_a_market(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": ["SWEEP"]}}), encoding="utf-8")
+    host = _Host(88114)
+    cfg: dict = {"log": []}
+    row = {
+        "chart": "SWEEP", "side": "BUY", "entry": 100.0, "limit_entry": 100.0, "stop": 98.0, "risk_stop": 98.0,
+        "target": 104.0, "targets": [104.0], "button": True, "sweep_live": "ready", "sweep_place": False,
+        "order_mode": "MARKET", "book_play": "break", "zone": 100.0, "wick": 100.4,
+        "level": "15-MINUTE LOW",
+    }
+    page._sweep_switch(
+        host, cfg, "XAUUSD",
+        {"broker": "XAUUSD", "matched": True, "book_missing": False, "spread": 0.2, "rows": [row], "positions": [], "flow": {"stepping": "BUYERS"}, "adviser": {"speed": "fast", "side": "up", "day": "up"}},
+        row, None, [], 100.0, 100.2, 0.2, "Gold", 1.0, "1%",
+    )
+    assert host.runtime.calls
+    assert host.runtime.calls[0][1]["order_type"] == "MARKET_BUY"
+    assert host.runtime.calls[0][1]["requested_risk_pct"] == 1.0
+
+
+def test_an_unread_book_is_not_a_trade() -> None:
+    from zeus3.v19.desk_rules import _shape_book_rows
+
+    row = {"chart": "UNFINISHED", "side": "BUY", "entry": 100.0, "stop": 98.0, "button": True, "tradeable": True, "note": ""}
+    _shape_book_rows("XAUUSD", [row], {}, 100.0, 100.2)
+    assert row["button"] is False
+    assert "Neither is clear" in row["note"]
+
+
+def test_extreme_target_is_the_near_zone_not_the_far_one() -> None:
+    from zeus3.v19.desk_rules import _shape_book_rows
+
+    row = {
+        "chart": "EXTREME", "side": "BUY", "entry": 100.0, "stop": 98.0, "level": 100.0,
+        "button": True, "tradeable": True, "note": "",
+    }
+    book = {"absorption": True, "delta_60s": 20, "swing_highs": [101.0, 106.0]}
+    _shape_book_rows("XAUUSD", [row], book, 100.0, 100.2)
+    assert row["target"] == 101.0
+    assert row["order_mode"] == "LIMIT"
+    assert row["book_play"] == "hold"
+
+
+def test_a_sweep_with_no_book_play_uses_the_hold_exit() -> None:
+    under = decide("BUY", 100, 90, [130, 160], 105, 105, "against", "SELLERS", "SWEEP", "BULLISH", 30, 0.2, False, None, False, 90)
+    assert under["action"] == "leave"
+    assert "hold" in under["why"].lower()
+    assert "last target" not in under["why"].lower()
+    at = decide("BUY", 100, 90, [130, 160], 110, 110, "defend", "BUYERS", "SWEEP", "BULLISH", 0, 0.2, False, None, False, 90)
+    assert at["action"] == "part"
+    assert at["partial"] == 50
+    broken = decide("BUY", 100, 90, [130], 130, 130, "defend", "BUYERS", "SWEEP", "BULLISH", 0, 0.2, False, None, False, 90, play="break")
+    assert broken["action"] == "bank"
+    assert "next zone" in broken["why"].lower()
+
+
+def test_the_same_sweep_zone_is_done_when_the_label_is_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("private_book.json").write_text(json.dumps({"symbol_rows": {"XAUUSD": ["SWEEP"]}}), encoding="utf-8")
+    lines = []
+    for entry in (101.5, 102.2):
+        lines.append(json.dumps({
+            "event": "CLOSED", "order": "stop", "fill": True, "symbol": "XAUUSD",
+            "entry": entry, "zone": 100.0, "wick": entry, "level": "15-MINUTE HIGH",
+        }))
+    Path("signal_live.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    host = _Host(88113)
+    cfg: dict = {"log": []}
+    desk = {
+        "broker": "XAUUSD", "matched": True, "book_missing": False, "spread": 0.2,
+        "flow": {"stepping": "BUYERS"},
+        "adviser": {"speed": "fast", "side": "up", "day": "up"},
+        "rows": [{
+            "chart": "SWEEP", "side": "BUY", "level": "15-MINUTE HIGH",
+            "entry": 100.0, "zone": 100.0, "wick": 100.8, "limit_entry": 100.8,
+            "stop": 98.0, "target": 104.0,
+        }],
+    }
+    page._switch_send(host, cfg, desk, "XAUUSD", "SWEEP", "BUY", "MARKET", 100.8, 98.0, 104.0, 1.0)
+    assert host.runtime.calls == []
+    assert any("That level is done." in line for line in cfg["log"])
+
+
+def test_a_pullback_click_does_not_go_through_the_mover() -> None:
+    text = Path(__file__).resolve().parents[1].joinpath("src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
+    middle = text.split("async function pullTick")[1].split("async function runPull")[0]
+    assert 'if(chartName==="PULLBACK"&&mode==="LIMIT")' not in text
+    assert "the limit moves to" not in middle
+

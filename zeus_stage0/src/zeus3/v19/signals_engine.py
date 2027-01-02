@@ -7485,6 +7485,10 @@ def note_placed(row: dict[str, Any]) -> None:
     }
     if row.get("level") not in (None, ""):
         sent["level"] = row.get("level")
+    if row.get("wick") not in (None, ""):
+        sent["wick"] = row.get("wick")
+    if row.get("zone") not in (None, ""):
+        sent["zone"] = row.get("zone")
     try:
         from zeus3.v19.desk_rules import trade_context
 
@@ -8866,6 +8870,8 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
             "book_play": str(row.get("book_play") or ""),
             "day_line": str(row.get("day_line") or ""),
             "level": row.get("level"),
+            "wick": row.get("wick"),
+            "zone": row.get("zone"),
         })
         return {"ok": True, "logged": True}
     from zeus3.v19.desk_rules import forget_send, remember_send
@@ -8897,6 +8903,8 @@ def mark_taken(row: dict[str, Any]) -> dict[str, Any]:
         "book_play": str(row.get("book_play") or ""),
         "day_line": str(row.get("day_line") or ""),
         "level": row.get("level"),
+        "wick": row.get("wick"),
+        "zone": row.get("zone"),
     }
     if not remember_send(symbol, str(row.get("chart") or ""), str(row.get("side") or ""), entry):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")

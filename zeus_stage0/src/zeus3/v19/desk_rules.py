@@ -834,8 +834,25 @@ def _tail(side: str, level: float, bid: float | None, ask: float | None) -> bool
     return False
 
 
+def _near_zone(side: str, entry: float, book: dict[str, Any] | None) -> float | None:
+    """The nearest zone ahead. A farther zone that pays 1.5R is not this one."""
+    engine = _engine()
+    prices: list[float] = []
+    unfinished = engine._listed(book, "unfinished_high" if side == "BUY" else "unfinished_low")
+    if unfinished is not None and not engine._is_yesterday(float(unfinished), book):
+        prices.append(float(unfinished))
+    for level in engine._chart_swings(book, side):
+        if not engine._is_yesterday(float(level), book):
+            prices.append(float(level))
+    ahead = [price for price in prices if (side == "BUY" and price > entry) or (side == "SELL" and 0 < price < entry)]
+    if not ahead:
+        return None
+    ahead.sort(reverse=(side == "SELL"))
+    return round(ahead[0], 5)
+
+
 def _book_seen(book: dict[str, Any] | None) -> bool:
-    """A clock or a size flag. An empty book is not a decision, so the row stays."""
+    """A clock or a size flag. Without one, the book has not decided."""
     if not isinstance(book, dict):
         return False
     if "absorption" in book or "size_pulled" in book:
@@ -852,6 +869,16 @@ def _shape_book_rows(
 ) -> None:
     """Unfinished and sweep ask the book before the order. Extreme is a fade, and a later break drops it."""
     if not _book_seen(book):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            chart = str(row.get("chart") or "")
+            side = str(row.get("side") or "")
+            if chart not in {"UNFINISHED", "SWEEP", "EXTREME"} or side not in {"BUY", "SELL"}:
+                continue
+            if str(row.get("sweep_live") or "") == "done":
+                continue
+            _refuse(row, "The book was not read. Neither is clear. No trade.")
         return
     engine = _engine()
     play = engine.book_play(book if isinstance(book, dict) else None)
@@ -888,7 +915,7 @@ def _shape_book_rows(
                 _refuse(row, "Neither is clear. No trade.")
                 row["market_on"] = False
                 continue
-            target = _next_zone(symbol, side, entry, stop, book)
+            target = _near_zone(side, entry, book)
             if target is None:
                 _refuse(row, "No near zone. Not a trade.")
                 continue
@@ -1779,6 +1806,10 @@ def remember_ticket(row: dict[str, Any]) -> None:
     }
     if row.get("level") not in (None, ""):
         data[key]["level"] = row.get("level")
+    if row.get("wick") not in (None, ""):
+        data[key]["wick"] = row.get("wick")
+    if row.get("zone") not in (None, ""):
+        data[key]["zone"] = row.get("zone")
     _save_tickets(data, strict=True)
 
 
@@ -2246,6 +2277,9 @@ def _write_close(saved: dict[str, Any], info: dict[str, Any], now: str) -> None:
         "target": saved.get("target"),
         "book_play": str(saved.get("book_play") or ""),
         "day_line": str(saved.get("day_line") or ""),
+        "level": saved.get("level"),
+        "wick": saved.get("wick"),
+        "zone": saved.get("zone"),
         "fill_time": info.get("fill_time") or "",
         "fill_price": info.get("fill_price"),
         "exit_time": info.get("exit_time") or "",

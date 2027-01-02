@@ -818,7 +818,7 @@ def decide(
         if first is not None and way is not None and way + 1e-12 >= 1.0:
             return _leave("The next zone printed. The break comes off.", action="bank", **base)
         return _leave("Held for the next zone.", **base)
-    if kind == "hold" or base_name in {"EXTREME", "PULLBACK", "UNFINISHED"}:
+    if kind == "hold" or base_name in {"EXTREME", "PULLBACK", "UNFINISHED", "SWEEP"}:
         if base_name == "EXTREME" and structure_fail:
             return _leave("The structure failed. The ticket comes off.", action="bank", **base)
         under = first is None or way is None or way + 1e-12 < 1.0
@@ -839,13 +839,6 @@ def decide(
         if (not just_partial) and current_r is not None and current_r + 1e-12 >= 1.0 and (opposite or state == "against" or stalled):
             return _leave("The book flipped or stalled. The rest comes off.", action="bank", **base)
         return _leave("The hold stays.", **base)
-    if base_name == "SWEEP":
-        alt = decide(
-            side, fill, stop, ladder, bid, ask, state, hit, "", trend, confirmed, spread, thin, next_level, just_partial, current_stop,
-        )
-        if last is not None and way is not None and _way(side, fill, last, float(live)) is not None and _way(side, fill, last, float(live)) + 1e-12 >= 1.0:
-            return _leave("The last sweep target printed. The sweep comes off.", action="bank", shadow=alt, **base)
-        return _leave("Held for the last target.", shadow=alt, **base)
     if base_name in STRUCTURE_ROWS:
         failed = bool(structure_fail or closed_through or gave_back or adviser_with is False)
         stop_hit = (side == "BUY" and float(live) <= stop) or (side == "SELL" and float(live) >= stop)

@@ -62,8 +62,7 @@ def test_confirmed_against_exits() -> None:
     assert "against" in call["why"]
     sweep = book.decide("BUY", 100, 90, [130, 160], 105, 105, "against", "SELLERS", "SWEEP", "BULLISH", 30, 0.2, True, None, False, 90)
     assert sweep["action"] == "leave"
-    assert "last target" in sweep["why"]
-    assert sweep["shadow"]["action"] == "bank"
+    assert "hold" in sweep["why"].lower()
 
 
 def test_runner_and_no_runner_at_ninety_percent() -> None:

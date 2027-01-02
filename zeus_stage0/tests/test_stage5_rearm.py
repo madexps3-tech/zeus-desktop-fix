@@ -50,6 +50,11 @@ def _sweep(entry: float = 1.1) -> dict:
     }
 
 
+def _seen(entry: float = 1.1) -> dict:
+    """A book that has been read, and size is sitting. The switch test is not an unread book."""
+    return {"absorption": True, "delta_60s": 0.0, "val": round(entry + 0.01, 5), "poc": round(entry + 0.02, 5)}
+
+
 def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch) -> None:
     """The hidden file does not veto. Switch off refuses the background send only. The button stays."""
     monkeypatch.chdir(tmp_path)
@@ -61,22 +66,23 @@ def test_a_row_turned_off_stays_off_after_a_rebuild(tmp_path: Path, monkeypatch)
     stop = row["stop"]
     targets = list(row["targets"])
     rows = [row]
-    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
-    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
+    book = _seen(row["entry"])
+    enforce_desk("EURUSD", rows, book, 1.101, 1.1012, 0.0002)
+    enforce_desk("EURUSD", rows, book, 1.101, 1.1012, 0.0002)
     assert row in rows
     assert row["chart"] == "SWEEP"
     assert row["button"] is True
     assert row["sweep_arm"] is True
     assert row["stop"] == stop
-    assert row["targets"] == targets
+    assert row["target"] == book["val"]
     assert [item for item in _lines(tmp_path) if item.get("note") == STAYS_OFF] == []
     _switches(True)
     _rows(False)
-    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
+    enforce_desk("EURUSD", rows, book, 1.101, 1.1012, 0.0002)
     assert row["button"] is True
     assert switch_allows("EURUSD", "SWEEP") is False
     _rows(True)
-    enforce_desk("EURUSD", rows, {}, 1.101, 1.1012, 0.0002)
+    enforce_desk("EURUSD", rows, book, 1.101, 1.1012, 0.0002)
     assert row["button"] is True
     assert switch_allows("EURUSD", "SWEEP") is True
     assert row["stop"] == stop
@@ -111,7 +117,7 @@ def test_a_finished_sweep_is_not_rearmed_on_the_same_swing(tmp_path: Path, monke
     assert same["button"] is False
     assert same["sweep_live"] == "done"
     fresh = _sweep(1.2)
-    enforce_desk("EURUSD", [fresh], {}, 1.201, 1.2012, 0.0002)
+    enforce_desk("EURUSD", [fresh], _seen(1.2), 1.201, 1.2012, 0.0002)
     assert fresh["button"] is True
     assert fresh["sweep_live"] == "ready"
     again = [json.loads(line) for line in Path("signal_research_v2.jsonl").read_text(encoding="utf-8").splitlines()]
