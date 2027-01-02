@@ -262,7 +262,7 @@ header .brand{font-weight:900;letter-spacing:.14em;margin-right:6px}header a.her
   <span class="muted" id="managerver">ZEUS_MANAGER_MARK</span>
   <button id="ice" data-on="0" onclick="toggleIce()">ICE AUTO OFF</button>
   <button id="scalp" data-on="0" onclick="toggleScalp()">SCALP AUTO OFF</button>
-  <span class="muted">A click uses the send box. Each account uses its own percent, unless that account's dollar box is filled. SCALP AUTO stays on A.</span>
+  <span class="muted">The scalp row switch is the sender. It uses the risk on this page.</span>
 </div>
 <main>
   <section class="card">
@@ -543,7 +543,7 @@ async function toggleScalp(){
     if(!r.ok||!j.ok)throw Error(j.message||"scalp auto was not saved");
     button.dataset.on=j.on?"1":"0";
     button.textContent=j.on?"SCALP AUTO ON":"SCALP AUTO OFF";
-    $("status").textContent=j.on?"SCALP AUTO ON. Only this symbol. Only a fresh scalp at 1.5R inside the stop band. It uses the risk percent on this page.":"SCALP AUTO OFF.";
+    $("status").textContent=j.on?"The scalp switch is the sender. It uses the risk on this page.":"SCALP AUTO OFF.";
   }catch(e){
     $("status").textContent="SCALP AUTO NOT SAVED · "+e.message;
   }finally{button.disabled=false}
@@ -2655,7 +2655,8 @@ async function trade(chartName, mode){
         matched:!(data&&data.matched===false),
         order_type:limit?(side==="BUY"?"BUY_LIMIT":"SELL_LIMIT"):(side==="BUY"?"MARKET_BUY":"MARKET_SELL"),
         entry:limit?entryPx:null,stop:stop,targets:[target],requested_risk_pct:plan.pct,horizon_lane:(row&&row.chart==="SWING")?"SWING":"INTRADAY",
-        owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision
+        owner_note:(pyramid?"GOLD ADD ":"SIGNALS PAGE ")+noteReason+" "+noteDecision,
+        pair:symbol,level:row&&row.level,wick:row&&row.wick,zone:row&&row.zone,limit_entry:row&&row.limit_entry,signal_entry:entryPx
       });
       lines.push(plan.name+" · "+plan.label+" · "+sent.text);
       if(sent.ok){
@@ -6455,112 +6456,7 @@ _SCALP_LOCK = threading.Lock()
 
 
 def _scalp_auto_send(host: Any, payload: dict[str, Any], risk: float | None = None) -> None:
-    """The selected symbol only. One fresh scalp when the scalp switch is on. Off does not send."""
-    if not scalp_enabled() or not isinstance(payload, dict):
-        return
-    symbol = str(payload.get("symbol") or "")
-    if symbol not in PAIRS:
-        return
-    for name in PAIRS:
-        if _positions(host, name):
-            return
-    row = next((item for item in (payload.get("rows") or []) if isinstance(item, dict) and item.get("chart") == "SCALP"), None)
-    if row is None or not row.get("button") or not row.get("tradeable"):
-        return
-    if row.get("late") or row.get("missed") or row.get("high_risk") or row.get("bank") or row.get("range_against"):
-        return
-    if str(row.get("state") or "") in {"LATE", "OPEN"}:
-        return
-    if "Higher risk" in str(row.get("note") or ""):
-        return
-    side = str(row.get("side") or "")
-    market = str(row.get("market") or payload.get("market") or "").upper()
-    if symbol != "XAUUSD" and ((side == "SELL" and "BULL" in market) or (side == "BUY" and "BEAR" in market)):
-        return
-    try:
-        multiple = float(row.get("r") or 0)
-        entry = float(row.get("entry"))
-        stop = float(row.get("risk_stop") if row.get("risk_stop") is not None else row.get("stop"))
-        target = float(row.get("target") or (row.get("targets") or [None])[0])
-    except (TypeError, ValueError, IndexError):
-        return
-    if multiple < 1.5 or stop <= 0 or target <= 0 or entry <= 0:
-        return
-    if symbol == "XAUUSD":
-        distance = abs(entry - stop)
-        if distance + 1e-9 < 0.50 or distance > 2.0 + 1e-9:
-            return
-    elif not auto_stop_ok(symbol, entry, stop):
-        return
-    if symbol == "BTCUSD":
-        quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
-        try:
-            spread = abs(float(quote.get("ask")) - float(quote.get("bid")))
-        except (TypeError, ValueError):
-            return
-        if spread <= 0 or abs(entry - stop) <= spread:
-            return
-    typed = risk if isinstance(risk, (int, float)) and not isinstance(risk, bool) and float(risk) > 0 else scalp_risk()
-    if not typed or float(typed) <= 0:
-        return
-    key = "|".join((symbol, side, format(stop, ".5f"), format(target, ".5f")))
-    with _SCALP_LOCK:
-        if key in _SCALP_SENT:
-            return
-        _SCALP_SENT.add(key)
-    blocked = _auto_block(symbol, side, row, payload, entry, stop)
-    if blocked:
-        with _SCALP_LOCK:
-            _SCALP_SENT.discard(key)
-        payload["advice"] = blocked
-        return
-    broker = str(payload.get("broker") or symbol)
-    try:
-        result = host.runtime.execute_owner_order_clean(
-            symbol=broker,
-            timeframe=Timeframe.M1,
-            order_type="MARKET_BUY" if side == "BUY" else "MARKET_SELL",
-            requested_entry=None,
-            stop=stop,
-            targets=(target,),
-            target_specs=(),
-            requested_risk_pct=float(typed),
-            horizon_lane="INTRADAY",
-            owner_note="ZEUS SCALP AUTO",
-        )
-    except Exception:
-        with _SCALP_LOCK:
-            _SCALP_SENT.discard(key)
-        return
-    if not isinstance(result, dict) or not result.get("submitted"):
-        with _SCALP_LOCK:
-            _SCALP_SENT.discard(key)
-        return
-    try:
-        from zeus3.v19.signals_engine import note_placed
-
-        note_placed({
-            "who": "machine",
-            "auto": True,
-            "symbol": symbol,
-            "chart": "SCALP",
-            "side": side,
-            "reason": row.get("reason"),
-            "entry": entry,
-            "stop": stop,
-            "original_stop": stop,
-            "target": target,
-            "targets": row.get("targets") or [target],
-            "market": row.get("market") or "",
-            "time": row.get("time") or "",
-            "ticket": _switch_ticket(result),
-            "lot": _switch_lot(result),
-            "order": "MARKET",
-            "owner": "manager",
-            "note": "ZEUS SCALP AUTO",
-        })
-    except Exception:
-        pass
+    """Not a sender. The scalp row switch is the one sender, and it uses the page risk."""
     return
 
 
@@ -6856,14 +6752,6 @@ async def signals_snapshot(host: Any, request: web.Request) -> web.Response:
 
         start(host)
         announce(payload)
-        if not scan:
-            typed_risk = None
-            try:
-                raw_risk = request.query.get("risk")
-                typed_risk = float(raw_risk) if raw_risk not in (None, "") else None
-            except (TypeError, ValueError):
-                typed_risk = None
-            _scalp_auto_send(host, payload, typed_risk)
     except Exception:
         pass
     return web.json_response(payload)
@@ -7338,6 +7226,19 @@ def _level_stops(symbol: str, anchors: list[float]) -> int:
         if hit:
             count += 1
     return count
+
+
+def _hand_level_done(symbol: str, body: dict[str, Any]) -> bool:
+    """The market and limit click uses the same two-stop cap as the auto."""
+    anchors: list[float] = []
+    for key in ("wick", "zone", "limit_entry", "level", "entry", "signal_entry"):
+        price = _switch_float(body.get(key))
+        if price is None or price <= 0:
+            continue
+        if any(abs(price - kept) <= max(abs(price) * 1e-5, 1e-6) for kept in anchors):
+            continue
+        anchors.append(price)
+    return _level_stops(symbol, anchors) >= 2
 
 
 def _switch_send(

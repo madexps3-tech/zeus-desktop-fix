@@ -127,6 +127,9 @@ def test_structure_break_is_the_adviser_the_close_or_the_give_back() -> None:
     assert structure_break("XAUUSD", "BUY", "SWING", 104, swing, 5, 5, NOW) is False
     swing["H4"] = [{"close": 110}, {"close": 100}, {"close": 110}]
     assert structure_break("XAUUSD", "BUY", "SWING", 104, swing, 5, 5, NOW) is True
+    against = {"M5": _bars("down", 5), "M15": _bars("down", 15), "H4": [{"close": 120}, {"close": 120}, {"close": 120}]}
+    assert structure_break("XAUUSD", "BUY", "UNFINISHED", 104, against, 4, 10, NOW) is True
+    assert structure_break("XAUUSD", "BUY", "SWING", 104, against, 4, 10, NOW) is False
 
 
 def test_a_real_structure_fail_banks_in_profit_and_leaves_under_half(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,3 +204,60 @@ def test_a_real_structure_fail_banks_in_profit_and_leaves_under_half(tmp_path: P
     assert "hold" in left["did"].lower()
     assert "0.5R" not in left["did"]
     assert "Shadow. Nothing sent." in left["did"]
+
+
+def test_a_break_close_and_an_extreme_fail_reach_decide(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(book, "LOG", tmp_path / "manager_log.jsonl")
+    monkeypatch.setattr(book, "STATE", tmp_path / "manager_state.json")
+    monkeypatch.setattr(book, "TREND", tmp_path / "manager_trend.json")
+    monkeypatch.setattr(book, "SHADOW", tmp_path / "manager_shadow.jsonl")
+    monkeypatch.setattr(book, "MODE_FILE", tmp_path / "manager_mode.txt")
+    monkeypatch.setattr(book, "FLOW", tmp_path / "manager_flow.json")
+    bars = {"M5": [], "H4": [], "M15": [{"close": 110}, {"close": 100}, {"close": 110}]}
+    monkeypatch.setattr(book, "_read_structure_bars", lambda _host, _symbol: bars)
+
+    class Link:
+        def __init__(self, host: object) -> None:
+            self.last_error = ""
+
+        def close_ticket(self, ticket: int, row: dict) -> bool:
+            return True
+
+    monkeypatch.setattr("zeus3.v19.private_book._HostBook", Link)
+    moment = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    (tmp_path / "signal_tickets.json").write_text(json.dumps({
+        "93": {
+            "ticket": 93, "symbol": "XAUUSD", "chart": "UNFINISHED", "owner": "manager", "side": "BUY",
+            "entry": 100, "stop": 90, "original_stop": 90, "targets": [130], "level": 104,
+            "book_play": "break", "who": "machine",
+        }
+    }), encoding="utf-8")
+
+    def positions(symbol: str) -> list[dict]:
+        return [{"ticket": 93, "working": "position", "side": "BUY", "price_open": 100, "stop_loss": 90}] if symbol == "XAUUSD" else []
+
+    def view(_symbol: str):
+        return 105, 105.2, {"fresh": True, "delta_60s": 4}, {"state": "defend", "hit": "BUYERS", "thin": False}
+
+    book.tend(object(), positions, view, moment)
+    line = json.loads((tmp_path / "manager_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert line["action"] == "bank"
+    assert "closed back through the level" in line["did"].lower()
+
+    book.STATE.write_text("{}", encoding="utf-8")
+    (tmp_path / "signal_tickets.json").write_text(json.dumps({
+        "94": {
+            "ticket": 94, "symbol": "XAUUSD", "chart": "EXTREME", "owner": "manager", "side": "BUY",
+            "entry": 100, "stop": 90, "original_stop": 90, "targets": [130], "level": 104,
+            "book_play": "hold", "who": "machine",
+        }
+    }), encoding="utf-8")
+
+    def extreme(symbol: str) -> list[dict]:
+        return [{"ticket": 94, "working": "position", "side": "BUY", "price_open": 100, "stop_loss": 90}] if symbol == "XAUUSD" else []
+
+    book.tend(object(), extreme, view, moment + timedelta(seconds=5))
+    left = json.loads((tmp_path / "manager_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert left["action"] == "bank"
+    assert "structure failed" in left["did"].lower()

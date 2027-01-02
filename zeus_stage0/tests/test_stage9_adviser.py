@@ -524,10 +524,12 @@ def test_a_confirmed_sweep_break_sends_a_market(tmp_path: Path, monkeypatch: pyt
 def test_an_unread_book_is_not_a_trade() -> None:
     from zeus3.v19.desk_rules import _shape_book_rows
 
-    row = {"chart": "UNFINISHED", "side": "BUY", "entry": 100.0, "stop": 98.0, "button": True, "tradeable": True, "note": ""}
+    row = {"chart": "UNFINISHED", "side": "BUY", "entry": 100.0, "stop": 98.0, "button": True, "tradeable": True, "chase_early": True, "note": ""}
     _shape_book_rows("XAUUSD", [row], {}, 100.0, 100.2)
     assert row["button"] is False
+    assert row["chase_early"] is False
     assert "Neither is clear" in row["note"]
+    assert page._switch_plan("XAUUSD", {"quote": {"bid": 100.0, "ask": 100.2}}, "UNFINISHED", row) is None
 
 
 def test_extreme_target_is_the_near_zone_not_the_far_one() -> None:
@@ -584,6 +586,24 @@ def test_the_same_sweep_zone_is_done_when_the_label_is_text(tmp_path: Path, monk
     page._switch_send(host, cfg, desk, "XAUUSD", "SWEEP", "BUY", "MARKET", 100.8, 98.0, 104.0, 1.0)
     assert host.runtime.calls == []
     assert any("That level is done." in line for line in cfg["log"])
+
+
+def test_a_hand_click_uses_the_same_two_stop_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    lines = []
+    for _ in range(2):
+        lines.append(json.dumps({
+            "event": "CLOSED", "order": "stop", "fill": True, "symbol": "XAUUSD",
+            "zone": 100.0, "level": "15-MINUTE LOW",
+        }))
+    (tmp_path / "signal_live.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert page._hand_level_done("XAUUSD", {"signal_entry": 100.0, "level": "15-MINUTE LOW"}) is True
+    assert page._hand_level_done("XAUUSD", {"stop": 98.0}) is False
+    text = Path(__file__).resolve().parents[1].joinpath("src/zeus3/v19/signals_page.py").read_text(encoding="utf-8")
+    click = text.split("async function trade")[1].split("async function fastSend")[0]
+    assert "signal_entry:entryPx" in click
+    web = Path(__file__).resolve().parents[1].joinpath("src/zeus3/v19/web.py").read_text(encoding="utf-8")
+    assert "_hand_level_done" in web
 
 
 def test_a_pullback_click_does_not_go_through_the_mover() -> None:

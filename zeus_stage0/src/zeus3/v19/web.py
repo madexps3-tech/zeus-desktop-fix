@@ -486,6 +486,17 @@ class V19WebApp(ChartWebApp):
                         "message": "No terminal match. Nothing sent.",
                     }
                 )
+            from zeus3.v19.signals_page import _hand_level_done
+
+            pair = str(body.get("pair") or symbol).upper()
+            if _hand_level_done(pair, body):
+                return web.json_response(
+                    {
+                        "ok": False,
+                        "submitted": False,
+                        "message": "That level is done.",
+                    }
+                )
 
             payload = await asyncio.to_thread(
                 self.runtime.execute_owner_order_clean,

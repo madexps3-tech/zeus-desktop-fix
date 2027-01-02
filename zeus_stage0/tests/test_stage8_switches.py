@@ -168,11 +168,7 @@ def test_scalp_and_ice_send_only_when_the_switch_file_is_on(tmp_path: Path, monk
         "r": 2, "entry": 100, "stop": 99, "target": 103, "market": "BULLISH",
     }]
     page._scalp_auto_send(host, desk)
-    assert [name for name, _payload in host.runtime.calls] == ["clean"]
-    sent = [row for row in _live(tmp_path) if row.get("event") == "SENT"]
-    assert len(sent) == 1
-    assert sent[0]["auto"] is True
-    assert sent[0]["chart"] == "SCALP"
+    assert host.runtime.calls == []
 
     told: list[str] = []
     monkeypatch.setattr(alert, "_send", lambda *args, **kwargs: told.append(str(args[-1] if args else "")))

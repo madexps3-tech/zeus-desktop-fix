@@ -670,11 +670,11 @@ def _adviser_with(symbol: str, bars: dict[str, Any], side: str, now: datetime) -
 
 
 def _closed_through(side: str, chart: str, level: Any, bars: dict[str, Any]) -> bool:
-    """The last closed bar went back through the level. SWING and INTERDAY use the 4-hour close. The others use 15 minutes."""
+    """The last closed bar went back through the level. SWING and INTERDAY use the 4-hour close. Extreme and the other rows use 15 minutes."""
     base = _base_chart(chart)
     if base in {"SWING", "INTERDAY"}:
         series = bars.get("H4") or []
-    elif base in {"UNFINISHED", "PULLBACK", "SWEEP"}:
+    elif base in {"UNFINISHED", "PULLBACK", "SWEEP", "EXTREME"}:
         series = bars.get("M15") or []
     else:
         return False
@@ -719,12 +719,14 @@ def structure_break(
     best: float | None,
     now: datetime | None = None,
 ) -> bool:
-    """The adviser flipped against, price closed back through the level, or half the best open profit was given back and the adviser is no longer with the trade."""
+    """A swing fails only when price closed back through the level. The other rows also fail when the adviser has flipped against, or half the best open profit was given back and the adviser is no longer with the trade."""
     if not isinstance(bars, dict):
         return False
     moment = now or datetime.now(timezone.utc)
-    adviser = _adviser_with(symbol, bars, side, moment)
     closed = _closed_through(side, chart, level, bars)
+    if _base_chart(chart) == "SWING":
+        return bool(closed)
+    adviser = _adviser_with(symbol, bars, side, moment)
     gave = False
     try:
         peak = float(best) if best is not None else None
@@ -1550,18 +1552,20 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
             partial_age = _seconds(str(prior.get("partial_at") or ""), moment) if prior.get("partial_at") else CONFIRM_SECONDS
             adviser_flag = True if alignment(side, trend) == "with" else False if alignment(side, trend) == "counter" else None
             failed = False
+            closed = False
             live_favor = None
             if side == "BUY" and isinstance(bid, (int, float)) and not isinstance(bid, bool):
                 live_favor = float(bid) - float(fill)
             elif side == "SELL" and isinstance(ask, (int, float)) and not isinstance(ask, bool):
                 live_favor = float(fill) - float(ask)
-            if _base_chart(chart) in STRUCTURE_ROWS or _base_chart(chart) == "SWEEP":
+            if _base_chart(chart) in STRUCTURE_ROWS or _base_chart(chart) in {"SWEEP", "EXTREME"}:
                 bars = _read_structure_bars(host, symbol)
                 if bars is not None:
                     try:
                         previous_best = float(prior.get("best_favor")) if prior.get("best_favor") is not None else None
                     except (TypeError, ValueError):
                         previous_best = None
+                    closed = _closed_through(side, chart, row.get("level"), bars)
                     failed = structure_break(symbol, side, chart, row.get("level"), bars, live_favor, previous_best, moment)
                     adviser_flag = _adviser_with(symbol, bars, side, moment)
             if live_favor is not None and live_favor > 0:
@@ -1588,6 +1592,7 @@ def tend(host: Any, positions_of: Any = None, view_of: Any = None, now: datetime
                 partial_age < CONFIRM_SECONDS,
                 broker_stop if broker_stop is not None else original,
                 structure_fail=failed,
+                closed_through=closed,
                 adviser_with=adviser_flag,
                 play=str(row.get("book_play") or ""),
             )

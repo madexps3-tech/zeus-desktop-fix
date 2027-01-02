@@ -402,6 +402,7 @@ def _refuse(row: dict[str, Any], text: str) -> None:
     row["button"] = False
     row["tradeable"] = False
     row["auto_order"] = False
+    row["chase_early"] = False
     if str(row.get("state") or "") not in {"OPEN", "LATE", "SHOWN"}:
         row["state"] = "SHOWN"
     note = str(row.get("note") or "")
